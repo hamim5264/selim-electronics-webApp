@@ -66,11 +66,11 @@ export function POSPage({ onNavigate }: { onNavigate: (id: string) => void }) {
   return (
     <div className="flex-1 overflow-hidden flex flex-col">
       {/* POS toolbar */}
-      <div className="border-b border-[var(--border)] px-5 py-3 flex items-center justify-between bg-[var(--background)] shrink-0">
-        <div className="flex items-center gap-4">
-          <div><div className="text-[13px] font-semibold text-[var(--foreground)] tracking-tight">New Sale</div><div className="text-[11px] text-[var(--muted-foreground)]">Create a counter sale</div></div>
-          <div className="w-px h-8 bg-[var(--border)]" />
-          <div className="flex items-center gap-3 text-[12px] text-[var(--muted-foreground)]">
+      <div className="border-b border-[var(--border)] px-3 sm:px-5 py-3 flex items-center justify-between gap-2 bg-[var(--background)] shrink-0">
+        <div className="flex min-w-0 items-center gap-4">
+          <div className="hidden sm:block"><div className="text-[13px] font-semibold text-[var(--foreground)] tracking-tight">New Sale</div><div className="text-[11px] text-[var(--muted-foreground)]">Create a counter sale</div></div>
+          <div className="hidden lg:block w-px h-8 bg-[var(--border)]" />
+          <div className="hidden lg:flex items-center gap-3 text-[12px] text-[var(--muted-foreground)]">
             <span className="flex items-center gap-1.5"><Icon d={icons.mapPin} size={12} /> Main Store</span>
             <span className="opacity-40">·</span>
             <span>Cashier: <strong className="text-[var(--foreground)]">MD. SELIM</strong></span>
@@ -141,7 +141,7 @@ export function POSPage({ onNavigate }: { onNavigate: (id: string) => void }) {
 
           {/* Product grid */}
           <div className="flex-1 overflow-y-auto p-4">
-            <div className="grid grid-cols-2 xl:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
               {posProducts.filter(p => activeCategory === "All" || p.category === activeCategory || (activeCategory === "LED Bulbs" && p.category === "Lighting")).map(p => (
                 <button key={p.id} onClick={() => addToCart(p)} disabled={p.stock === 0} className={`flex flex-col items-start p-4 rounded-xl border text-left transition-all duration-150 ${p.stock === 0 ? "opacity-40 cursor-not-allowed border-[var(--border)]" : "border-[var(--border)] hover:border-[var(--foreground)]/30 hover:bg-[var(--secondary)] active:scale-[0.98]"}`}>
                   <div className="h-8 w-8 rounded-lg bg-[var(--secondary)] border border-[var(--border)] flex items-center justify-center mb-3 text-[var(--muted-foreground)]">

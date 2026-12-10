@@ -15,16 +15,16 @@ export function SelectField({ label, value, onChange, options }: { label?: strin
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle: string; actions: React.ReactNode }) {
   return (
-    <div className="flex items-start justify-between">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div><h1 className="text-[20px] font-semibold tracking-tight text-[var(--foreground)]">{title}</h1><p className="text-[13px] text-[var(--muted-foreground)] mt-0.5">{subtitle}</p></div>
-      <div className="flex items-center gap-2">{actions}</div>
+      <div className="flex flex-wrap items-center gap-2">{actions}</div>
     </div>
   );
 }
 
 export function KpiRow({ cards }: { cards: { label: string; value: string; sub?: string; warn?: boolean; err?: boolean }[] }) {
   return (
-    <div className={`grid gap-4`} style={{ gridTemplateColumns: `repeat(${cards.length}, minmax(0,1fr))` }}>
+    <div className="kpi-row grid gap-3 sm:gap-4" style={{ ["--kpi-cols" as string]: String(cards.length) }}>
       {cards.map(c => (
         <div key={c.label} className="border border-[var(--border)] rounded-xl p-4 bg-[var(--card)]">
           <div className="text-[10px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-2">{c.label}</div>
@@ -50,7 +50,7 @@ export function DropFilter({ label }: { label: string }) {
 
 export function TableWrap({ head, children, footer }: { head: { label: string; right?: boolean }[]; children: React.ReactNode; footer?: React.ReactNode }) {
   return (
-    <div className="rounded-xl border border-[var(--border)] overflow-hidden">
+    <div className="rounded-xl border border-[var(--border)] overflow-x-auto">
       <table className="w-full text-[13px]">
         <thead><tr className="border-b border-[var(--border)] bg-[var(--secondary)]">
           {head.map(h => <th key={h.label} className={`px-4 py-3 text-[10px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] ${h.right ? "text-right" : "text-left"}`}>{h.label}</th>)}

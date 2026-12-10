@@ -77,7 +77,7 @@ export function NotificationsPage({ onNavigate }: { onNavigate: (id: string) => 
   // Audit detail view
   if (view === "auditDetail" && selectedAudit) return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[700px] mx-auto">
+      <div className="p-4 sm:p-6 max-w-[700px] mx-auto">
         <div className="flex items-center gap-3 mb-6">
           <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("activity")}>Activity</Btn>
           <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
@@ -91,7 +91,7 @@ export function NotificationsPage({ onNavigate }: { onNavigate: (id: string) => 
             </div>
             <span className="font-mono text-[12px] text-[var(--muted-foreground)]">{selectedAudit.ref}</span>
           </div>
-          <div className="px-5 py-5 grid grid-cols-2 gap-x-8 gap-y-4">
+          <div className="px-5 py-5 grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
             {[{ l: "Employee", v: selectedAudit.employee }, { l: "Date & Time", v: selectedAudit.time }, { l: "Module", v: selectedAudit.module }, { l: "Reference", v: selectedAudit.ref }, { l: "Description", v: selectedAudit.details }].map(f => (
               <div key={f.l}><div className="text-[11px] text-[var(--muted-foreground)] mb-0.5">{f.l}</div><div className="text-[13px] font-medium text-[var(--foreground)]">{f.v}</div></div>
             ))}
@@ -121,8 +121,8 @@ export function NotificationsPage({ onNavigate }: { onNavigate: (id: string) => 
   // Activity/audit view
   if (view === "activity") return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1100px] mx-auto space-y-5">
-        <div className="flex items-start justify-between">
+      <div className="p-4 sm:p-6 max-w-[1100px] mx-auto space-y-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-3 mb-1">
               <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Notifications</Btn>
@@ -165,8 +165,8 @@ export function NotificationsPage({ onNavigate }: { onNavigate: (id: string) => 
   // Notifications list view
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[900px] mx-auto space-y-5">
-        <div className="flex items-start justify-between">
+      <div className="p-4 sm:p-6 max-w-[900px] mx-auto space-y-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-[22px] font-bold text-[var(--foreground)] tracking-tight">Notifications</h1>
             <p className="text-[13px] text-[var(--muted-foreground)] mt-0.5">Stay updated on important business activity.</p>

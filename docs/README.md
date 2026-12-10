@@ -20,7 +20,8 @@ This folder holds everything a new developer needs to continue DevEngine POS. Re
 
 - **UI prototype.** Everything runs in the browser with mock data saved in `localStorage`. There is **no backend** yet.
 - **Shipped:** landing page with the product tour, business registration, shop sign-in, Super Admin workspace (first version), shop admin (first version), and a basic storefront.
-- **Next:** phases A to G (UI), then phase H (backend). Phases are built and reviewed one at a time.
+- **Phase A (foundation) is done**; see the status table at the end of phase-A-foundation.md.
+- **Next:** phase B (Super Admin control), then C to G (UI), then H (backend). Phases are built and reviewed one at a time.
 
 ## How each phase file is laid out
 

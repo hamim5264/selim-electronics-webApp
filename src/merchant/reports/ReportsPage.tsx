@@ -51,7 +51,7 @@ export function ReportsPage({ onNavigate }: { onNavigate: (id: string) => void }
     switch (tab) {
       case "sales": return (
         <div className="space-y-5">
-          <div className="grid grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {[{ label: "Total Sales", value: "৳ 84,20,000" }, { label: "Orders", value: "1,284" }, { label: "Avg. Order Value", value: "৳ 6,557" }, { label: "Total Discounts", value: "৳ 1,84,500" }].map(c => (
               <div key={c.label} className="border border-[var(--border)] rounded-xl bg-[var(--card)] px-4 py-3"><div className="text-[11px] text-[var(--muted-foreground)] mb-1">{c.label}</div><div className="text-[18px] font-bold text-[var(--foreground)]">{c.value}</div></div>
             ))}
@@ -71,7 +71,7 @@ export function ReportsPage({ onNavigate }: { onNavigate: (id: string) => void }
             </table>
           </div>
           {/* Sales channel */}
-          <div className="grid grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
               <div className="text-[13px] font-semibold text-[var(--foreground)] tracking-tight mb-4">Sales by channel</div>
               <div className="space-y-3">
@@ -91,12 +91,12 @@ export function ReportsPage({ onNavigate }: { onNavigate: (id: string) => void }
 
       case "products": return (
         <div className="space-y-5">
-          <div className="grid grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {[{ label: "Total Products", value: "248" }, { label: "Top Sellers", value: "28" }, { label: "Slow Moving", value: "42" }, { label: "Out of Stock", value: "7" }].map(c => (
               <div key={c.label} className="border border-[var(--border)] rounded-xl bg-[var(--card)] px-4 py-3"><div className="text-[11px] text-[var(--muted-foreground)] mb-1">{c.label}</div><div className="text-[18px] font-bold text-[var(--foreground)]">{c.value}</div></div>
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
               <div className="text-[13px] font-semibold text-[var(--foreground)] mb-4">Top selling products</div>
               <div className="space-y-3">{[{ l: "Walton Ceiling Fan 56\"", v: 142 }, { l: "Philips LED Bulb 12W", v: 896 }, { l: "Vision Table Fan 12\"", v: 204 }, { l: "Butterfly Socket 3 Pin", v: 418 }].map(p => <HBar key={p.l} label={p.l} value={p.v} max={896} formatted={`${p.v} units`} />)}</div>
@@ -113,7 +113,7 @@ export function ReportsPage({ onNavigate }: { onNavigate: (id: string) => void }
 
       case "inventory": return (
         <div className="space-y-5">
-          <div className="grid grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {[{ label: "Total Inventory Value", value: "৳ 1,84,50,000" }, { label: "Total Units", value: "4,826" }, { label: "Low Stock Items", value: "18", warn: true }, { label: "Out of Stock", value: "7", err: true }].map(c => (
               <div key={c.label} className="border border-[var(--border)] rounded-xl bg-[var(--card)] px-4 py-3"><div className="text-[11px] text-[var(--muted-foreground)] mb-1">{c.label}</div><div className={`text-[18px] font-bold ${c.err ? "text-[var(--error)]" : c.warn ? "text-[var(--warning)]" : "text-[var(--foreground)]"}`}>{c.value}</div></div>
             ))}
@@ -129,7 +129,7 @@ export function ReportsPage({ onNavigate }: { onNavigate: (id: string) => void }
 
       case "purchases": return (
         <div className="space-y-5">
-          <div className="grid grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {[{ label: "Total Purchases", value: "৳ 35,80,000" }, { label: "Purchase Orders", value: "86" }, { label: "Avg. PO Value", value: "৳ 41,628" }, { label: "Outstanding Payables", value: "৳ 27,10,000", warn: true }].map(c => (
               <div key={c.label} className={`border rounded-xl bg-[var(--card)] px-4 py-3 ${(c as any).warn ? "border-[var(--warning-border)]" : "border-[var(--border)]"}`}><div className="text-[11px] text-[var(--muted-foreground)] mb-1">{c.label}</div><div className={`text-[18px] font-bold ${(c as any).warn ? "text-[var(--warning)]" : "text-[var(--foreground)]"}`}>{c.value}</div></div>
             ))}
@@ -148,7 +148,7 @@ export function ReportsPage({ onNavigate }: { onNavigate: (id: string) => void }
 
       case "customers": return (
         <div className="space-y-5">
-          <div className="grid grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {[{ label: "Total Customers", value: "2,840" }, { label: "New This Month", value: "48" }, { label: "Active", value: "2,610" }, { label: "Customers With Due", value: "184", warn: true }].map(c => (
               <div key={c.label} className="border border-[var(--border)] rounded-xl bg-[var(--card)] px-4 py-3"><div className="text-[11px] text-[var(--muted-foreground)] mb-1">{c.label}</div><div className={`text-[18px] font-bold ${(c as any).warn ? "text-[var(--warning)]" : "text-[var(--foreground)]"}`}>{c.value}</div></div>
             ))}
@@ -164,7 +164,7 @@ export function ReportsPage({ onNavigate }: { onNavigate: (id: string) => void }
 
       case "expenses": return (
         <div className="space-y-5">
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {[{ label: "Total Expenses", value: "৳ 2,48,500" }, { label: "Unpaid", value: "৳ 35,000", warn: true }, { label: "Largest Category", value: "Rent · ৳ 80,000" }].map(c => (
               <div key={c.label} className="border border-[var(--border)] rounded-xl bg-[var(--card)] px-4 py-3"><div className="text-[11px] text-[var(--muted-foreground)] mb-1">{c.label}</div><div className={`text-[18px] font-bold ${(c as any).warn ? "text-[var(--warning)]" : "text-[var(--foreground)]"}`}>{c.value}</div></div>
             ))}
@@ -178,12 +178,12 @@ export function ReportsPage({ onNavigate }: { onNavigate: (id: string) => void }
 
       case "finance": return (
         <div className="space-y-5">
-          <div className="grid grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
             {[{ label: "Revenue", value: "৳ 2,84,500" }, { label: "COGS", value: "৳ 2,21,700" }, { label: "Gross Profit", value: "৳ 62,800" }, { label: "Expenses", value: "৳ 18,500" }, { label: "Net Profit", value: "৳ 44,300" }].map(c => (
               <div key={c.label} className="border border-[var(--border)] rounded-xl bg-[var(--card)] px-4 py-3"><div className="text-[11px] text-[var(--muted-foreground)] mb-1">{c.label}</div><div className="text-[16px] font-bold text-[var(--foreground)]">{c.value}</div></div>
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
               <div className="text-[13px] font-semibold text-[var(--foreground)] mb-4">Receivables</div>
               <div className="text-[24px] font-bold text-[var(--warning)] mb-1">৳ 34,10,200</div>
@@ -208,8 +208,8 @@ export function ReportsPage({ onNavigate }: { onNavigate: (id: string) => void }
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1200px] mx-auto space-y-5">
-        <div className="flex items-start justify-between">
+      <div className="p-4 sm:p-6 max-w-[1200px] mx-auto space-y-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div><h1 className="text-[22px] font-bold text-[var(--foreground)] tracking-tight">Reports</h1><p className="text-[13px] text-[var(--muted-foreground)] mt-0.5">Analyze sales, inventory, purchases and financial performance.</p></div>
           <div className="flex items-center gap-2">
             <div className="flex items-center gap-1 p-1 bg-[var(--secondary)] border border-[var(--border)] rounded-lg">

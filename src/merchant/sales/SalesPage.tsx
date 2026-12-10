@@ -58,7 +58,7 @@ export function SalesPage({ onNavigate }: { onNavigate: (id: string) => void }) 
   if (view === "invoice" && selectedSale) {
     const c = saleCalc(selectedSale);
     return (
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="max-w-[680px] mx-auto">
           <div className="flex items-center gap-3 mb-6">
             <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("detail")}>Back to sale</Btn>
@@ -68,12 +68,12 @@ export function SalesPage({ onNavigate }: { onNavigate: (id: string) => void }) 
           </div>
           <div className="bg-[var(--background)] border border-[var(--border)] rounded-2xl overflow-hidden shadow-[var(--shadow-md)]">
             <div className="px-10 py-8 border-b border-[var(--border)]">
-              <div className="flex items-start justify-between">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div><div className="text-[16px] font-bold tracking-[0.08em] text-[var(--foreground)]">SELIM ELECTRONICS</div><div className="text-[11px] text-[var(--muted-foreground)] mt-1">Main Store · Mirpur, Dhaka, Bangladesh</div><div className="text-[11px] text-[var(--muted-foreground)]">+880 1712 000000 · selimelectronics@email.com</div></div>
                 <div className="text-right"><div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)]">Invoice</div><div className="text-[22px] font-bold font-mono text-[var(--foreground)] mt-1">{selectedSale.id}</div></div>
               </div>
             </div>
-            <div className="px-10 py-6 border-b border-[var(--border)] grid grid-cols-2 gap-6">
+            <div className="px-10 py-6 border-b border-[var(--border)] grid grid-cols-1 md:grid-cols-2 gap-6">
               <div><div className="text-[10px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-2">Bill to</div><div className="text-[13px] font-medium text-[var(--foreground)]">{selectedSale.customer}</div>{selectedSale.phone && <div className="text-[12px] text-[var(--muted-foreground)]">{selectedSale.phone}</div>}{selectedSale.address && <div className="text-[12px] text-[var(--muted-foreground)]">{selectedSale.address}</div>}</div>
               <div className="text-right"><div className="text-[10px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-2">Details</div><div className="text-[12px] text-[var(--muted-foreground)]">Date: <span className="text-[var(--foreground)]">{selectedSale.date}</span></div><div className="text-[12px] text-[var(--muted-foreground)]">Time: <span className="text-[var(--foreground)]">{selectedSale.time}</span></div><div className="text-[12px] text-[var(--muted-foreground)]">Cashier: <span className="text-[var(--foreground)]">{selectedSale.cashier}</span></div></div>
             </div>
@@ -107,7 +107,7 @@ export function SalesPage({ onNavigate }: { onNavigate: (id: string) => void }) 
       : [{ method: selectedSale.payment, amount: selectedSale.paid, time: `${selectedSale.date} · ${selectedSale.time}` }];
     return (
       <div className="flex-1 overflow-y-auto">
-        <div className="p-6 max-w-[1100px] mx-auto">
+        <div className="p-4 sm:p-6 max-w-[1100px] mx-auto">
           {/* Header */}
           <div className="flex items-center gap-3 mb-6">
             <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Sales</Btn>
@@ -121,12 +121,12 @@ export function SalesPage({ onNavigate }: { onNavigate: (id: string) => void }) 
             {dueAmount > 0 && <Btn variant="primary" size="sm" iconLeft={<Icon d={icons.plus} size={13} />} onClick={() => setShowPaymentModal(true)}>Record payment</Btn>}
           </div>
 
-          <div className="grid grid-cols-3 gap-5">
-            <div className="col-span-2 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="md:col-span-2 space-y-5">
               {/* Sale info */}
               <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
                 <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-4">Sale information</div>
-                <div className="grid grid-cols-3 gap-4 text-[13px]">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-[13px]">
                   {[{ label: "Invoice", value: selectedSale.id, mono: true }, { label: "Date", value: selectedSale.date }, { label: "Time", value: selectedSale.time }, { label: "Cashier", value: selectedSale.cashier }, { label: "Store", value: "Main Store" }, { label: "Payment", value: selectedSale.payment }].map(f => (
                     <div key={f.label}><div className="text-[11px] text-[var(--muted-foreground)] mb-0.5">{f.label}</div><div className={`font-medium text-[var(--foreground)] ${f.mono ? "font-mono" : ""}`}>{f.value}</div></div>
                   ))}
@@ -236,15 +236,15 @@ export function SalesPage({ onNavigate }: { onNavigate: (id: string) => void }) 
   // Sales list view
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1280px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1280px] mx-auto space-y-5">
         {/* Page header */}
-        <div className="flex items-start justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div><h1 className="text-[20px] font-semibold tracking-tight text-[var(--foreground)]">Sales</h1><p className="text-[13px] text-[var(--muted-foreground)] mt-0.5">View and manage completed sales.</p></div>
           <Btn variant="primary" size="sm" iconLeft={<Icon d={icons.zap} size={13} />} onClick={() => onNavigate("pos")}>New Sale</Btn>
         </div>
 
         {/* KPI cards */}
-        <div className="grid grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {[{ label: "Today's Sales", value: "৳ 2,84,500" }, { label: "Transactions", value: "47" }, { label: "Paid", value: "৳ 2,56,000" }, { label: "Due", value: "৳ 28,500" }].map(c => (
             <div key={c.label} className="border border-[var(--border)] rounded-xl p-4 bg-[var(--card)]">
               <div className="text-[10px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-2">{c.label}</div>

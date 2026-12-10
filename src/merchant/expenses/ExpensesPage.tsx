@@ -57,26 +57,26 @@ export function ExpensesPage({ onNavigate: _ }: { onNavigate: (id: string) => vo
 
   if (view === "form") return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[800px] mx-auto">
+      <div className="p-4 sm:p-6 max-w-[800px] mx-auto">
         <div className="flex items-center gap-3 mb-6">
           <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView(selected ? "detail" : "list")}>{selected ? "Expense" : "Expenses"}</Btn>
           <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
           <span className="text-[13px] font-medium text-[var(--foreground)]">{formMode === "add" ? "Add Expense" : "Edit Expense"}</span>
         </div>
-        <div className="grid grid-cols-3 gap-5">
-          <div className="col-span-2 space-y-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="md:col-span-2 space-y-5">
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5 space-y-4">
               <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)]">Expense details</div>
               <Input label="Expense title" value={form.title} onChange={e => ff("title")(e.target.value)} placeholder="e.g. Electricity Bill" />
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <SelectField label="Category" value={form.category} onChange={ff("category")} options={expenseCategories.map(c => ({ value: c, label: c }))} />
                 <Input label="Payee" value={form.payee} onChange={e => ff("payee")(e.target.value)} placeholder="e.g. DESCO" />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <Input label="Amount (৳)" type="number" value={form.amount} onChange={e => ff("amount")(e.target.value)} placeholder="0" />
                 <Input label="Expense date" type="date" value={form.date} onChange={e => ff("date")(e.target.value)} />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <Input label="Reference" value={form.reference} onChange={e => ff("reference")(e.target.value)} placeholder="e.g. DESCO-SEP-2026" />
                 <SelectField label="Store" value={form.store} onChange={ff("store")} options={[{ value: "Main Store", label: "Main Store" }]} />
               </div>
@@ -106,7 +106,7 @@ export function ExpensesPage({ onNavigate: _ }: { onNavigate: (id: string) => vo
     const outstanding = selected.amount - selected.paid;
     return (
       <div className="flex-1 overflow-y-auto">
-        <div className="p-6 max-w-[800px] mx-auto">
+        <div className="p-4 sm:p-6 max-w-[800px] mx-auto">
           <div className="flex items-center gap-3 mb-6">
             <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Expenses</Btn>
             <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
@@ -117,11 +117,11 @@ export function ExpensesPage({ onNavigate: _ }: { onNavigate: (id: string) => vo
             <Btn variant="secondary" size="sm" onClick={() => openEdit(selected)}>Edit</Btn>
             <Btn variant="ghost" size="sm" onClick={() => setRemoveOpen(true)}>Remove</Btn>
           </div>
-          <div className="grid grid-cols-3 gap-5">
-            <div className="col-span-2 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="md:col-span-2 space-y-5">
               <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
                 <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-4">Expense information</div>
-                <div className="grid grid-cols-2 gap-x-8 gap-y-4 text-[13px]">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4 text-[13px]">
                   {[{ label: "Title", value: selected.title }, { label: "Category", value: selected.category }, { label: "Payee", value: selected.payee }, { label: "Date", value: selected.date }, { label: "Payment method", value: selected.payMethod || "—" }, { label: "Reference", value: selected.reference || "—" }, { label: "Recorded by", value: selected.recordedBy }, { label: "Store", value: selected.store }].map(f => (
                     <div key={f.label}><div className="text-[11px] text-[var(--muted-foreground)] mb-0.5">{f.label}</div><div className="font-medium text-[var(--foreground)]">{f.value}</div></div>
                   ))}
@@ -158,7 +158,7 @@ export function ExpensesPage({ onNavigate: _ }: { onNavigate: (id: string) => vo
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1280px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1280px] mx-auto space-y-5">
         <PageHeader title="Expenses" subtitle="Track operating costs and business expenses." actions={<><Btn variant="secondary" size="sm" iconLeft={<Icon d={icons.arrowDown} size={13} />}>Export</Btn><Btn variant="primary" size="sm" iconLeft={<Icon d={icons.plus} size={13} />} onClick={openAdd}>Add Expense</Btn></>} />
         <KpiRow cards={[{ label: "This Month", value: "৳ 2,48,500" }, { label: "Today", value: "৳ 12,800" }, { label: "Unpaid", value: "৳ 35,000", warn: true }, { label: "Largest Category", value: "Rent" }]} />
         <FilterBar>

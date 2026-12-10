@@ -62,7 +62,7 @@ export function InventoryPage({ onNavigate }: { onNavigate: (id: string) => void
     const value = selected.stock * selected.buyingPrice;
     return (
       <div className="flex-1 overflow-y-auto">
-        <div className="p-6 max-w-[1100px] mx-auto">
+        <div className="p-4 sm:p-6 max-w-[1100px] mx-auto">
           <div className="flex items-center gap-3 mb-6">
             <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Inventory</Btn>
             <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
@@ -72,12 +72,12 @@ export function InventoryPage({ onNavigate }: { onNavigate: (id: string) => void
             <Btn variant="secondary" size="sm" onClick={() => onNavigate("products")}>View Product</Btn>
             <Btn variant="primary" size="sm" iconLeft={<Icon d={icons.sliders} size={13} />} onClick={() => openAdjust(selected)}>Adjust Stock</Btn>
           </div>
-          <div className="grid grid-cols-3 gap-5">
-            <div className="col-span-2 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="md:col-span-2 space-y-5">
               {/* Stock summary */}
               <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
                 <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-4">Stock summary</div>
-                <div className="grid grid-cols-4 gap-4 text-center">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-center">
                   {[{ label: "Current Stock", value: selected.stock, big: true }, { label: "Reserved", value: selected.reserved }, { label: "Available", value: selected.stock - selected.reserved }, { label: "Low Stock At", value: selected.threshold }].map(f => (
                     <div key={f.label} className="border border-[var(--border)] rounded-lg p-3">
                       <div className="text-[11px] text-[var(--muted-foreground)] mb-1">{f.label}</div>
@@ -166,7 +166,7 @@ export function InventoryPage({ onNavigate }: { onNavigate: (id: string) => void
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1280px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1280px] mx-auto space-y-5">
         <PageHeader title="Inventory" subtitle="Monitor stock levels and inventory movement." actions={<><Btn variant="secondary" size="sm" iconLeft={<Icon d={icons.arrowDown} size={13} />}>Export</Btn><Btn variant="primary" size="sm" iconLeft={<Icon d={icons.sliders} size={13} />} onClick={() => openAdjust(inventoryData[0])}>Adjust Stock</Btn></>} />
         <KpiRow cards={[{ label: "Total Units", value: "4,826" }, { label: "Inventory Value", value: "৳ 1,84,50,000" }, { label: "Low Stock", value: "18", warn: true }, { label: "Out of Stock", value: "7", err: true }]} />
         <FilterBar>

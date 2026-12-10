@@ -51,9 +51,9 @@ export function FinancePage({ onNavigate }: { onNavigate: (id: string) => void }
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1200px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1200px] mx-auto space-y-5">
         {/* Header */}
-        <div className="flex items-start justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div><h1 className="text-[22px] font-bold text-[var(--foreground)] tracking-tight">Finance</h1><p className="text-[13px] text-[var(--muted-foreground)] mt-0.5">Monitor revenue, expenses, profit and outstanding balances.</p></div>
           <div className="flex items-center gap-2">
             <div className="flex items-center gap-1 p-1 bg-[var(--secondary)] border border-[var(--border)] rounded-lg">
@@ -64,7 +64,7 @@ export function FinancePage({ onNavigate }: { onNavigate: (id: string) => void }
         </div>
 
         {/* KPI row — 5 cards */}
-        <div className="grid grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
           {[
             { label: "Revenue", value: "৳ 2,84,500", sub: "↑ 8.6% vs prev" },
             { label: "Cost of Goods Sold", value: "৳ 2,21,700", sub: "" },
@@ -80,8 +80,8 @@ export function FinancePage({ onNavigate }: { onNavigate: (id: string) => void }
           ))}
         </div>
 
-        <div className="grid grid-cols-3 gap-5">
-          <div className="col-span-2 space-y-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="md:col-span-2 space-y-5">
             {/* Financial Overview chart */}
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
               <div className="flex items-center justify-between mb-4">
@@ -98,7 +98,7 @@ export function FinancePage({ onNavigate }: { onNavigate: (id: string) => void }
             {/* Cash flow */}
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
               <div className="text-[13px] font-semibold text-[var(--foreground)] tracking-tight mb-4">Cash flow</div>
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {[{ label: "Money In", value: "৳ 31,20,000", sub: "Customer payments · Sales", pos: true },
                   { label: "Money Out", value: "৳ 26,80,000", sub: "Supplier payments · Expenses", pos: false },
                   { label: "Net Cash Flow", value: "৳ 4,40,000", sub: "Positive cash position", pos: true }].map(c => (

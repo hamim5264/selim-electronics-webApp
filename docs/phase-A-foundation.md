@@ -247,3 +247,40 @@ Phase A defines the **whole catalogue** in `catalogue.ts`, so later phases only 
 - **Big refactor risk.** Mitigation: commit and build after every move, and take screenshots.
 - **Bangla dictionary quality.** It needs a native reviewer before launch. Keep keys stable.
 - **Bundle size** grows with fonts. Load the Bangla font only when `lang=bn` (dynamic import), and code-split the workspace, merchant and storefront with `React.lazy`.
+
+---
+
+## 10. Implementation status (10 Dec 2026)
+
+**Status: done** on branch `phase-a-foundation`.
+
+| Item | Where | Notes |
+|---|---|---|
+| App.tsx split | `src/marketing`, `src/merchant/*`, `src/workspace`, `src/storefront`, `src/router/legacyRoute.ts`, `src/ui/legacy/*` | `App.tsx` is about 200 lines (router + providers). Split was mechanical; behaviour unchanged |
+| Theme | `src/index.css` `@theme` block | Black & white, logo cyan `#00D4F0` / `#00A9CC` as the only accent. The Tailwind palette is remapped: slate/gray/zinc → neutral; blue/sky/cyan/teal/emerald/green/indigo/violet/purple → brand cyan. Red and amber are kept for errors and warnings. Use `bg-brand`, `bg-brand-deep`, `text-brand-ink` in new code |
+| Responsive shell | `src/merchant/shell/MerchantShell.tsx`, `ShellNav.tsx`, `TopBar.tsx`, `nav.ts` | Sidebar ≥1024 (collapsible, saved), icon rail + drawer 640–1023, bottom tabs + More sheet <640. POS uses a full-screen layout with a slim black top bar |
+| UI kit | `src/ui/` | `Button`, `IconButton`, `Icon`, `Sheet`, `Dialog`, `DataView`, `Form` (Field, TextInput, Select, Toggle, MoneyInput, StickySaveBar), `Display` (Money, Num, DateText, StatusBadge, StatCard, Meter, PageHeader, SegmentedControl), `States`, `Toast` |
+| i18n | `src/i18n/` | `LocaleProvider`, `useLocale()`, `useT()`, `en.ts`, `bn.ts`, `format.ts`. `?lang=bn` in any URL switches language. Noto Sans Bengali loads only when Bangla is on |
+| Entitlements | `src/entitlements/` | `catalogue.ts` (60 features, 8 limits, Bangla labels), `resolver.ts` (pure; reuse in the Worker), `index.tsx` (provider + `useEntitlement`), `ui.tsx` (`UpgradeCard`, `FeatureGate`, `LimitGate`, `LifecycleBanner`, `UsagePanel`) |
+| Mock data layer | `src/data/` | `types.ts`, `mock/seed.ts` (5 plans, 8 add-ons, 3 full demo shops + 15 light), `mock/store.ts` (`devengine_mock_v2`, cross-tab sync), `source.ts` (`DataSource`, latency + error simulation), `hooks.ts` |
+| Demo controls | avatar menu → **Demo controls** | Switch plan, lifecycle status, slow network and errors; usage meters; reset |
+| Tests | `npm test` | Vitest: resolver (10 cases) + BD formatting (6 cases) |
+| Code splitting | `App.tsx` | Merchant, Super Admin and storefront load lazily |
+
+**Demo shops for checking plan behaviour:**
+
+| URL | What it shows |
+|---|---|
+| `/selim-electronics/admin` | Growth plan + Electronics pack, active |
+| `/rang-fashion/admin` | Starter + Fashion pack, trial |
+| `/shifa-pharmacy/admin` | Business plan, 3 branches |
+| `/sylhet-bazaar/admin` | **Lite** plan: locks and upgrade cards |
+| `/city-gadgets/admin` | Past due |
+| `/tara-boutique/admin` | Read-only (restricted) |
+| `/barishal-fresh/admin` | Suspended |
+
+**Carried forward on purpose:**
+- **Super Admin shell:** keeps its own layout until phase B rebuilds it on the shared kit. The legacy per-tenant module switches in `platformState.ts` still lock nav items (shown as "Turned off by Super Admin"). Phase B replaces them with overrides.
+- **Legacy pages in read-only mode:** they still show their create buttons. Each module adopts `useEntitlement().can(f, { write: true })` and `LimitGate` when it is rebuilt (phases C–G).
+- **Page content in Bangla:** nav, shell, plan cards and the dashboard greeting are translated. Module content is translated in each module's phase.
+- **Legacy pages were made phone-safe mechanically:** grids collapse, tables scroll inside themselves, headers stack. The POS phone layout (cart sheet) is part of phase C.

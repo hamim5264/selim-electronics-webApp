@@ -76,7 +76,7 @@ export function DeliveryPage({ onNavigate }: { onNavigate: (id: string) => void 
     const status = getStatus(selected);
     return (
       <div className="flex-1 overflow-y-auto">
-        <div className="p-6 max-w-[1000px] mx-auto">
+        <div className="p-4 sm:p-6 max-w-[1000px] mx-auto">
           <div className="flex items-center gap-3 mb-6">
             <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Delivery</Btn>
             <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
@@ -89,8 +89,8 @@ export function DeliveryPage({ onNavigate }: { onNavigate: (id: string) => void 
             {status === "out_for_delivery" && <Btn variant="ghost" size="sm" onClick={() => setFailOpen(true)}>Mark Failed</Btn>}
             {status === "failed" && <Btn variant="secondary" size="sm" onClick={() => setRescheduleOpen(true)}>Reschedule</Btn>}
           </div>
-          <div className="grid grid-cols-3 gap-5">
-            <div className="col-span-2 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="md:col-span-2 space-y-5">
               {status === "failed" && (
                 <div className="border border-[var(--error-border)] bg-[var(--error-bg)] rounded-xl px-5 py-4">
                   <div className="text-[13px] font-semibold text-[var(--error)] mb-1">Delivery Failed</div>
@@ -100,7 +100,7 @@ export function DeliveryPage({ onNavigate }: { onNavigate: (id: string) => void 
               )}
               <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
                 <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-4">Delivery information</div>
-                <div className="grid grid-cols-3 gap-4 text-[13px]">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-[13px]">
                   {[{ label: "Delivery ID", value: `#${selected.id}`, mono: true }, { label: "Order", value: `#${selected.orderId}`, mono: true }, { label: "Method", value: selected.deliveryMethod }, { label: "Assigned to", value: selected.assignedTo }, { label: "Expected", value: selected.expected }, { label: "Payment", value: <Badge variant={orderPayMap[selected.payStatus].v}>{orderPayMap[selected.payStatus].l}</Badge> }].map((f, i) => (
                     <div key={i}><div className="text-[11px] text-[var(--muted-foreground)] mb-0.5">{f.label}</div><div className={`font-medium text-[var(--foreground)] ${f.mono ? "font-mono text-[12px]" : ""}`}>{f.value}</div></div>
                   ))}
@@ -178,7 +178,7 @@ export function DeliveryPage({ onNavigate }: { onNavigate: (id: string) => void 
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1280px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1280px] mx-auto space-y-5">
         <PageHeader title="Delivery" subtitle="Manage online order deliveries and fulfillment." actions={<><Btn variant="secondary" size="sm" iconLeft={<Icon d={icons.filter} size={13} />}>Filter</Btn><Btn variant="primary" size="sm" iconLeft={<Icon d={icons.plus} size={13} />} onClick={() => assignTarget && setAssignOpen(true)}>Assign Delivery</Btn></>} />
         <KpiRow cards={[{ label: "Pending", value: "8", warn: true }, { label: "Ready for Delivery", value: "5" }, { label: "Out for Delivery", value: "7" }, { label: "Delivered Today", value: "32" }]} />
         <FilterBar>
@@ -230,7 +230,7 @@ export function DeliveryPage({ onNavigate }: { onNavigate: (id: string) => void 
         <div className="space-y-3 mb-5">
           <SelectField label="Delivery Staff" value={assignStaff} onChange={setAssignStaff} options={deliveryStaff.map(s => ({ value: s, label: s }))} />
           <div><div className="text-[12px] font-medium text-[var(--foreground)] mb-2">Delivery method</div><div className="flex gap-2">{(["Home Delivery","Store Pickup"] as const).map(m => <button key={m} onClick={() => setAssignMethod(m)} className={`flex-1 h-9 rounded-lg border text-[12px] transition-all ${assignMethod === m ? "bg-[var(--foreground)] text-[var(--background)] border-[var(--foreground)]" : "border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"}`}>{m}</button>)}</div></div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <Input label="Expected date" type="date" value={assignDate} onChange={e => setAssignDate(e.target.value)} />
             <Input label="Expected time" type="time" value={assignTime} onChange={e => setAssignTime(e.target.value)} />
           </div>

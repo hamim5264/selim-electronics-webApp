@@ -78,7 +78,7 @@ export function SettingsPage({ onNavigate: _, guestApp, onGuestAppChange }: { on
     switch (section) {
       case "business": return (
         <SettingsSectionCard title="Business information">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Input label="Business Name" value={biz.name} onChange={e => setBizF("name")(e.target.value)} />
             <Input label="Phone" value={biz.phone} onChange={e => setBizF("phone")(e.target.value)} />
             <Input label="Email" type="email" value={biz.email} onChange={e => setBizF("email")(e.target.value)} />
@@ -94,7 +94,7 @@ export function SettingsPage({ onNavigate: _, guestApp, onGuestAppChange }: { on
           <Input label="Store Name" value={store.name} onChange={e => setStoreF("name")(e.target.value)} />
           <Input label="Store Address" value={store.address} onChange={e => setStoreF("address")(e.target.value)} />
           <Input label="Store Phone" value={store.phone} onChange={e => setStoreF("phone")(e.target.value)} />
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Input label="Opening Time" type="time" value={store.openTime} onChange={e => setStoreF("openTime")(e.target.value)} />
             <Input label="Closing Time" type="time" value={store.closeTime} onChange={e => setStoreF("closeTime")(e.target.value)} />
           </div>
@@ -134,13 +134,13 @@ export function SettingsPage({ onNavigate: _, guestApp, onGuestAppChange }: { on
             <div className="flex flex-wrap justify-end gap-2"><Btn variant="secondary" size="sm">Preview public site</Btn><Btn variant="primary" size="sm" iconLeft={<Icon d={icons.check} size={13} />}>Save footer changes</Btn></div>
           </SettingsSectionCard>
           <SettingsSectionCard title="Support & contact details">
-            <div className="grid grid-cols-2 gap-4"><Input label="Support email" value="support@selimelectronics.com" readOnly /><Input label="Contact email" value="hello@selimelectronics.com" readOnly /></div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4"><Input label="Support email" value="support@selimelectronics.com" readOnly /><Input label="Contact email" value="hello@selimelectronics.com" readOnly /></div>
             <Input label="Footer status message" value="Systems operational" readOnly />
             <div className="rounded-lg border border-[var(--info-border)] bg-[var(--info-bg)] px-4 py-3 text-[12px] leading-relaxed text-[var(--info)]">Changes here will be published to the public landing footer after the workspace is connected to the production content service.</div>
           </SettingsSectionCard>
           <SettingsSectionCard title="Branded customer-app add-on">
             <div className="rounded-xl border border-[var(--border)] bg-[var(--secondary)] p-4"><div className="flex items-center gap-3"><img src={playstoreImg} alt="" className="h-8 w-8 object-contain" /><img src={appleLogoImg} alt="" className="h-8 w-8 object-contain" /><div><div className="text-[13px] font-semibold text-[var(--foreground)]">Customer app availability</div><div className="mt-0.5 text-[11px] text-[var(--muted-foreground)]">This is a paid add-on managed by DevEngine. Once enabled, your business can publish its own Google Play and App Store links; until then, visitors see your formal availability message.</div></div></div></div>
-            <div className="grid grid-cols-2 gap-4"><Input label="Google Play URL" value={guestApp.playStoreUrl} onChange={e => onGuestAppChange({ ...guestApp, playStoreUrl: e.target.value })} placeholder="https://play.google.com/..." /><Input label="App Store URL" value={guestApp.appStoreUrl} onChange={e => onGuestAppChange({ ...guestApp, appStoreUrl: e.target.value })} placeholder="https://apps.apple.com/..." /></div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4"><Input label="Google Play URL" value={guestApp.playStoreUrl} onChange={e => onGuestAppChange({ ...guestApp, playStoreUrl: e.target.value })} placeholder="https://play.google.com/..." /><Input label="App Store URL" value={guestApp.appStoreUrl} onChange={e => onGuestAppChange({ ...guestApp, appStoreUrl: e.target.value })} placeholder="https://apps.apple.com/..." /></div>
             <div><label className="mb-1.5 block text-[13px] font-medium text-[var(--foreground)]">Unavailable button message</label><textarea value={guestApp.unavailableMessage} onChange={e => onGuestAppChange({ ...guestApp, unavailableMessage: e.target.value })} rows={3} className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2.5 text-[13px] text-[var(--foreground)] focus:border-[var(--foreground)] focus:outline-none" /></div>
             <div className="flex justify-end"><Btn variant="primary" size="sm" iconLeft={<Icon d={icons.check} size={13} />}>Save guest app settings</Btn></div>
           </SettingsSectionCard>
@@ -149,7 +149,7 @@ export function SettingsPage({ onNavigate: _, guestApp, onGuestAppChange }: { on
 
       case "sales": return (
         <SettingsSectionCard title="Sales settings">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Input label="Invoice prefix" value={sales.invoicePrefix} onChange={e => setSalesF("invoicePrefix")(e.target.value)} />
             <Input label="Receipt prefix" value={sales.receiptPrefix} onChange={e => setSalesF("receiptPrefix")(e.target.value)} />
           </div>
@@ -177,7 +177,7 @@ export function SettingsPage({ onNavigate: _, guestApp, onGuestAppChange }: { on
 
       case "delivery": return (
         <SettingsSectionCard title="Delivery settings">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Input label="Default delivery fee (৳)" value={delivery.fee} onChange={e => setDeliveryF("fee")(e.target.value)} />
             <Input label="Free delivery above (৳)" value={delivery.freeAbove} onChange={e => setDeliveryF("freeAbove")(e.target.value)} />
           </div>
@@ -227,7 +227,7 @@ export function SettingsPage({ onNavigate: _, guestApp, onGuestAppChange }: { on
         <div className="space-y-4">
           <SettingsSectionCard title="Password">
             <Input label="Current password" type="password" placeholder="••••••••" />
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <Input label="New password" type="password" placeholder="••••••••" />
               <Input label="Confirm new password" type="password" placeholder="••••••••" />
             </div>
@@ -267,9 +267,9 @@ export function SettingsPage({ onNavigate: _, guestApp, onGuestAppChange }: { on
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="max-w-[640px] space-y-5">
-          <div className="flex items-start justify-between">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div><h1 className="text-[22px] font-bold text-[var(--foreground)] tracking-tight">Settings</h1><p className="text-[13px] text-[var(--muted-foreground)] mt-0.5">Manage your business configuration and system preferences.</p></div>
           </div>
           {renderSection()}

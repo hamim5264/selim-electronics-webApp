@@ -679,3 +679,30 @@ main:has(.registration-journey) > div > div.grid > aside > .mt-8 { margin-top: 2
   }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
 }
+
+/* ── Phase A: responsive shell + UI kit helpers ─────────────────────────────── */
+:lang(bn) body, :lang(bn) button, :lang(bn) input, :lang(bn) select, :lang(bn) textarea {
+  font-family: 'Noto Sans Bengali', var(--font-inter);
+}
+/* Legacy merchant tables: on phones the table scrolls inside itself instead of widening the page. */
+@media (max-width: 767px) {
+  .merchant-main table { display: block; overflow-x: auto; white-space: nowrap; }
+}
+@keyframes ui-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ui-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes ui-sheet-up { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes ui-sheet-left { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes ui-drawer-right { from { transform: translateX(-100%); } to { transform: none; } }
+.ui-fade-in { animation: ui-fade-in .18s ease-out both; }
+.ui-pop { animation: ui-pop .2s cubic-bezier(.2,.8,.2,1) both; }
+.ui-sheet { animation: ui-sheet-up .26s cubic-bezier(.2,.8,.2,1) both; }
+.ui-drawer { animation: ui-drawer-right .24s cubic-bezier(.2,.8,.2,1) both; }
+@media (min-width: 640px) { .ui-sheet { animation-name: ui-sheet-left; } }
+@media (prefers-reduced-motion: reduce) {
+  .ui-fade-in, .ui-pop, .ui-sheet, .ui-drawer { animation: none; }
+}
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+/* KpiRow: 2 columns on phones, all cards in one row from tablet up */
+.kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 768px) { .kpi-row { grid-template-columns: repeat(var(--kpi-cols, 4), minmax(0, 1fr)); } }

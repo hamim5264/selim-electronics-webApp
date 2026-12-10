@@ -57,7 +57,7 @@ export function CustomerDuesPage({ onNavigate }: { onNavigate: (id: string) => v
 
   if (view === "statement" && selected) return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1000px] mx-auto">
+      <div className="p-4 sm:p-6 max-w-[1000px] mx-auto">
         <div className="flex items-center gap-3 mb-6">
           <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Customer Dues</Btn>
           <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
@@ -67,12 +67,12 @@ export function CustomerDuesPage({ onNavigate }: { onNavigate: (id: string) => v
           {selected.outstanding > 0 && <Btn variant="primary" size="sm" iconLeft={<Icon d={icons.plus} size={13} />} onClick={() => openPay(selected)}>Record Payment</Btn>}
           <Btn variant="secondary" size="sm" onClick={() => onNavigate("customers")}>View Customer</Btn>
         </div>
-        <div className="grid grid-cols-3 gap-5">
-          <div className="col-span-2 space-y-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="md:col-span-2 space-y-5">
             {/* Summary */}
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
               <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-4">Account summary</div>
-              <div className="grid grid-cols-3 gap-4 text-center">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-center">
                 {[{ label: "Total Purchases", value: fmt(selected.totalPurchases) }, { label: "Total Paid", value: fmt(selected.totalPaid) }, { label: "Outstanding Due", value: fmt(selected.outstanding), warn: selected.outstanding > 0 }].map(f => (
                   <div key={f.label} className="border border-[var(--border)] rounded-lg p-4">
                     <div className="text-[11px] text-[var(--muted-foreground)] mb-1">{f.label}</div>
@@ -176,7 +176,7 @@ export function CustomerDuesPage({ onNavigate }: { onNavigate: (id: string) => v
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1280px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1280px] mx-auto space-y-5">
         <PageHeader title="Customer Dues" subtitle="Track outstanding customer balances and collections." actions={<><Btn variant="secondary" size="sm" iconLeft={<Icon d={icons.arrowDown} size={13} />}>Export</Btn><Btn variant="primary" size="sm" iconLeft={<Icon d={icons.plus} size={13} />} onClick={() => customerDues[0].outstanding > 0 && openPay(customerDues[0])}>Record Payment</Btn></>} />
         <KpiRow cards={[{ label: "Total Outstanding", value: "৳ 34,10,200", warn: true }, { label: "Due Customers", value: "184", warn: true }, { label: "Collected This Month", value: "৳ 12,80,000" }, { label: "Overdue", value: "৳ 4,20,000", err: true }]} />
         <FilterBar>

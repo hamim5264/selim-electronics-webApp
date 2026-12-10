@@ -83,7 +83,7 @@ export function OnlineOrdersPage({ onNavigate }: { onNavigate: (id: string) => v
     const nextAction = orderNextAction[status];
     return (
       <div className="flex-1 overflow-y-auto">
-        <div className="p-6 max-w-[1100px] mx-auto">
+        <div className="p-4 sm:p-6 max-w-[1100px] mx-auto">
           <div className="flex items-center gap-3 mb-6">
             <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Orders</Btn>
             <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
@@ -96,8 +96,8 @@ export function OnlineOrdersPage({ onNavigate }: { onNavigate: (id: string) => v
             )}
             {nextAction && <Btn variant="primary" size="sm" iconLeft={<Icon d={icons.check} size={13} />} onClick={() => { advance(selected); setSelected({ ...selected }); }}>{nextAction.label}</Btn>}
           </div>
-          <div className="grid grid-cols-3 gap-5">
-            <div className="col-span-2 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="md:col-span-2 space-y-5">
               {/* Payment failed banner */}
               {selected.payStatus === "failed" && (
                 <div className="border border-[var(--error-border)] bg-[var(--error-bg)] rounded-xl px-5 py-4">
@@ -199,7 +199,7 @@ export function OnlineOrdersPage({ onNavigate }: { onNavigate: (id: string) => v
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1280px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1280px] mx-auto space-y-5">
         <PageHeader title="Orders" subtitle="Manage online customer orders and fulfillment." actions={<><Btn variant="secondary" size="sm" iconLeft={<Icon d={icons.filter} size={13} />}>Filter</Btn><Btn variant="secondary" size="sm" iconLeft={<Icon d={icons.arrowDown} size={13} />}>Export</Btn></>} />
         <KpiRow cards={[{ label: "New Orders", value: "12", warn: true }, { label: "Preparing", value: "8" }, { label: "Out for Delivery", value: "5" }, { label: "Today's Online Sales", value: "৳ 1,84,500" }]} />
         <FilterBar>

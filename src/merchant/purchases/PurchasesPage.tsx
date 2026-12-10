@@ -76,14 +76,14 @@ export function PurchasesPage({ onNavigate }: { onNavigate: (id: string) => void
   // New Purchase view
   if (view === "new") return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1000px] mx-auto">
+      <div className="p-4 sm:p-6 max-w-[1000px] mx-auto">
         <div className="flex items-center gap-3 mb-6">
           <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Purchases</Btn>
           <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
           <span className="text-[13px] font-medium text-[var(--foreground)]">New Purchase</span>
         </div>
-        <div className="grid grid-cols-3 gap-5">
-          <div className="col-span-2 space-y-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="md:col-span-2 space-y-5">
             {/* Supplier */}
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
               <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-3">Supplier</div>
@@ -100,7 +100,7 @@ export function PurchasesPage({ onNavigate }: { onNavigate: (id: string) => void
             {/* Purchase info */}
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
               <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-4">Purchase information</div>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <Input label="Purchase Reference" value={newRef} onChange={e => setNewRef(e.target.value)} />
                 <Input label="Purchase Date" type="date" value={newDate} onChange={e => setNewDate(e.target.value)} />
                 <SelectField label="Store" value="Main Store" onChange={() => {}} options={[{ value: "Main Store", label: "Main Store" }]} />
@@ -180,7 +180,7 @@ export function PurchasesPage({ onNavigate }: { onNavigate: (id: string) => void
     const outstanding = selected.total - selected.paid;
     return (
       <div className="flex-1 overflow-y-auto">
-        <div className="p-6 max-w-[1100px] mx-auto">
+        <div className="p-4 sm:p-6 max-w-[1100px] mx-auto">
           <div className="flex items-center gap-3 mb-6">
             <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Purchases</Btn>
             <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
@@ -192,12 +192,12 @@ export function PurchasesPage({ onNavigate }: { onNavigate: (id: string) => void
             {outstanding > 0 && <Btn variant="primary" size="sm" iconLeft={<Icon d={icons.plus} size={13} />} onClick={() => setPaymentOpen(true)}>Record Payment</Btn>}
             {selected.receivingStatus !== "cancelled" && <Btn variant="ghost" size="sm" onClick={() => setCancelOpen(true)}>Cancel</Btn>}
           </div>
-          <div className="grid grid-cols-3 gap-5">
-            <div className="col-span-2 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="md:col-span-2 space-y-5">
               {/* Info */}
               <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
                 <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-4">Purchase information</div>
-                <div className="grid grid-cols-3 gap-4 text-[13px]">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-[13px]">
                   {[{ label: "Reference", value: selected.id, mono: true }, { label: "Date", value: selected.date }, { label: "Store", value: "Main Store" }, { label: "Supplier", value: selected.supplier }, { label: "Receiving", value: recvStatusMap[selected.receivingStatus].l }, { label: "Payment", value: payStatusMap[selected.paymentStatus].l }].map(f => (
                     <div key={f.label}><div className="text-[11px] text-[var(--muted-foreground)] mb-0.5">{f.label}</div><div className={`font-medium text-[var(--foreground)] ${f.mono ? "font-mono text-[12px]" : ""}`}>{f.value}</div></div>
                   ))}
@@ -271,7 +271,7 @@ export function PurchasesPage({ onNavigate }: { onNavigate: (id: string) => void
                 <div className="flex items-center justify-between mb-3">
                   <div><div className="text-[13px] font-medium text-[var(--foreground)]">{item.name}</div><div className="font-mono text-[11px] text-[var(--muted-foreground)]">{item.sku}</div></div>
                 </div>
-                <div className="grid grid-cols-4 gap-3 text-center text-[12px]">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-center text-[12px]">
                   {[{ label: "Ordered", value: item.ordered }, { label: "Previously received", value: item.received }, { label: "Remaining", value: item.ordered - item.received }].map(f => (
                     <div key={f.label} className="border border-[var(--border)] rounded-lg p-2"><div className="text-[10px] text-[var(--muted-foreground)] mb-0.5">{f.label}</div><div className="font-bold text-[var(--foreground)]">{f.value}</div></div>
                   ))}
@@ -295,7 +295,7 @@ export function PurchasesPage({ onNavigate }: { onNavigate: (id: string) => void
   // Purchases list
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1280px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1280px] mx-auto space-y-5">
         <PageHeader title="Purchases" subtitle="Track purchases, stock receiving and supplier payables." actions={<><Btn variant="secondary" size="sm" onClick={() => onNavigate("suppliers")}>Suppliers</Btn><Btn variant="primary" size="sm" iconLeft={<Icon d={icons.plus} size={13} />} onClick={() => setView("new")}>New Purchase</Btn></>} />
         <KpiRow cards={[{ label: "This Month", value: "৳ 48,50,000" }, { label: "Pending Receiving", value: "6", warn: true }, { label: "Paid", value: "৳ 41,20,000" }, { label: "Outstanding", value: "৳ 7,30,000", warn: true }]} />
         <FilterBar>

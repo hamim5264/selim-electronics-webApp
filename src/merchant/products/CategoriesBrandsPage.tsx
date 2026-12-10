@@ -105,9 +105,9 @@ export function CategoriesBrandsPage({ onNavigate }: { onNavigate: (id: string) 
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1100px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1100px] mx-auto space-y-5">
         {/* Header */}
-        <div className="flex items-start justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-2 mb-1">
               <button onClick={() => onNavigate("products")} className="text-[12px] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors">Products</button>

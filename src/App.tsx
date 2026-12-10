@@ -1,4 +1,5 @@
-import { AppShell } from "./merchant/shell/LegacyAppShell";
+import { LocaleProvider } from "./i18n";
+import { ToastProvider } from "./ui/Toast";
 import { AuditCategory, AuditEntry, PlatformState, clearPlatformState, loadPlatformState, savePlatformState } from "./platform/platformState";
 import { BASE_PATH, DEFAULT_TENANT, RouteState, readRoute, setPageMetadata } from "./router/legacyRoute";
 import { GuestAppConfig } from "./marketing/brand";
@@ -6,10 +7,21 @@ import { LandingPage, PublicInfoPage } from "./marketing/LandingPage";
 import { PasswordRecoveryFlow } from "./marketing/PasswordRecoveryFlow";
 import { PlatformAccess } from "./workspace/PlatformAccess";
 import { StartTrialPage } from "./marketing/registration";
-import { SuperAdminControlCenter } from "./workspace/SuperAdminControlCenter";
-import { TenantStorefront } from "./storefront/TenantStorefront";
 import { TenantWorkspaceSignInV2 } from "./marketing/auth";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
+
+// Code-split the three big surfaces so the marketing site stays light.
+const MerchantShell = lazy(() => import("./merchant/shell/MerchantShell"));
+const SuperAdminControlCenter = lazy(() => import("./workspace/SuperAdminControlCenter").then(m => ({ default: m.SuperAdminControlCenter })));
+const TenantStorefront = lazy(() => import("./storefront/TenantStorefront").then(m => ({ default: m.TenantStorefront })));
+
+function ScreenLoader() {
+  return (
+    <div className="flex min-h-[100dvh] items-center justify-center bg-white">
+      <span className="h-8 w-8 animate-spin rounded-full border-2 border-black border-t-brand" aria-label="Loading" />
+    </div>
+  );
+}
 
 export default function App() {
   const [route, setRoute] = useState<RouteState>(() => readRoute());
@@ -98,6 +110,9 @@ export default function App() {
   const disabledPaymentChannels = platformState.gateway.channels.filter(c => !c.enabled).map(c => c.id);
 
   return (
+    <LocaleProvider>
+    <ToastProvider>
+    <Suspense fallback={<ScreenLoader />}>
     <div className={route.view === "landing" || route.view === "public" ? "landing-canvas" : "min-h-[100dvh]"} style={{ fontFamily: "var(--font-inter)" }}>
       {route.view === "landing" && (
         <LandingPage
@@ -132,7 +147,7 @@ export default function App() {
         />
       )}
       {route.view === "app" && (
-        <AppShell
+        <MerchantShell
           onSignOut={() => { setImpersonatingTenant(null); navigateTo("/"); }}
           guestApp={guestApp}
           onGuestAppChange={setGuestApp}
@@ -175,5 +190,8 @@ export default function App() {
       )}
       <PasswordRecoveryFlow open={passwordRecoveryOpen} onClose={() => setPasswordRecoveryOpen(false)} />
     </div>
+    </Suspense>
+    </ToastProvider>
+    </LocaleProvider>
   );
 }

@@ -62,21 +62,21 @@ export function CustomersPage({ onNavigate }: { onNavigate: (id: string) => void
 
   if (view === "form") return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[800px] mx-auto">
+      <div className="p-4 sm:p-6 max-w-[800px] mx-auto">
         <div className="flex items-center gap-3 mb-6">
           <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Customers</Btn>
           <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
           <span className="text-[13px] font-medium text-[var(--foreground)]">{formMode === "add" ? "Add Customer" : "Edit Customer"}</span>
         </div>
-        <div className="grid grid-cols-3 gap-5">
-          <div className="col-span-2 space-y-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="md:col-span-2 space-y-5">
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5 space-y-4">
               <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)]">Customer information</div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <Input label="Full Name" value={form.name} onChange={e => ff("name")(e.target.value)} placeholder="Customer or company name" />
                 <SelectField label="Customer Type" value={form.type} onChange={ff("type")} options={[{ value: "Regular", label: "Regular" }, { value: "Business", label: "Business" }]} />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <Input label="Phone" value={form.phone} onChange={e => ff("phone")(e.target.value)} placeholder="01712 345678" />
                 <Input label="Email" type="email" value={form.email} onChange={e => ff("email")(e.target.value)} placeholder="Optional" />
               </div>
@@ -84,7 +84,7 @@ export function CustomersPage({ onNavigate }: { onNavigate: (id: string) => void
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5 space-y-4">
               <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)]">Address</div>
               <Input label="Street address" value={form.address} onChange={e => ff("address")(e.target.value)} placeholder="House/building, road" />
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <Input label="Area" value={form.area} onChange={e => ff("area")(e.target.value)} placeholder="e.g. Mirpur" />
                 <Input label="City" value={form.city} onChange={e => ff("city")(e.target.value)} placeholder="e.g. Dhaka" />
                 <Input label="Postal code" value={form.postalCode} onChange={e => ff("postalCode")(e.target.value)} placeholder="1216" />
@@ -117,7 +117,7 @@ export function CustomersPage({ onNavigate }: { onNavigate: (id: string) => void
 
   if (view === "detail" && selected) return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1100px] mx-auto">
+      <div className="p-4 sm:p-6 max-w-[1100px] mx-auto">
         <div className="flex items-center gap-3 mb-6">
           <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Customers</Btn>
           <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
@@ -129,11 +129,11 @@ export function CustomersPage({ onNavigate }: { onNavigate: (id: string) => void
           <Btn variant="secondary" size="sm" iconLeft={<Icon d={icons.sliders} size={13} />} onClick={() => openEdit(selected)}>Edit</Btn>
           <Btn variant="ghost" size="sm" onClick={() => setDeactivateOpen(true)}>Deactivate</Btn>
         </div>
-        <div className="grid grid-cols-3 gap-5">
-          <div className="col-span-2 space-y-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="md:col-span-2 space-y-5">
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
               <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-4">Financial summary</div>
-              <div className="grid grid-cols-3 gap-4 text-center">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-center">
                 {[{ label: "Total Purchases", value: fmt(selected.totalSpent) }, { label: "Total Paid", value: fmt(selected.totalPaid) }, { label: "Outstanding", value: fmt(selected.outstanding), warn: selected.outstanding > 0 }].map(f => (
                   <div key={f.label} className="border border-[var(--border)] rounded-lg p-4">
                     <div className="text-[11px] text-[var(--muted-foreground)] mb-1">{f.label}</div>
@@ -198,7 +198,7 @@ export function CustomersPage({ onNavigate }: { onNavigate: (id: string) => void
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1280px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1280px] mx-auto space-y-5">
         <PageHeader title="Customers" subtitle="Manage customer profiles, purchase history and outstanding balances." actions={<><Btn variant="secondary" size="sm" iconLeft={<Icon d={icons.arrowDown} size={13} />}>Export</Btn><Btn variant="primary" size="sm" iconLeft={<Icon d={icons.plus} size={13} />} onClick={openAdd}>Add Customer</Btn></>} />
         <KpiRow cards={[{ label: "Total Customers", value: "2,840" }, { label: "Active", value: "2,610" }, { label: "Customers with Due", value: "184", warn: true }, { label: "Outstanding Dues", value: "৳ 34,10,200", warn: true }]} />
         <FilterBar>

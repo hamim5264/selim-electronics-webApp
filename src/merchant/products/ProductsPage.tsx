@@ -62,7 +62,7 @@ export function ProductsPage({ onNavigate }: { onNavigate: (id: string) => void 
     const marginPct = ((margin / selected.sellingPrice) * 100).toFixed(1);
     return (
       <div className="flex-1 overflow-y-auto">
-        <div className="p-6 max-w-[1100px] mx-auto">
+        <div className="p-4 sm:p-6 max-w-[1100px] mx-auto">
           <div className="flex items-center gap-3 mb-6">
             <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Products</Btn>
             <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
@@ -73,8 +73,8 @@ export function ProductsPage({ onNavigate }: { onNavigate: (id: string) => void 
             <Btn variant="secondary" size="sm" iconLeft={<Icon d={icons.trash} size={13} />} onClick={() => setArchiveOpen(true)}>Archive</Btn>
             <Btn variant="primary" size="sm" iconLeft={<Icon d={icons.sliders} size={13} />} onClick={() => openEdit(selected)}>Edit Product</Btn>
           </div>
-          <div className="grid grid-cols-3 gap-5">
-            <div className="col-span-2 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="md:col-span-2 space-y-5">
               {/* Product info */}
               <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
                 <div className="flex items-start gap-5">
@@ -95,7 +95,7 @@ export function ProductsPage({ onNavigate }: { onNavigate: (id: string) => void 
               {/* Info grid */}
               <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
                 <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-4">Product information</div>
-                <div className="grid grid-cols-3 gap-4 text-[13px]">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-[13px]">
                   {[{ label: "Brand", value: selected.brand }, { label: "Category", value: `${selected.category} / ${selected.subcategory}` }, { label: "Model", value: selected.model }, { label: "Unit", value: selected.unit }, { label: "Barcode", value: selected.barcode }, { label: "SKU", value: selected.sku }].map(f => (
                     <div key={f.label}><div className="text-[11px] text-[var(--muted-foreground)] mb-0.5">{f.label}</div><div className="font-medium text-[var(--foreground)] font-mono text-[12px]">{f.value}</div></div>
                   ))}
@@ -161,23 +161,23 @@ export function ProductsPage({ onNavigate }: { onNavigate: (id: string) => void 
     const ff = (field: keyof typeof form) => (val: string | boolean) => setForm(f => ({ ...f, [field]: val }));
     return (
       <div className="flex-1 overflow-y-auto">
-        <div className="p-6 max-w-[880px] mx-auto">
+        <div className="p-4 sm:p-6 max-w-[880px] mx-auto">
           <div className="flex items-center gap-3 mb-6">
             <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Products</Btn>
             <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
             <span className="text-[13px] font-medium text-[var(--foreground)]">{formMode === "add" ? "Add Product" : "Edit Product"}</span>
           </div>
-          <div className="grid grid-cols-3 gap-5">
-            <div className="col-span-2 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="md:col-span-2 space-y-5">
               {/* Basic info */}
               <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5 space-y-4">
                 <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)]">Basic information</div>
                 <Input label="Product Name" value={form.name} onChange={e => ff("name")(e.target.value)} placeholder="e.g. Philips LED Bulb 12W" />
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <Input label="Brand" value={form.brand} onChange={e => ff("brand")(e.target.value)} placeholder="e.g. Philips" />
                   <Input label="Model" value={form.model} onChange={e => ff("model")(e.target.value)} placeholder="e.g. PH-12W" />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[12px] font-medium text-[var(--foreground)]">Category</label>
                     <select value={form.category} onChange={e => ff("category")(e.target.value)} className="h-9 px-3 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[13px] text-[var(--foreground)] focus:outline-none focus:border-[var(--foreground)]">
@@ -201,7 +201,7 @@ export function ProductsPage({ onNavigate }: { onNavigate: (id: string) => void 
               {/* SKU / Barcode */}
               <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5 space-y-4">
                 <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)]">SKU & Barcode</div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
                     <Input label="SKU" value={form.sku} onChange={e => ff("sku")(e.target.value)} placeholder="e.g. PHI-LED-12W" iconRight={<Icon d={icons.zap} size={13} />} />
                     <button className="mt-1 text-[11px] text-[var(--info)] hover:underline">Generate SKU</button>
@@ -211,7 +211,7 @@ export function ProductsPage({ onNavigate }: { onNavigate: (id: string) => void 
                     <button className="mt-1 text-[11px] text-[var(--info)] hover:underline">Scan barcode</button>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[12px] font-medium text-[var(--foreground)]">Unit</label>
                     <select value={form.unit} onChange={e => ff("unit")(e.target.value)} className="h-9 px-3 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[13px] text-[var(--foreground)] focus:outline-none focus:border-[var(--foreground)]">
@@ -224,7 +224,7 @@ export function ProductsPage({ onNavigate }: { onNavigate: (id: string) => void 
               {/* Pricing */}
               <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5 space-y-4">
                 <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)]">Pricing</div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <Input label="Selling Price (৳)" type="number" value={form.sellingPrice} onChange={e => ff("sellingPrice")(e.target.value)} placeholder="0" />
                   <div className="flex flex-col gap-1.5 justify-end">
                     <div className="h-9 px-3 rounded-lg border border-dashed border-[var(--border)] bg-[var(--secondary)] flex items-center text-[12px] text-[var(--muted-foreground)]">Buying cost set via Purchases module</div>
@@ -270,9 +270,9 @@ export function ProductsPage({ onNavigate }: { onNavigate: (id: string) => void 
   // Products list
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1280px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1280px] mx-auto space-y-5">
         {/* Header */}
-        <div className="flex items-start justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div><h1 className="text-[20px] font-semibold tracking-tight text-[var(--foreground)]">Products</h1><p className="text-[13px] text-[var(--muted-foreground)] mt-0.5">Manage your product catalog, pricing and availability.</p></div>
           <div className="flex items-center gap-2">
             <Btn variant="ghost" size="sm" onClick={() => onNavigate("categories")}>Categories & Brands</Btn>
@@ -281,7 +281,7 @@ export function ProductsPage({ onNavigate }: { onNavigate: (id: string) => void 
           </div>
         </div>
         {/* Summary */}
-        <div className="grid grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {[{ label: "Total Products", value: "1,248" }, { label: "Active", value: "1,182" }, { label: "Low Stock", value: "18" }, { label: "Out of Stock", value: "7" }].map(c => (
             <div key={c.label} className="border border-[var(--border)] rounded-xl p-4 bg-[var(--card)]">
               <div className="text-[10px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-2">{c.label}</div>

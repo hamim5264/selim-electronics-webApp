@@ -1,3 +1,6 @@
+import { useLocale } from "../../i18n";
+
+const greetingKey = () => { const h = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Asia/Dhaka" }).format(new Date())); return h < 12 ? "dash.goodMorning" as const : h < 17 ? "dash.goodAfternoon" as const : "dash.goodEvening" as const; };
 import { Badge, BadgeVariant, Btn, Skeleton } from "../../ui/legacy/primitives";
 import { Icon, icons } from "../../ui/legacy/icons";
 import { useState } from "react";
@@ -65,27 +68,27 @@ export const orderBadge: Record<string, { v: BadgeVariant; l: string }> = { new:
 
 export type DashView = "populated" | "loading" | "empty";
 export function DashboardPage({ onNavigate, businessName }: { onNavigate: (id: string) => void; businessName: string }) {
+  const { t, date } = useLocale();
   const [period, setPeriod] = useState("30d");
   const [view, setView] = useState<DashView>("populated");
   const periods = ["Today", "7d", "30d", "3m", "1y"];
-  if (view === "loading") return <div className="flex-1 overflow-y-auto p-6 space-y-5"><div className="flex justify-between"><div className="space-y-2"><Skeleton className="h-7 w-56" /><Skeleton className="h-4 w-72" /></div><div className="flex gap-2"><Skeleton className="h-8 w-24" /><Skeleton className="h-8 w-28" /></div></div><div className="grid grid-cols-4 gap-4">{[...Array(4)].map((_, i) => <div key={i} className="border border-[var(--border)] rounded-xl p-5 space-y-3"><Skeleton className="h-3 w-20" /><Skeleton className="h-8 w-32" /><Skeleton className="h-3 w-16" /></div>)}</div><div className="border border-[var(--border)] rounded-xl p-5 space-y-4"><Skeleton className="h-4 w-40" /><Skeleton className="h-44 w-full" /></div></div>;
+  if (view === "loading") return <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5"><div className="flex justify-between"><div className="space-y-2"><Skeleton className="h-7 w-56" /><Skeleton className="h-4 w-72" /></div><div className="flex gap-2"><Skeleton className="h-8 w-24" /><Skeleton className="h-8 w-28" /></div></div><div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">{[...Array(4)].map((_, i) => <div key={i} className="border border-[var(--border)] rounded-xl p-5 space-y-3"><Skeleton className="h-3 w-20" /><Skeleton className="h-8 w-32" /><Skeleton className="h-3 w-16" /></div>)}</div><div className="border border-[var(--border)] rounded-xl p-5 space-y-4"><Skeleton className="h-4 w-40" /><Skeleton className="h-44 w-full" /></div></div>;
   if (view === "empty") return <div className="flex-1 flex items-center justify-center p-12"><div className="text-center max-w-xs"><div className="h-12 w-12 rounded-xl bg-[var(--secondary)] border border-[var(--border)] flex items-center justify-center mx-auto mb-4 text-[var(--muted-foreground)]"><Icon d={icons.activity} size={20} /></div><div className="text-[15px] font-semibold text-[var(--foreground)] mb-1 tracking-tight">No business activity yet</div><div className="text-[13px] text-[var(--muted-foreground)] mb-5">Start by adding products and recording your first sale.</div><div className="flex gap-2 justify-center"><Btn variant="primary" size="sm" iconLeft={<Icon d={icons.plus} size={13} />}>Add Product</Btn><Btn variant="secondary" size="sm" onClick={() => onNavigate("pos")}>New Sale</Btn></div></div></div>;
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1280px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1280px] mx-auto space-y-5">
         <div className="flex items-center gap-2 p-2 bg-[var(--secondary)] border border-[var(--border)] rounded-lg text-[11px] text-[var(--muted-foreground)] w-fit">
           {(["populated","loading","empty"] as DashView[]).map(v => <button key={v} onClick={() => setView(v)} className={`px-2.5 py-1 rounded-md font-medium capitalize transition-colors ${view === v ? "bg-[var(--background)] text-[var(--foreground)] shadow-sm" : "hover:text-[var(--foreground)]"}`}>{v}</button>)}
           <span className="pl-1 opacity-50">state preview</span>
         </div>
-        <div className="flex items-start justify-between">
-          <div><h1 className="text-[22px] font-semibold tracking-tight text-[var(--foreground)] leading-tight">Good morning, {businessName}.</h1><p className="text-[13px] text-[var(--muted-foreground)] mt-0.5">Here&apos;s what&apos;s happening across your business today — <span className="text-[var(--foreground)]">Thursday, 4 September 2026</span></p></div>
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1.5 h-8 px-3 rounded-lg border border-[var(--border)] text-[12px] text-[var(--foreground)] cursor-pointer hover:bg-[var(--secondary)] transition-colors"><Icon d={icons.mapPin} size={12} /><span>Main Store</span><Icon d={icons.chevronDown} size={12} /></div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div><h1 className="text-[22px] font-semibold tracking-tight text-[var(--foreground)] leading-tight">{t(greetingKey(), { name: businessName })}</h1><p className="text-[13px] text-[var(--muted-foreground)] mt-0.5">Here&apos;s what&apos;s happening across your business today — <span className="text-[var(--foreground)]">{date(new Date())}</span></p></div>
+          <div className="flex flex-wrap items-center gap-2.5">
             <Btn variant="secondary" size="sm" iconLeft={<Icon d={icons.plus} size={13} />}>Add Product</Btn>
             <Btn variant="primary" size="sm" iconLeft={<Icon d={icons.zap} size={13} />} onClick={() => onNavigate("pos")}>New Sale</Btn>
           </div>
         </div>
-        <div className="grid grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {[{ label: "Today's Sales", value: "৳ 2,84,500", change: "12.4%", pos: true }, { label: "Today's Orders", value: "47", change: "3.1%", pos: true }, { label: "Gross Profit", value: "৳ 62,800", change: "8.6%", pos: true }, { label: "Outstanding Dues", value: "৳ 6,12,300", change: "4.2%", pos: false }].map(c => (
             <div key={c.label} className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5">
               <div className="text-[10px] font-semibold tracking-widest text-[var(--muted-foreground)] uppercase mb-3">{c.label}</div>
@@ -94,7 +97,7 @@ export function DashboardPage({ onNavigate, businessName }: { onNavigate: (id: s
             </div>
           ))}
         </div>
-        <div className="grid grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {[{ label: "Products in stock", value: "1,248" }, { label: "Low stock", value: "18", warn: true }, { label: "Out of stock", value: "7", err: true }, { label: "Pending orders", value: "12" }, { label: "Pending deliveries", value: "8" }].map(s => (
             <div key={s.label} className="flex items-center justify-between border border-[var(--border)] rounded-lg px-4 py-3">
               <span className="text-[12px] text-[var(--muted-foreground)]">{s.label}</span>
@@ -108,8 +111,8 @@ export function DashboardPage({ onNavigate, businessName }: { onNavigate: (id: s
             <Btn key={a.label} variant="tertiary" size="sm" iconLeft={<Icon d={a.icon} size={12} />} onClick={() => a.nav ? onNavigate(a.nav) : undefined}>{a.label}</Btn>
           ))}
         </div>
-        <div className="grid grid-cols-3 gap-5">
-          <div className="col-span-2 border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="md:col-span-2 border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
             <div className="flex items-center justify-between mb-4">
               <div><h2 className="text-[14px] font-semibold text-[var(--foreground)] tracking-tight">Sales performance</h2><div className="text-[12px] text-[var(--muted-foreground)]">Revenue overview</div></div>
               <div className="flex items-center gap-1 p-1 bg-[var(--secondary)] rounded-lg border border-[var(--border)]">
@@ -127,7 +130,7 @@ export function DashboardPage({ onNavigate, businessName }: { onNavigate: (id: s
             </div>
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border)]"><h2 className="text-[14px] font-semibold text-[var(--foreground)] tracking-tight">Top selling products</h2><button className="text-[12px] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors flex items-center gap-1" onClick={() => onNavigate("sales")}>View all <Icon d={icons.arrowRight} size={11} /></button></div>
             <div className="divide-y divide-[var(--border)]">{topProducts.map((p, i) => <div key={i} className="flex items-center gap-3 px-5 py-3 hover:bg-[var(--secondary)] transition-colors"><span className="text-[11px] font-mono text-[var(--muted-foreground)] w-4 shrink-0">{i + 1}</span><div className="flex-1 min-w-0"><div className="text-[12px] font-medium text-[var(--foreground)] truncate">{p.name}</div><div className="text-[11px] text-[var(--muted-foreground)]">{p.category} · {p.units} units</div></div><div className="text-[12px] font-semibold text-[var(--foreground)] shrink-0">{p.revenue}</div></div>)}</div>

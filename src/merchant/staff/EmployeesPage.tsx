@@ -92,14 +92,14 @@ export function EmployeesPage({ onNavigate: _ }: { onNavigate: (id: string) => v
   // Roles & Permissions view
   if (view === "roles") return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1100px] mx-auto">
+      <div className="p-4 sm:p-6 max-w-[1100px] mx-auto">
         <div className="flex items-center gap-3 mb-6">
           <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Employees</Btn>
           <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
           <span className="text-[13px] font-medium text-[var(--foreground)]">Roles & Permissions</span>
         </div>
         {/* Role cards */}
-        <div className="grid grid-cols-5 gap-4 mb-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 mb-6">
           {(["Owner","Manager","Cashier","Inventory Staff","Delivery Staff"] as EmployeeRole[]).map(role => {
             const count = allEmployees.filter(e => e.role === role).length;
             const fullCount = permMatrix.filter(m => m[role] === "full").length;
@@ -153,18 +153,18 @@ export function EmployeesPage({ onNavigate: _ }: { onNavigate: (id: string) => v
   // Add/Edit form
   if (view === "form") return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[700px] mx-auto">
+      <div className="p-4 sm:p-6 max-w-[700px] mx-auto">
         <div className="flex items-center gap-3 mb-6">
           <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView(selected ? "detail" : "list")}>{selected ? "Employee" : "Employees"}</Btn>
           <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
           <span className="text-[13px] font-medium text-[var(--foreground)]">{formMode === "add" ? "Add Employee" : "Edit Employee"}</span>
         </div>
-        <div className="grid grid-cols-3 gap-5">
-          <div className="col-span-2 space-y-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="md:col-span-2 space-y-5">
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5 space-y-4">
               <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)]">Employee information</div>
               <Input label="Full Name" value={form.name} onChange={e => ff("name")(e.target.value)} placeholder="Employee full name" />
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <Input label="Phone" value={form.phone} onChange={e => ff("phone")(e.target.value)} placeholder="01712 345678" />
                 <Input label="Email" type="email" value={form.email} onChange={e => ff("email")(e.target.value)} placeholder="Optional" />
               </div>
@@ -194,7 +194,7 @@ export function EmployeesPage({ onNavigate: _ }: { onNavigate: (id: string) => v
   // Detail view
   if (view === "detail" && selected) return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[900px] mx-auto">
+      <div className="p-4 sm:p-6 max-w-[900px] mx-auto">
         <div className="flex items-center gap-3 mb-6">
           <Btn variant="ghost" size="sm" iconLeft={<Icon d={icons.chevronLeft} size={13} />} onClick={() => setView("list")}>Employees</Btn>
           <span className="text-[var(--muted-foreground)]"><Icon d={icons.chevronRight} size={12} /></span>
@@ -205,12 +205,12 @@ export function EmployeesPage({ onNavigate: _ }: { onNavigate: (id: string) => v
           <Btn variant="secondary" size="sm" onClick={() => openEdit(selected)}>Edit</Btn>
           {selected.status === "active" && <Btn variant="ghost" size="sm" onClick={() => setDeactivateOpen(true)}>Deactivate</Btn>}
         </div>
-        <div className="grid grid-cols-3 gap-5">
-          <div className="col-span-2 space-y-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="md:col-span-2 space-y-5">
             {/* Info */}
             <div className="border border-[var(--border)] rounded-xl bg-[var(--card)] p-5">
               <div className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-4">Employee information</div>
-              <div className="grid grid-cols-2 gap-x-8 gap-y-3 text-[13px]">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3 text-[13px]">
                 {[{ l: "Employee ID", v: selected.employeeId, mono: true }, { l: "Full Name", v: selected.name }, { l: "Phone", v: selected.phone, mono: true }, { l: "Email", v: selected.email || "—" }, { l: "Role", v: selected.role }, { l: "Last Active", v: selected.lastActive }].map(f => (
                   <div key={f.l}><div className="text-[11px] text-[var(--muted-foreground)] mb-0.5">{f.l}</div><div className={`font-medium text-[var(--foreground)] ${f.mono ? "font-mono text-[12px]" : ""}`}>{f.v}</div></div>
                 ))}
@@ -269,7 +269,7 @@ export function EmployeesPage({ onNavigate: _ }: { onNavigate: (id: string) => v
   // List view
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="p-6 max-w-[1200px] mx-auto space-y-5">
+      <div className="p-4 sm:p-6 max-w-[1200px] mx-auto space-y-5">
         <PageHeader title="Employees" subtitle="Manage staff access and system permissions." actions={<><Btn variant="secondary" size="sm" onClick={() => setView("roles")}>Roles & Permissions</Btn><Btn variant="primary" size="sm" iconLeft={<Icon d={icons.plus} size={13} />} onClick={openAdd}>Add Employee</Btn></>} />
         <KpiRow cards={[{ label: "Total Employees", value: "12" }, { label: "Active", value: "10" }, { label: "Inactive", value: "2" }, { label: "Roles", value: "5" }]} />
         <FilterBar>
