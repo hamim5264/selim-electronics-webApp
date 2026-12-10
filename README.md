@@ -49,11 +49,16 @@ For example, the Selim Electronics POS is https://hamim5264.github.io/selim-elec
 | Inventory | `/:shop/admin/inventory`, `/inventory/adjustments`, `/inventory/counts`, `/inventory/serials`, `/inventory/batches` |
 | Stock transfers | `/:shop/admin/transfers` |
 | Purchases (PO and goods receiving) | `/:shop/admin/purchases`, `/purchases/new` |
-| Suppliers | `/:shop/admin/suppliers` |
-| Customers, khata (dues) | `/:shop/admin/customers`, `/:shop/admin/customer-dues` |
-| Orders, delivery, online store | `/:shop/admin/orders`, `/delivery`, `/online-store` |
-| Reports, expenses, finance | `/:shop/admin/reports`, `/expenses`, `/finance` |
-| Staff, branches, registers | `/:shop/admin/employees`, `/branches`, `/registers` |
+| Suppliers and payables | `/:shop/admin/suppliers`, `/suppliers/:id`, `/supplier-payables` |
+| Customers and khata (dues) | `/:shop/admin/customers`, `/customers/:id`, `/khata` |
+| Public khata statement (no sign-in) | `/:shop/s/:token` |
+| Promotions, gift cards, loyalty | `/:shop/admin/promotions`, `/promotions/:id`, `/gift-cards`, `/loyalty` |
+| Cash drawer (register sessions, Z-report) | `/:shop/admin/cash`, `/cash/sessions/:id` |
+| Online orders | `/:shop/admin/orders`, `/orders/new`, `/orders/:id`, `/orders/:id/edit` |
+| Delivery (couriers, COD, zones, disputes) | `/:shop/admin/delivery`, `/delivery/cod`, `/delivery/couriers`, `/delivery/zones`, `/delivery/disputes` |
+| Online store | `/:shop/admin/online-store` |
+| Reports, VAT centre, expenses, finance | `/:shop/admin/reports`, `/reports/:key`, `/reports/vat`, `/expenses`, `/finance` |
+| Staff and branches | `/:shop/admin/employees`, `/branches` |
 | Plan and subscription, settings | `/:shop/admin/subscription`, `/settings` |
 | Setup wizard | `/:shop/admin/onboarding` |
 
@@ -100,20 +105,20 @@ Demo tips:
 
 ## Work progress
 
-**3 of 8 phases are done (about 40% of the whole project, 3 of 7 UI phases).** Phases A to G build the UI with demo data; phase H adds the real backend.
+**5 of 8 phases are done (about 63% of the whole project, 5 of 7 UI phases).** Phases A to G build the UI with demo data; phase H adds the real backend.
 
 | Phase | What it covers | Status |
 |---|---|---|
 | A. Foundation | Code split, responsive shell (phone, tablet, laptop, desktop), UI kit, Bangla/English, plan entitlement engine, mock data layer | ✅ Done |
 | B. Super Admin | Plans and plan builder, feature catalogue, add-ons, Shop 360, overrides, lifecycle, billing with PDF/CSV reports, coupons, announcements, support, audit | ✅ Done |
 | C. POS and catalogue | Setup wizard, Home checklist, POS (scanner, IMEI, split payment with TrxID, hold, returns, receipts), sales, products (variants, units, price lists, batches, bundles, import, labels), inventory (transfers, counts), purchases and suppliers | ✅ Done |
-| D. Money and customers | Khata, supplier ledger, promotions, loyalty, gift cards, expenses, register sessions, reports, VAT (Mushak) | ⏳ Next |
-| E. Orders and delivery | Order inbox, courier booking, COD risk, COD reconciliation, delivery zones | Planned |
-| F. Storefront | Public shop website, theme builder, checkout, tracking, customer accounts, SEO, domains | Planned |
+| D. Money and customers | Khata, supplier ledger, promotions, loyalty, gift cards, expenses, register sessions, reports, VAT (Mushak) | ✅ Done |
+| E. Orders and delivery | Order inbox, smart paste, courier booking, COD risk, COD reconciliation, delivery zones, disputes | ✅ Done |
+| F. Storefront | Public shop website, theme builder, checkout, tracking, customer accounts, SEO, domains | ⏳ Next |
 | G. Settings and polish | Tax, payments, SMS, printers, staff roles, merchant billing, responsive QA | Planned |
 | H. Backend and go-live | Infrastructure, database, APIs, jobs, integrations, testing, launch | Planned |
 
-Each phase's status section (§10 of its document in [docs/](docs/README.md)) lists what was built and how it was checked. Quality checks so far: TypeScript has no errors, 73 unit tests pass, the production build passes, and a browser sweep of 408 page loads at 390, 768, 1280 and 1600 px wide showed no layout or page errors.
+Each phase's status section (§10 of its document in [docs/](docs/README.md)) lists what was built and how it was checked. Quality checks so far: TypeScript has no errors, 172 unit tests pass, the production build passes, and browser sweeps at 390, 768, 1280 and 1600 px wide (every phase C, D and E route, all 37 reports; see each phase's §10 for which shops and widths) showed no layout or page errors.
 
 ## Run locally
 

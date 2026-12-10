@@ -4,6 +4,9 @@ import { createContext, createElement, useContext, useRef, useSyncExternalStore 
 import { mockNow, mockStore } from "../mock/store";
 import type { Tenant } from "../types";
 import { countedProducts } from "./core";
+import { smsUsedThisMonth } from "./ledger";
+import { migrateShop } from "./migrate";
+import { ordersThisMonth } from "./orders";
 import { buildShopSeed } from "./seed";
 import type { ShopDb } from "./types";
 
@@ -16,8 +19,8 @@ function load(t: Tenant): ShopDb {
   try {
     const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(PREFIX + t.id);
     if (raw) {
-      const parsed = JSON.parse(raw) as ShopDb;
-      if (parsed.schema === 1 && parsed.tenantId === t.id) return { ...parsed, branchIds: t.branches.map(b => b.id) };
+      const parsed = migrateShop(JSON.parse(raw));
+      if (parsed && parsed.tenantId === t.id) return { ...parsed, branchIds: t.branches.map(b => b.id) };
     }
   } catch {
     /* corrupted storage → reseed */
@@ -33,11 +36,15 @@ function persist(id: string, db: ShopDb) {
   }
 }
 
-/** Keep the Super Admin usage meter honest: limit.products = products counted toward the plan. */
+/** Keep the Super Admin usage meters honest: products counted toward the plan, SMS parts used this month. */
 function syncUsage(t: Tenant, db: ShopDb) {
   const n = countedProducts(db);
+  const sms = smsUsedThisMonth(db, mockNow());
+  const orders = ordersThisMonth(db, mockNow());
   const row = mockStore.get().tenants.find(x => x.id === t.id);
-  if (row && row.usage["limit.products"] !== n) mockStore.updateTenant(t.slug, x => ({ ...x, usage: { ...x.usage, "limit.products": n } }));
+  if (row && (row.usage["limit.products"] !== n || (row.usage["limit.sms_month"] ?? 0) !== sms || (row.usage["limit.orders_month"] ?? 0) !== orders)) {
+    mockStore.updateTenant(t.slug, x => ({ ...x, usage: { ...x.usage, "limit.products": n, "limit.sms_month": sms, "limit.orders_month": orders } }));
+  }
 }
 
 function entry(t: Tenant): Entry {
@@ -58,10 +65,11 @@ export const shopStore = {
     const next = fn(e.db);
     if (next === e.db) return;
     const before = countedProducts(e.db);
+    const prevMsgs = e.db.messages, prevOrders = e.db.orders;
     e.db = next;
     persist(t.id, next);
     e.listeners.forEach(l => l());
-    if (countedProducts(next) !== before) syncUsage(t, next);
+    if (countedProducts(next) !== before || next.messages !== prevMsgs || next.orders !== prevOrders) syncUsage(t, next);
   },
   subscribe(t: Tenant, l: () => void) {
     const e = entry(t);
@@ -84,7 +92,9 @@ if (typeof window !== "undefined") {
     const e = entries.get(id);
     if (!e || !ev.newValue) return;
     try {
-      e.db = JSON.parse(ev.newValue) as ShopDb;
+      const parsed = migrateShop(JSON.parse(ev.newValue));
+      if (!parsed) return;
+      e.db = parsed;
       e.listeners.forEach(l => l());
     } catch { /* ignore */ }
   });

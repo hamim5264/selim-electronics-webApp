@@ -13,11 +13,12 @@ import { Suspense, lazy, useEffect, useState } from "react";
 // Code-split the three big surfaces so the marketing site stays light.
 const MerchantShell = lazy(() => import("./merchant/shell/MerchantShell"));
 const WorkspaceApp = lazy(() => import("./workspace/WorkspaceApp"));
+const StatementPage = lazy(() => import("./storefront/StatementPage"));
 const TenantStorefront = lazy(() => import("./storefront/TenantStorefront").then(m => ({ default: m.TenantStorefront })));
 
 function ScreenLoader() {
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-white">
+    <div className="flex min-h-dvh items-center justify-center bg-white">
       <span className="h-8 w-8 animate-spin rounded-full border-2 border-black border-t-brand" aria-label="Loading" />
     </div>
   );
@@ -113,7 +114,7 @@ export default function App() {
     <LocaleProvider>
     <ToastProvider>
     <Suspense fallback={<ScreenLoader />}>
-    <div className={route.view === "landing" || route.view === "public" ? "landing-canvas" : "min-h-[100dvh]"} style={{ fontFamily: "var(--font-inter)" }}>
+    <div className={route.view === "landing" || route.view === "public" ? "landing-canvas" : "min-h-dvh"} style={{ fontFamily: "var(--font-inter)" }}>
       {route.view === "landing" && (
         <LandingPage
           onContinue={() => navigateTo("/signin")}
@@ -165,7 +166,8 @@ export default function App() {
           }}
         />
       )}
-      {route.view === "storefront" && (
+      {route.view === "storefront" && route.workspacePage === "s" && <StatementPage slug={route.tenant} token={getAppPath().split("/").filter(Boolean)[2] ?? ""} />}
+      {route.view === "storefront" && route.workspacePage !== "s" && (
         <TenantStorefront
           tenant={route.tenant}
           page={route.workspacePage}

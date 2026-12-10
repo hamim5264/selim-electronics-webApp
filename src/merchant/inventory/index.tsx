@@ -2,7 +2,7 @@
 // Routes (after /inventory): [] · movements[/pid] · adjustments · transfers[/new|/id] · counts[/id] · serials · batches
 import { useMemo, useState } from "react";
 import { mockNow } from "../../data/mock/store";
-import { avgCost, expiring, onHand, verifyStock } from "../../data/shop/stock";
+import { avgCost, expiring, onHand, reservedQty, verifyStock } from "../../data/shop/stock";
 import { useShop } from "../../data/shop/store";
 import type { Product, ShopDb, StockMovement } from "../../data/shop/types";
 import { useLocale } from "../../i18n";
@@ -31,7 +31,7 @@ export default function InventoryModule({ sub }: { sub: string[] }) {
   }
 }
 
-type Row = { p: Product; name: string; per: Record<string, number>; total: number; value: number; status: "ok" | "low" | "out"; expiring: boolean };
+type Row = { p: Product; name: string; per: Record<string, number>; total: number; value: number; status: "ok" | "low" | "out"; expiring: boolean; /** held for confirmed online orders */ reserved: number };
 
 const categoryOf = (db: ShopDb, p: Product) => p.categoryId ?? db.products.find(x => x.id === p.parentId)?.categoryId ?? null;
 
@@ -52,16 +52,17 @@ function Stock() {
     const exp = new Set(expiring(db, now, 60).filter(x => ids.includes(x.batch.branchId)).map(x => x.batch.productId));
     return db.products.filter(isStocked).map(p => {
       const per: Record<string, number> = {};
-      let total = 0, value = 0;
+      let total = 0, value = 0, reserved = 0;
       for (const b of ids) {
         const qn = onHand(db, p.id, b);
+        reserved += reservedQty(db, p.id, b);
         per[b] = qn;
         total += qn;
         value += Math.max(0, qn) * avgCost(db, p.id, b, p.cost);
       }
       total = Math.round(total * 1000) / 1000;
       const status: Row["status"] = total <= 0 ? "out" : (p.reorderLevel ?? 0) > 0 && total <= (p.reorderLevel ?? 0) ? "low" : "ok";
-      return { p, name: productName(db, p, bn), per, total, value, status, expiring: exp.has(p.id) };
+      return { p, name: productName(db, p, bn), per, total, value, status, expiring: exp.has(p.id), reserved };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [db, ids.join(","), bn]);
@@ -90,7 +91,7 @@ function Stock() {
   const columns: Column<Row>[] = [
     { key: "p", header: tr("Product", "পণ্য"), render: r => <span className="block min-w-0"><span className="block truncate font-semibold text-black">{r.name}</span><span className="block text-[12px] text-neutral-500">{r.p.sku}{r.p.shelf ? ` · ${r.p.shelf}` : ""}</span></span> },
     ...(perBranch ? branches.map(b => ({ key: b.id, header: branchLabel(b, bn), align: "right" as const, hideMd: true, render: (r: Row) => <span className="tabular-nums">{num(r.per[b.id] ?? 0)}</span> })) : []),
-    { key: "qty", header: perBranch ? tr("Total", "মোট") : tr("On hand", "হাতে আছে"), align: "right", render: r => <span className="font-semibold tabular-nums">{num(r.total)}</span> },
+    { key: "qty", header: perBranch ? tr("Total", "মোট") : tr("On hand", "হাতে আছে"), align: "right", render: r => <span className="tabular-nums"><span className="block font-semibold">{num(r.total)}</span>{r.reserved > 0 && <span className="block text-[11.5px] text-neutral-500">{tr(`${num(r.reserved)} reserved`, `${num(r.reserved)} সংরক্ষিত`)}</span>}</span> },
     { key: "re", header: tr("Reorder at", "রিঅর্ডার"), align: "right", hideMd: true, render: r => <span className="text-neutral-500 tabular-nums">{r.p.reorderLevel ? num(r.p.reorderLevel) : "—"}</span> },
     { key: "v", header: tr("Value (avg cost)", "মূল্য (গড় খরচ)"), align: "right", render: r => <span className="tabular-nums">{money(r.value)}</span> },
     { key: "s", header: tr("Status", "অবস্থা"), render: r => <span className="flex flex-wrap gap-1"><StatusBadge tone={tone[r.status]}>{label[r.status]}</StatusBadge>{r.expiring && <StatusBadge tone="warning" dot={false}>{tr("Expiring", "মেয়াদ শেষ হচ্ছে")}</StatusBadge>}</span> },
@@ -133,7 +134,7 @@ function Stock() {
               {perBranch && <span className="mt-1 block text-[12px] text-neutral-600">{branches.map(b => `${branchLabel(b, bn)}: ${num(r.per[b.id] ?? 0)}`).join(" · ")}</span>}
             </span>
             <span className="shrink-0 text-right">
-              <span className="block text-[16px] font-bold tabular-nums">{num(r.total)}</span>
+              <span className="block text-[16px] font-bold tabular-nums">{num(r.total)}</span>{r.reserved > 0 && <span className="block text-[11px] text-neutral-500">{tr(`${num(r.reserved)} reserved`, `${num(r.reserved)} সংরক্ষিত`)}</span>}
               <StatusBadge tone={tone[r.status]}>{label[r.status]}</StatusBadge>
             </span>
           </div>

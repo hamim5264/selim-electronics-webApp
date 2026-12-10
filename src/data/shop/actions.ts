@@ -10,7 +10,7 @@ import type { ShopDb } from "./types";
 export { ShopError };
 
 type Out = ShopDb | { db: ShopDb };
-const isDb = (x: Out): x is ShopDb => !("db" in x && typeof (x as { db: unknown }).db === "object" && (x as { db: ShopDb }).db?.schema === 1);
+const isDb = (x: Out): x is ShopDb => !("db" in x && typeof (x as { db: unknown }).db === "object" && typeof (x as { db: ShopDb }).db?.schema === "number");
 
 /** Run a transaction. Throws ShopError (nothing is saved) or returns the transaction's result. */
 export function runShop<T extends Out>(t: Tenant, by: string, fn: (db: ShopDb, ctx: Ctx) => T): T {

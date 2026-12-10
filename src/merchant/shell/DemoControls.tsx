@@ -11,6 +11,11 @@ import { useToast } from "../../ui/Toast";
 import { shopStore } from "../../data/shop/store";
 import { useShopRun } from "../../data/shop/actions";
 import { verifyStock } from "../../data/shop/stock";
+import { autoCancelTx, courierEventTx } from "../../data/shop/orders";
+import { nextEvents } from "../../data/shop/couriers";
+import { dispatchDueTx, verifyLedgers } from "../../data/shop/ledger";
+import { expirePointsTx } from "../../data/shop/money";
+import { statementUrl, useSmsLimit } from "../money/shared";
 
 const STATUSES: LifecycleStatus[] = ["trialing", "active", "past_due", "restricted", "suspended", "pending_review"];
 
@@ -19,6 +24,7 @@ export default function DemoControls({ open, onClose }: { open: boolean; onClose
   const { tenant } = useEntitlement();
   const toast = useToast();
   const run = useShopRun();
+  const smsLimit = useSmsLimit();
   const bn = settings.lang === "bn";
   const plans = useMockDb(db => db.plans);
   const versions = useMockDb(db => db.planVersions);
@@ -61,6 +67,36 @@ export default function DemoControls({ open, onClose }: { open: boolean; onClose
             const r = verifyStock(shopStore.get(tenant));
             toast(r.ok ? (bn ? `স্টক ঠিক আছে (${r.checked}টি)` : `Stock verified: ${r.checked} levels match their movements`) : (bn ? `${r.mismatches.length}টি অমিল` : `${r.mismatches.length} stock levels don't match`), r.ok ? "success" : "error");
           }}>{bn ? "স্টক যাচাই" : "Verify stock"}</Button>
+          <Button variant="secondary" block icon="book" onClick={() => {
+            const r = verifyLedgers(shopStore.get(tenant));
+            toast(r.ok ? (bn ? `খাতা ঠিক আছে (${r.checked}টি ব্যালেন্স)` : `Ledgers verified: ${r.checked} balances match their entries`) : (bn ? `${r.problems.length}টি অমিল` : `${r.problems.length} balances don't match: ${r.problems[0]}`), r.ok ? "success" : "error");
+          }}>{bn ? "খাতা যাচাই" : "Verify ledgers"}</Button>
+          <Button variant="secondary" block icon="clock" onClick={() => {
+            // what the phase-H cron does: release SMS held for quiet hours, send due reminders, expire old points
+            try {
+              const r = run((d, ctx) => {
+                const a = dispatchDueTx(d, ctx, { smsLimit, payLink: c => { const l = d.shareLinks.find(x => x.customerId === c.id && !x.revokedAt && new Date(x.expiresAt) > ctx.now); return l ? statementUrl(tenant.slug, l.token) : ""; } });
+                const b = expirePointsTx(a.db, ctx);
+                const c = autoCancelTx(b.db, ctx);
+                return { db: c.db, released: a.released, reminded: a.reminded, expired: b.expired, cancelled: c.cancelled };
+              });
+              toast(bn ? `${r.released}টি SMS ছাড়া হয়েছে · ${r.reminded}টি রিমাইন্ডার · ${r.expired} পয়েন্ট মেয়াদোত্তীর্ণ · ${r.cancelled}টি পুরোনো অর্ডার বাতিল` : `Released ${r.released} held SMS · sent ${r.reminded} reminders · expired ${r.expired} points · cancelled ${r.cancelled} stale orders`, "success");
+            } catch (e) { toast(e instanceof Error ? e.message : "Failed", "error"); }
+          }}>{bn ? "নির্ধারিত কাজ চালান" : "Run scheduled jobs"}</Button>
+          <Button variant="secondary" block icon="truck" onClick={() => {
+            // stands in for courier webhooks: every parcel on the road moves one step towards delivery
+            try {
+              const n = run((d, ctx) => {
+                let x = d, moved = 0;
+                for (const o of d.orders.filter(y => y.status === "shipped" && y.shipment)) {
+                  const next = nextEvents(o.shipment!.status).find(s => s !== "cancelled" && s !== "failed_attempt");
+                  if (next) { x = courierEventTx(x, o.id, next, ctx); moved++; }
+                }
+                return { db: x, moved };
+              }).moved;
+              toast(bn ? `${n}টি পার্সেল এক ধাপ এগিয়েছে` : `${n} parcels moved one step`, "success");
+            } catch (e) { toast(e instanceof Error ? e.message : "Failed", "error"); }
+          }}>{bn ? "কুরিয়ার আপডেট পাঠান" : "Advance courier parcels"}</Button>
           <Button variant="secondary" block icon="sparkle" onClick={() => { localStorage.removeItem(`devengine_onboarding_draft_${tenant.id}`); run(d => ({ ...d, onboarding: { ...d.onboarding, done: false, step: 0 } })); onClose(); }}>{bn ? "সেটআপ উইজার্ড আবার চালান" : "Restart setup wizard"}</Button>
           <Button variant="secondary" block icon="rotateCcw" onClick={() => { shopStore.reset(tenant); toast(bn ? "দোকানের ডেটা রিসেট হয়েছে" : "Shop data reset"); }}>{bn ? "দোকানের ডেটা রিসেট" : "Reset shop data"}</Button>
         </section>

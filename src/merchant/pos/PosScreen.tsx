@@ -8,6 +8,8 @@ import { toAsciiDigits } from "../../i18n/format";
 import { mockNow } from "../../data/mock/store";
 import { errorText, useShopRun } from "../../data/shop/actions";
 import { completeSaleTx, holdTx, resumeCheck, ShopError } from "../../data/shop/core";
+import { queueMessageTx } from "../../data/shop/ledger";
+import { currentSession } from "../../data/shop/money";
 import { sellable } from "../../data/shop/stock";
 import { useShop } from "../../data/shop/store";
 import type { HeldSale, Product, Sale, SalePayment } from "../../data/shop/types";
@@ -23,10 +25,14 @@ import CartPanel, { type LineEdit } from "./CartPanel";
 import PaymentSheet from "./PaymentSheet";
 import { CustomerPicker, DiscountDialog, HeldSales, Keypad, SerialPicker, VariantPicker } from "./Pickers";
 import { usePosCart } from "./usePosCart";
+import { CouponDialog, SessionBanner } from "./PosExtras";
+import { useSaleFeatures, useSmsLimit } from "../money/shared";
+import { OpenSessionDialog } from "../cash/SessionDialogs";
+import EntrySheet from "../customers/EntrySheet";
 
 const CASHIER = "s2";
 type Approval = { by: string; pct: number; floors: string[] };
-type Modal = null | "customer" | "discount" | "held" | "pay" | "pin" | "return" | "cart";
+type Modal = null | "customer" | "discount" | "held" | "pay" | "pin" | "return" | "cart" | "coupon" | "open" | "collect";
 
 export default function PosScreen() {
   const { tr, bn, money, num, date } = useLocale();
@@ -44,7 +50,9 @@ export default function PosScreen() {
   const db = useShop(d => d);
   const branchId = activeBranch.id;
   const listsOn = can("catalog.price_lists");
-  const cart = usePosCart(db, listsOn, branchId);
+  const features = useSaleFeatures();
+  const smsLimit = useSmsLimit();
+  const cart = usePosCart(db, listsOn, branchId, features);
   const now = mockNow();
 
   // register
@@ -57,6 +65,9 @@ export default function PosScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [branchId]);
   const register = registers.find(r => r.id === registerId);
+  // phase D: with register sessions on, a sale needs this register's session open (counted float)
+  const session = currentSession(db, registerId);
+  const needSession = !!features.requireSession && !session;
 
   // catalogue
   const [q, setQ] = useState("");
@@ -91,15 +102,17 @@ export default function PosScreen() {
   const [busy, setBusy] = useState(false);
   const [approval, setApproval] = useState<Approval | null>(null);
   const [afterPin, setAfterPin] = useState<Modal>(null);
+  /** why the last PIN was asked for when the server side (credit limit) asked, not the cart */
+  const [pinNote, setPinNote] = useState<string | null>(null);
   const anyOpen = modal !== null && modal !== "cart" || !!variantOf || !!serialFor || !!keypad || !!lineDisc || !!done;
 
   // manager approval stays valid while the discount doesn't grow and no new below-floor line appears
   const cap = db.settings.cashierDiscountCapPct;
   const approvedBy = approval && cart.discountPct <= approval.pct + 1e-9 && cart.floorLines.every(l => approval.floors.includes(l.key)) ? approval.by : null;
   const needsPin = (cart.discountPct > cap + 1e-9 || cart.floorLines.length > 0) && !approvedBy;
-  const pinReason = cart.floorLines.length
+  const pinReason = pinNote ?? (cart.floorLines.length
     ? tr("{n} item(s) are below the minimum price.", "{n}টি পণ্য সর্বনিম্ন দামের নিচে।", { n: cart.floorLines.length })
-    : tr("Discount of {pct}% is over the cashier limit of {cap}%.", "{pct}% ছাড় ক্যাশিয়ারের সীমা {cap}% এর বেশি।", { pct: cart.discountPct.toFixed(1), cap });
+    : tr("Discount of {pct}% is over the cashier limit of {cap}%.", "{pct}% ছাড় ক্যাশিয়ারের সীমা {cap}% এর বেশি।", { pct: cart.discountPct.toFixed(1), cap }));
 
   // ── adding items ──
   const addProduct = (p: Product, qty = 1, serialIds?: string[]) => {
@@ -168,7 +181,9 @@ export default function PosScreen() {
     if (!cart.lines.length || !writable) return;
     const missing = cart.lines.find(l => db.products.find(p => p.id === l.productId)?.tracking === "serial" && (l.serialIds?.length ?? 0) !== l.qty);
     if (missing) { const p = db.products.find(x => x.id === missing.productId)!; setSerialFor({ product: p, lineKey: missing.key }); toast(tr("Pick the IMEI first", "আগে IMEI বাছুন"), "info"); return; }
-    if (needsPin) { setAfterPin("pay"); setModal("pin"); return; }
+    if (needSession) { setModal("open"); toast(tr("Open the register first", "আগে রেজিস্টার খুলুন"), "info"); return; }
+    if (cart.coupon && cart.priced.coupon && !cart.priced.coupon.valid) { setModal("coupon"); toast(cart.priced.coupon.reason ?? tr("The coupon is not valid", "কুপন বৈধ নয়"), "error"); return; }
+    if (needsPin) { setPinNote(null); setAfterPin("pay"); setModal("pin"); return; }
     setModal("pay");
   };
   const complete = (payments: SalePayment[]) => {
@@ -177,13 +192,14 @@ export default function PosScreen() {
       const r = run((d, ctx) => completeSaleTx(d, {
         idempotencyKey: cart.idemKey, branchId, registerId, cashierId: CASHIER, customerId: cart.customer?.id ?? null,
         lines: cart.lines, cartDiscount: cart.cartDiscount, payments, approvedBy, discountCapPct: cap,
+        sessionId: session?.id ?? null, couponCode: cart.coupon || null, features,
       }, ctx));
       setDone(r.sale);
       setModal(null);
       cart.clear();
       setApproval(null);
     } catch (e) {
-      if (e instanceof ShopError && e.code === "approval") { setAfterPin("pay"); setModal("pin"); }
+      if (e instanceof ShopError && e.code === "approval") { setPinNote(e.message); setAfterPin("pay"); setModal("pin"); }
       toast(errorText(e), "error");
     } finally { setBusy(false); }
   };
@@ -259,13 +275,15 @@ export default function PosScreen() {
   const panel = (
     <CartPanel cart={cart} db={db} header={header} readOnly={!writable} canHold={can("pos.hold_resume")} holdNote={upsell("pos.hold_resume", "Hold & resume is on the", "হোল্ড")}
       onCustomer={() => setModal("customer")} onDiscount={() => setModal("discount")} onEdit={editLine} onHold={hold} onPay={pay}
-      onClear={() => { cart.clear(); setApproval(null); toast(tr("Cart cleared", "কার্ট খালি"), "info"); }} stockOf={stockById} />
+      onClear={() => { cart.clear(); setApproval(null); toast(tr("Cart cleared", "কার্ট খালি"), "info"); }} stockOf={stockById}
+      onCoupon={features.coupons ? () => setModal("coupon") : undefined} onCollect={can("khata.core") ? () => setModal("collect") : undefined} showPoints={features.loyalty} />
   );
 
   return (
     <div className="flex min-h-0 flex-1 bg-[#f4f4f5]">
       <section className="flex min-w-0 flex-1 flex-col">
         <div className="shrink-0 space-y-3 px-3 pb-3 pt-3 sm:px-5 sm:pt-4">
+          {needSession && <SessionBanner registerName={register?.name ?? tr("This register", "এই রেজিস্টার")} disabled={!writable} onOpen={() => setModal("open")} />}
           {!writable && <div className="rounded-xl bg-amber-50 px-3 py-2 text-[13px] font-medium text-amber-800">{tr("Read-only: the POS can't take new sales until the plan is renewed.", "শুধু দেখা যাবে: প্ল্যান নবায়ন না হওয়া পর্যন্ত নতুন বিক্রি হবে না।")}</div>}
           <div className="flex items-center gap-2">
             <label className="flex h-12 min-w-0 flex-1 items-center gap-3 rounded-2xl bg-white px-4 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-neutral-200 transition-shadow focus-within:ring-2 focus-within:ring-black">
@@ -401,8 +419,11 @@ export default function PosScreen() {
         }} />
       <HeldSales open={modal === "held"} onClose={() => setModal(null)} branchId={branchId} onResume={resume} />
       <PinDialog open={modal === "pin"} onClose={() => setModal(null)} reason={pinReason}
-        onApprove={by => { setApproval({ by, pct: cart.discountPct, floors: cart.floorLines.map(l => l.key) }); const next = afterPin; setAfterPin(null); setTimeout(() => setModal(next), 0); }} />
-      <PaymentSheet open={modal === "pay"} onClose={() => setModal(null)} total={cart.priced.total} hasCustomer={!!cart.customer} canSplit={can("pos.split_tender")} splitNote={upsell("pos.split_tender", "Split payments are on the", "ভাগ করে পেমেন্ট")} busy={busy} onComplete={complete} />
+        onApprove={by => { setApproval({ by, pct: cart.discountPct, floors: cart.floorLines.map(l => l.key) }); setPinNote(null); const next = afterPin; setAfterPin(null); setTimeout(() => setModal(next), 0); }} />
+      <PaymentSheet open={modal === "pay"} onClose={() => setModal(null)} total={cart.priced.total} hasCustomer={!!cart.customer} canSplit={can("pos.split_tender")} splitNote={upsell("pos.split_tender", "Split payments are on the", "ভাগ করে পেমেন্ট")} busy={busy} onComplete={complete} customer={cart.customer} features={features} />
+      <CouponDialog open={modal === "coupon"} cart={cart} onClose={() => setModal(null)} />
+      {modal === "open" && <OpenSessionDialog registerId={registerId} branchId={branchId} onClose={() => setModal(null)} onOpened={() => { setModal(null); toast(tr("Register open: ready to sell", "রেজিস্টার খোলা: বিক্রি শুরু করুন"), "success"); }} />}
+      <EntrySheet open={modal === "collect" && !!cart.customer} onClose={() => setModal(null)} customerId={cart.customer?.id ?? null} kind="got" />
       <ReturnFlow open={modal === "return"} onClose={() => setModal(null)} saleId={null} onDone={() => setModal(null)} />
 
       {/* receipt */}
@@ -412,7 +433,13 @@ export default function PosScreen() {
             <Button variant="secondary" icon="printer" onClick={() => done && printReceipt(done)}>{tr("Print", "প্রিন্ট")}</Button>
             <Button variant="secondary" icon="send" onClick={() => {
               const c = db.customers.find(x => x.id === done?.customerId);
-              toast(c ? tr("Receipt SMS queued to {p} (sent in phase D)", "{p} এ রসিদ SMS (ফেজ D তে পাঠানো হবে)", { p: c.phone.replace("+880", "0") }) : tr("Add a customer to send an SMS", "SMS পাঠাতে গ্রাহক যোগ করুন"), c ? "success" : "info");
+              if (!c || !done) { toast(tr("Add a customer to send an SMS", "SMS পাঠাতে গ্রাহক যোগ করুন"), "info"); return; }
+              const body = tr("{shop}: invoice {inv}, total {total}. Thank you!", "{shop}: চালান {inv}, মোট {total}। ধন্যবাদ!", { shop: db.settings.nameEn, inv: done.invoiceNo, total: money(done.total) })
+                + (c.due > 0 && done.payments.some(p => p.method === "khata") ? tr(" Khata due {due}.", " খাতায় বাকি {due}।", { due: money(c.due) }) : "");
+              try {
+                const r = run((d, ctx) => queueMessageTx(d, { channel: "sms", to: c.phone, customerId: c.id, kind: "receipt", body }, ctx, { smsLimit }));
+                toast(r.message.status === "sent" ? tr("Receipt SMS sent to {p}", "{p} নম্বরে রসিদ SMS গেছে", { p: c.phone.replace("+880", "0") }) : tr("Receipt SMS queued: quiet hours", "রসিদ SMS অপেক্ষায়: নীরব সময়"), "success");
+              } catch (e) { toast(errorText(e), "error"); }
             }}>SMS</Button>
             <Button variant="secondary" icon="external" onClick={() => {
               const url = `${location.origin}/${tenant.slug}/r/${done?.invoiceNo ?? ""}`;

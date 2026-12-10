@@ -7,6 +7,7 @@ import { toAsciiDigits } from "../../i18n/format";
 import { mockNow } from "../../data/mock/store";
 import { errorText, useShopRun } from "../../data/shop/actions";
 import { voidSaleTx } from "../../data/shop/core";
+import { drawerSession } from "../../data/shop/money";
 import { useShop } from "../../data/shop/store";
 import type { Sale, SaleStatus } from "../../data/shop/types";
 import { exportTables, type ReportTable } from "../../workspace/export";
@@ -180,7 +181,7 @@ function InvoiceDetail({ id }: { id: string }) {
 
   const doVoid = (approver: string) => {
     try {
-      run((d, ctx) => voidSaleTx(d, sale.id, voidReason.trim(), approver, ctx));
+      run((d, ctx) => voidSaleTx(d, sale.id, voidReason.trim(), approver, ctx, { sessionId: drawerSession(d, sale.branchId)?.id ?? null }));
       toast(tr("Invoice {n} voided", "চালান {n} বাতিল হয়েছে", { n: sale.invoiceNo }));
       setVoidOpen(false);
       setVoidReason("");

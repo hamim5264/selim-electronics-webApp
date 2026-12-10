@@ -5,13 +5,16 @@ import Avatar, { ProductThumb } from "../../ui/Avatar";
 import Icon from "../../ui/Icon";
 import { productName } from "../kit";
 import type { PosCart } from "./usePosCart";
+import { PromoLines } from "./PosExtras";
 
 export type LineEdit = "qty" | "price" | "discount" | "serials";
 
-export default function CartPanel({ cart, db, header, readOnly, canHold, holdNote, onCustomer, onDiscount, onEdit, onHold, onPay, onClear, stockOf }: {
+export default function CartPanel({ cart, db, header, readOnly, canHold, holdNote, onCustomer, onDiscount, onEdit, onHold, onPay, onClear, stockOf, onCoupon, onCollect, showPoints }: {
   cart: PosCart; db: ShopDb; header: React.ReactNode; readOnly: boolean; canHold: boolean; holdNote: string;
   onCustomer: () => void; onDiscount: () => void; onEdit: (key: string, what: LineEdit) => void; onHold: () => void; onPay: () => void; onClear: () => void;
   stockOf: (productId: string) => number;
+  /** phase D: coupon entry (promo.coupons), collect a due into the drawer (khata), show loyalty points */
+  onCoupon?: () => void; onCollect?: () => void; showPoints?: boolean;
 }) {
   const { tr, bn, money, num } = useLocale();
   const c = cart.customer;
@@ -33,6 +36,7 @@ export default function CartPanel({ cart, db, header, readOnly, canHold, holdNot
             <span className="block truncate text-[14px] font-semibold">{c ? (bn && c.nameBn ? c.nameBn : c.nameEn) : tr("Walk-in customer", "সাধারণ গ্রাহক")}</span>
             {(c?.due ?? 0) > 0 && <span className="block text-[12px] font-medium text-amber-300">{tr("Due {amount}", "বাকি {amount}", { amount: money(c!.due) })}</span>}
             {pl && <span className="block text-[12px] font-medium text-brand">{bn ? pl.nameBn : pl.name} {tr("prices", "দাম")}</span>}
+            {showPoints && c && c.loyaltyPoints > 0 && <span className="block text-[12px] font-medium text-neutral-300">{tr("{n} points", "{n} পয়েন্ট", { n: num(c.loyaltyPoints) })}</span>}
           </span>
           {c ? (
             <span role="button" tabIndex={0} onClick={e => { e.stopPropagation(); cart.setCustomer(null); }} onKeyDown={e => { if (e.key === "Enter") { e.stopPropagation(); cart.setCustomer(null); } }} aria-label={tr("Remove customer", "গ্রাহক সরান")} className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-400 hover:bg-white/10 hover:text-white"><Icon name="x" size={15} /></span>
@@ -40,6 +44,11 @@ export default function CartPanel({ cart, db, header, readOnly, canHold, holdNot
             <span className="rounded-lg bg-white/10 px-2.5 py-1 text-[12.5px] font-semibold text-brand">{tr("Choose", "বাছুন")}</span>
           )}
         </button>
+        {c && c.due > 0 && onCollect && !readOnly && (
+          <button onClick={onCollect} className="mt-2 flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-amber-400/15 text-[12.5px] font-semibold text-amber-200 hover:bg-amber-400/25">
+            <Icon name="banknote" size={14} />{tr("Collect due ({amount})", "বাকি আদায় ({amount})", { amount: money(c.due) })}
+          </button>
+        )}
       </div>
 
       {/* lines */}
@@ -109,6 +118,13 @@ export default function CartPanel({ cart, db, header, readOnly, canHold, holdNot
             <dt><button disabled={readOnly || !cart.lines.length} onClick={onDiscount} className="font-medium text-neutral-400 underline decoration-white/20 underline-offset-4 hover:text-white disabled:no-underline">{tr("Discount", "ছাড়")}{cart.cartDiscount.value > 0 && cart.cartDiscount.kind === "pct" ? ` (${num(cart.cartDiscount.value)}%)` : ""}</button>{kbd("F3")}</dt>
             <dd className={t.discountTotal ? "font-medium text-brand" : "text-neutral-500"}>{t.discountTotal ? `− ${money(t.discountTotal)}` : money(0)}</dd>
           </div>
+          <PromoLines promos={t.promos} />
+          {onCoupon && (
+            <div className="flex items-center justify-between">
+              <dt><button disabled={readOnly || !cart.lines.length} onClick={onCoupon} className="font-medium text-neutral-400 underline decoration-white/20 underline-offset-4 hover:text-white disabled:no-underline">{tr("Coupon", "কুপন")}</button></dt>
+              <dd className={`font-mono text-[12px] ${t.coupon ? (t.coupon.valid ? "text-brand" : "text-red-400 line-through") : "text-neutral-500"}`}>{cart.coupon || "—"}</dd>
+            </div>
+          )}
           {t.sdTotal > 0 && <Row label={tr("Supplementary duty", "সম্পূরক শুল্ক")} value={money(t.sdTotal)} />}
           {t.vatTotal > 0 && <Row label={tr("VAT (included)", "ভ্যাট (অন্তর্ভুক্ত)")} value={money(t.vatTotal)} muted />}
           {t.rounding !== 0 && <Row label={tr("Rounding", "রাউন্ডিং")} value={`${t.rounding > 0 ? "+" : "−"} ${money(Math.abs(t.rounding))}`} muted />}

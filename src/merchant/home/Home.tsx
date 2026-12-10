@@ -6,6 +6,8 @@ import { useLocale } from "../../i18n";
 import { mockNow } from "../../data/mock/store";
 import { DAY, expiring, lowStock } from "../../data/shop/stock";
 import { useShop } from "../../data/shop/store";
+import { khataTotals, overdueCustomers } from "../../data/shop/ledger";
+import { turnoverAlert } from "../../data/shop/vat";
 import Avatar, { ProductThumb } from "../../ui/Avatar";
 import Button from "../../ui/Button";
 import { StatCard } from "../../ui/Display";
@@ -46,7 +48,9 @@ export default function Home() {
       top: [...top.entries()].sort((a, b) => b[1].revenue - a[1].revenue).slice(0, 5),
     };
   }, [db, branchIds.join(), now.toDateString()]); // eslint-disable-line react-hooks/exhaustive-deps
-  const dues = db.customers.reduce((a, c) => a + c.due, 0);
+  const dues = khataTotals(db);
+  const overdue = useMemo(() => overdueCustomers(db, now).length, [db]); // eslint-disable-line react-hooks/exhaustive-deps
+  const vatAlert = useMemo(() => turnoverAlert(db, now), [db]); // eslint-disable-line react-hooks/exhaustive-deps
   const low = useMemo(() => lowStock(db, branchIds).sort((a, b) => a.qty - b.qty), [db, branchIds.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const exp = useMemo(() => expiring(db, now, 60).filter(x => branchIds.includes(x.batch.branchId)), [db, branchIds.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const max = Math.max(1, ...s.days.map(x => x.total));
@@ -61,12 +65,27 @@ export default function Home() {
         <Button icon="zap" onClick={() => go("pos")}>{tr("New sale", "নতুন বিক্রি")}</Button>
       </>}>
       <SetupChecklist />
+      {vatAlert && (
+        <button type="button" onClick={() => go("reports/vat")} className={`flex w-full items-start gap-3 rounded-2xl border p-4 text-left ${vatAlert.level === "over" ? "border-red-200 bg-red-50" : "border-amber-200 bg-amber-50"}`}>
+          <Icon name="alertCircle" size={18} className={vatAlert.level === "over" ? "mt-0.5 text-red-600" : "mt-0.5 text-amber-700"} />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[14px] font-semibold">{vatAlert.level === "over"
+              ? tr("Your turnover passed {t}: VAT registration may be required", "টার্নওভার {t} পেরিয়েছে: ভ্যাট নিবন্ধন লাগতে পারে", { t: moneyShort(vatAlert.threshold) })
+              : tr("Your 12-month turnover is close to {t}", "১২ মাসের টার্নওভার {t}-এর কাছাকাছি", { t: moneyShort(vatAlert.threshold) })}</span>
+            <span className="mt-0.5 block text-[12.5px] text-neutral-600">{tr("{total} in the last 12 months. Talk to your accountant; open the turnover monitor for details.", "গত ১২ মাসে {total}। হিসাবরক্ষকের সাথে কথা বলুন; বিস্তারিত দেখুন।", { total: moneyShort(vatAlert.total) })}</span>
+          </span>
+          <Icon name="chevronRight" size={16} className="mt-0.5 text-neutral-400" />
+        </button>
+      )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label={tr("Today's sales", "আজকের বিক্রি")} value={money(s.today)} icon="sales" trend={delta === null ? undefined : delta >= 0 ? "up" : "down"} sub={delta === null ? tr("No sales yesterday", "গতকাল বিক্রি নেই") : tr("{n}% vs yesterday", "গতকালের তুলনায় {n}%", { n: num(Math.abs(delta)) })} />
         <StatCard label={tr("Transactions", "লেনদেন")} value={num(s.count)} icon="receipt" sub={s.count ? tr("Avg {a}", "গড় {a}", { a: money(Math.round(s.today / s.count)) }) : tr("Today", "আজ")} />
         <StatCard label={tr("Gross profit", "মোট লাভ")} value={money(s.profit)} icon="trendUp" sub={tr("Today, before expenses", "আজ, খরচের আগে")} />
-        <StatCard label={tr("Customer dues", "গ্রাহকের বাকি")} value={money(dues)} icon="wallet" sub={tr("{n} customers", "{n} জন গ্রাহক", { n: num(db.customers.filter(c => c.due > 0).length) })} />
+        <button type="button" onClick={() => go("khata")} className="text-left">
+          <StatCard label={tr("Customer dues", "গ্রাহকের বাকি")} value={money(dues.get)} icon="wallet"
+            sub={overdue ? tr("{n} customers · {o} overdue", "{n} জন · {o} জন মেয়াদোত্তীর্ণ", { n: num(dues.owing), o: num(overdue) }) : tr("{n} customers", "{n} জন গ্রাহক", { n: num(dues.owing) })} />
+        </button>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">

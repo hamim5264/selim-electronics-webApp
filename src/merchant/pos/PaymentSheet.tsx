@@ -3,24 +3,26 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "../../i18n";
 import { toAsciiDigits } from "../../i18n/format";
 import { mockNow } from "../../data/mock/store";
-import { trxSeen } from "../../data/shop/core";
+import { trxSeen, type SaleFeatures } from "../../data/shop/core";
+import { cardProblem, findCard, pointsFor, pointsValue } from "../../data/shop/money";
 import { quickCash, settle } from "../../data/shop/posMath";
 import { useShop } from "../../data/shop/store";
-import type { SalePayment, Tender } from "../../data/shop/types";
+import type { Customer, SalePayment, Tender } from "../../data/shop/types";
 import Button from "../../ui/Button";
 import Icon from "../../ui/Icon";
 import { Dialog } from "../../ui/Sheet";
 import { tenderLabel } from "../sales/Receipt";
 
-type Row = { method: Tender; amount: string; trxId: string };
+type Row = { method: Tender; amount: string; trxId: string; code?: string };
 const ORDER: Tender[] = ["cash", "bkash", "nagad", "rocket", "upay", "card", "bangla_qr", "khata"];
-const ICON: Record<string, string> = { cash: "banknote", bkash: "phone", nagad: "phone", rocket: "phone", upay: "phone", card: "card", bangla_qr: "grid", khata: "book" };
+const ICON: Record<string, string> = { cash: "banknote", bkash: "phone", nagad: "phone", rocket: "phone", upay: "phone", card: "card", bangla_qr: "grid", khata: "book", gift_card: "gift", loyalty: "star" };
 const NEEDS_TRX: Tender[] = ["bkash", "nagad", "rocket", "upay", "card", "bangla_qr"];
 const toPaisa = (s: string) => Math.round((Number(toAsciiDigits(s).replace(/[^0-9.]/g, "")) || 0) * 100);
 const toTaka = (p: number) => (p / 100).toFixed(p % 100 ? 2 : 0);
 
-export default function PaymentSheet({ open, onClose, total, hasCustomer, canSplit, splitNote, busy, onComplete }: {
+export default function PaymentSheet({ open, onClose, total, hasCustomer, canSplit, splitNote, busy, onComplete, customer = null, features = {} }: {
   open: boolean; onClose: () => void; total: number; hasCustomer: boolean; canSplit: boolean; splitNote: string; busy: boolean;
+  /** phase D: gift card and points tenders, and the credit-limit warning */ customer?: Customer | null; features?: SaleFeatures;
   onComplete: (payments: SalePayment[]) => void;
 }) {
   const { tr, bn, money, num } = useLocale();
@@ -29,26 +31,55 @@ export default function PaymentSheet({ open, onClose, total, hasCustomer, canSpl
   const [rows, setRows] = useState<Row[]>([]);
   const [active, setActive] = useState(0);
   const amountRef = useRef<HTMLInputElement>(null);
-  const tenders = ORDER.filter(m => m === "khata" || (settings as unknown as Record<string, boolean>)[m]);
+  const loyaltyCfg = db.settings.loyalty;
+  const loyaltyOn = !!features.loyalty && loyaltyCfg.enabled;
+  const tenders: Tender[] = [...ORDER.filter(m => m === "khata" || (settings as unknown as Record<string, boolean>)[m]),
+    ...(features.giftCards ? ["gift_card" as Tender] : []), ...(loyaltyOn ? ["loyalty" as Tender] : [])];
 
   useEffect(() => {
     if (open) { setRows([{ method: "cash", amount: toTaka(total), trxId: "" }]); setActive(0); }
   }, [open, total]);
 
-  const payments = useMemo(() => rows.map(r => ({ method: r.method, amount: toPaisa(r.amount), trxId: r.trxId.trim() || undefined })), [rows]);
+  const payments = useMemo(() => rows.map(r => {
+    const p: SalePayment = { method: r.method, amount: toPaisa(r.amount), trxId: r.trxId.trim() || undefined };
+    if (r.method === "gift_card") p.giftCardId = findCard(db, r.code ?? "")?.id;
+    if (r.method === "loyalty") p.points = pointsFor(p.amount, loyaltyCfg.redeemValuePerPoint);
+    return p;
+  }), [rows, db, loyaltyCfg.redeemValuePerPoint]);
   const s = settle(total, payments);
   const row = rows[active];
   const missingTrx = payments.some(p => NEEDS_TRX.includes(p.method) && !p.trxId);
   const khataNoCustomer = payments.some(p => p.method === "khata" && p.amount > 0) && !hasCustomer;
   const zero = payments.some(p => p.amount <= 0);
-  const ready = s.valid && !missingTrx && !khataNoCustomer && !zero && !busy;
   const now = mockNow();
+  // gift cards: the code must be live and each card covers at most its balance
+  const cardIssue = (i: number): string | null => {
+    const r = rows[i];
+    if (r.method !== "gift_card") return null;
+    const card = findCard(db, r.code ?? "");
+    if (!r.code?.trim()) return tr("Enter the card code", "কার্ড কোড দিন");
+    const why = cardProblem(card, now);
+    if (why) return why;
+    const used = rows.reduce((sum, x, j) => (x.method === "gift_card" && findCard(db, x.code ?? "")?.id === card!.id ? sum + payments[j].amount : sum), 0);
+    return used > card!.balance ? tr("Card has only {a}", "কার্ডে মাত্র {a}", { a: money(card!.balance) }) : null;
+  };
+  const pointsUsed = payments.filter(p => p.method === "loyalty").reduce((sum, p) => sum + (p.points ?? 0), 0);
+  const loyaltyIssue = !payments.some(p => p.method === "loyalty" && p.amount > 0) ? null
+    : !customer ? tr("Points need a customer", "পয়েন্টের জন্য গ্রাহক লাগবে")
+    : pointsUsed < loyaltyCfg.minRedeem ? tr("Use at least {n} points", "কমপক্ষে {n} পয়েন্ট", { n: num(loyaltyCfg.minRedeem) })
+    : pointsUsed > customer.loyaltyPoints ? tr("Only {n} points available", "মাত্র {n} পয়েন্ট আছে", { n: num(customer.loyaltyPoints) }) : null;
+  const anyCardIssue = rows.some((_, i) => cardIssue(i));
+  const khataAmt = payments.filter(p => p.method === "khata").reduce((sum, p) => sum + p.amount, 0);
+  const overLimit = !!features.creditLimits && !!customer && customer.creditLimit != null && khataAmt > 0 && customer.due + khataAmt > customer.creditLimit;
+  const ready = s.valid && !missingTrx && !khataNoCustomer && !zero && !busy && !anyCardIssue && !loyaltyIssue;
 
   const patch = (i: number, p: Partial<Row>) => setRows(rs => rs.map((r, j) => (j === i ? { ...r, ...p } : r)));
   const remainingExcept = (i: number) => Math.max(0, total - payments.reduce((sum, p, j) => (j === i ? sum : sum + p.amount), 0));
   const pickTender = (m: Tender) => {
     // one tender: switch it; split: change the active row
-    patch(active, { method: m, trxId: "", amount: toTaka(remainingExcept(active)) });
+    const rem = remainingExcept(active);
+    const amt = m === "loyalty" && customer ? Math.min(rem, pointsValue(customer.loyaltyPoints, loyaltyCfg.redeemValuePerPoint)) : rem;
+    patch(active, { method: m, trxId: "", code: "", amount: toTaka(amt) });
     setTimeout(() => amountRef.current?.focus(), 0);
   };
   const addRow = () => {
@@ -76,7 +107,7 @@ export default function PaymentSheet({ open, onClose, total, hasCustomer, canSpl
     <Dialog open={open} onClose={onClose} title={tr("Payment", "পেমেন্ট")} size="lg"
       footer={
         <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="min-w-0 flex-1 text-[12.5px] text-neutral-500">{khataNoCustomer ? <span className="font-medium text-amber-700">{tr("Credit (khata) needs a customer. Choose one first (F2).", "বাকির জন্য গ্রাহক লাগবে (F2)।")}</span> : missingTrx ? <span className="font-medium text-amber-700">{tr("Enter the TrxID or last 4 digits", "TrxID বা শেষ ৪ সংখ্যা দিন")}</span> : tr("Press Enter to complete", "সম্পন্ন করতে Enter চাপুন")}</div>
+          <div className="min-w-0 flex-1 text-[12.5px] text-neutral-500">{loyaltyIssue ? <span className="font-medium text-amber-700">{loyaltyIssue}</span> : overLimit ? <span className="font-medium text-amber-700">{tr("Over {name}'s credit limit of {limit}: a manager PIN will be asked.", "{name}-এর বাকির সীমা {limit} ছাড়িয়েছে: ম্যানেজার পিন লাগবে।", { name: customer!.nameEn, limit: money(customer!.creditLimit ?? 0) })}</span> : khataNoCustomer ? <span className="font-medium text-amber-700">{tr("Credit (khata) needs a customer. Choose one first (F2).", "বাকির জন্য গ্রাহক লাগবে (F2)।")}</span> : missingTrx ? <span className="font-medium text-amber-700">{tr("Enter the TrxID or last 4 digits", "TrxID বা শেষ ৪ সংখ্যা দিন")}</span> : tr("Press Enter to complete", "সম্পন্ন করতে Enter চাপুন")}</div>
           <Button size="lg" icon="check" disabled={!ready} loading={busy} onClick={complete}>{tr("Complete sale", "বিক্রি সম্পন্ন")}</Button>
         </div>
       }>
@@ -94,10 +125,10 @@ export default function PaymentSheet({ open, onClose, total, hasCustomer, canSpl
         </div>
 
         {/* tenders */}
-        <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+        <div className={`grid grid-cols-4 gap-2 ${tenders.length > 8 ? "sm:grid-cols-5" : "sm:grid-cols-8"}`}>
           {tenders.map(m => {
             const on = row.method === m;
-            const off = m === "khata" && !hasCustomer;
+            const off = (m === "khata" || m === "loyalty") && !hasCustomer;
             return (
               <button key={m} onClick={() => pickTender(m)} aria-pressed={on} title={off ? tr("Choose a customer first", "আগে গ্রাহক বাছুন") : undefined}
                 className={`flex h-[68px] flex-col items-center justify-center gap-1 rounded-xl border text-[11.5px] font-semibold leading-tight transition-colors ${on ? "border-black bg-black text-white" : "border-neutral-200 hover:border-black"} ${off ? "opacity-45" : ""}`}>
@@ -133,6 +164,21 @@ export default function PaymentSheet({ open, onClose, total, hasCustomer, canSpl
                     {dup[i] && <p className="mt-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-amber-700"><Icon name="alertCircle" size={14} />{tr("This TrxID was already used on {inv}. Check before completing.", "এই TrxID {inv} তে ব্যবহৃত হয়েছে। যাচাই করুন।", { inv: dup[i]!.invoiceNo })}</p>}
                     {r.method !== "card" && settings.walletNumber && <p className="mt-1.5 text-[12px] text-neutral-500">{tr("Merchant number", "মার্চেন্ট নম্বর")}: <span className="font-mono font-medium text-black">{settings.walletNumber}</span></p>}
                   </div>
+                )}
+                {r.method === "gift_card" && (() => {
+                  const card = findCard(db, r.code ?? "");
+                  const issue = cardIssue(i);
+                  return (
+                    <div className="mt-2">
+                      <input value={r.code ?? ""} onChange={e => patch(i, { code: e.target.value.toUpperCase().replace(/\s/g, "") })} onFocus={() => setActive(i)}
+                        placeholder={tr("Gift card code", "গিফট কার্ড কোড")} aria-label={tr("Gift card code", "গিফট কার্ড কোড")} className="h-11 w-full rounded-xl border border-neutral-200 px-3.5 font-mono text-[14px] uppercase focus:border-black focus:outline-none" />
+                      {r.code && (issue ? <p className="mt-1.5 text-[12.5px] font-medium text-red-600">{issue}</p>
+                        : card && <p className="mt-1.5 text-[12.5px] font-medium text-cyan-700">{tr("Balance {a}", "ব্যালেন্স {a}", { a: money(card.balance) })}</p>)}
+                    </div>
+                  );
+                })()}
+                {r.method === "loyalty" && customer && (
+                  <p className="mt-2 text-[12.5px] text-neutral-600">{tr("Uses {p} of {n} points (1 point = {v})", "{n} পয়েন্টের মধ্যে {p} ব্যবহার (১ পয়েন্ট = {v})", { p: num(payments[i].points ?? 0), n: num(customer.loyaltyPoints), v: money(loyaltyCfg.redeemValuePerPoint) })}</p>
                 )}
                 {r.method === "cash" && isActive && (
                   <div className="mt-2 flex flex-wrap gap-1.5">

@@ -10,7 +10,7 @@ import { printNode } from "../kit";
 const TENDER: Record<string, [string, string]> = {
   cash: ["Cash", "নগদ"], bkash: ["bKash", "বিকাশ"], nagad: ["Nagad", "নগদ (মোবাইল)"], rocket: ["Rocket", "রকেট"], upay: ["Upay", "উপায়"],
   card: ["Card", "কার্ড"], bangla_qr: ["Bangla QR", "বাংলা QR"], khata: ["Credit (khata)", "বাকি (খাতা)"], gift_card: ["Gift card", "গিফট কার্ড"],
-  exchange: ["Exchange credit", "এক্সচেঞ্জ ক্রেডিট"], store_credit: ["Store credit", "স্টোর ক্রেডিট"],
+  loyalty: ["Loyalty points", "লয়্যালটি পয়েন্ট"], exchange: ["Exchange credit", "এক্সচেঞ্জ ক্রেডিট"], cod: ["Cash on delivery", "ক্যাশ অন ডেলিভারি"], store_credit: ["Store credit", "স্টোর ক্রেডিট"],
 };
 export const tenderLabel = (m: string, bn: boolean) => (TENDER[m] ? TENDER[m][bn ? 1 : 0] : m);
 
@@ -61,6 +61,8 @@ export function ReceiptView({ sale, db, settings, branchName, cashier, width = s
       <Rule />
       <Row a={L("Subtotal", "উপমোট")} b={m(sale.subtotal)} />
       {sale.discountTotal > 0 && <Row a={L("Discount", "ছাড়")} b={`-${m(sale.discountTotal)}`} />}
+      {(sale.promotions ?? []).map(p => <Row key={p.id} a={`  ${p.name}`} b={`-${m(p.amount)}`} />)}
+      {sale.couponCode && <Row a={`  ${L("Coupon", "কুপন")}`} b={sale.couponCode} />}
       {settings.receipt.showVatBreakdown && sale.sdTotal > 0 && <Row a={L("SD", "সম্পূরক শুল্ক")} b={m(sale.sdTotal)} />}
       {settings.receipt.showVatBreakdown && sale.vatTotal > 0 && <Row a={`${L("VAT", "ভ্যাট")}${sale.lines.every(l => l.vatRate === sale.lines[0].vatRate) ? ` ${sale.lines[0].vatRate}%` : ""}${settings.vat.pricesIncludeVat ? ` (${L("incl.", "সহ")})` : ""}`} b={m(sale.vatTotal)} />}
       {sale.rounding !== 0 && <Row a={L("Rounding", "রাউন্ডিং")} b={m(sale.rounding)} />}
@@ -72,6 +74,14 @@ export function ReceiptView({ sale, db, settings, branchName, cashier, width = s
           {p.change ? <Row a={L("Change", "ফেরত")} b={m(p.change)} /> : null}
         </div>
       ))}
+      {sale.loyalty && (sale.loyalty.earned > 0 || sale.loyalty.redeemed > 0) && (
+        <>
+          <Rule />
+          {sale.loyalty.redeemed > 0 && <Row a={L("Points used", "ব্যবহৃত পয়েন্ট")} b={n(sale.loyalty.redeemed)} />}
+          {sale.loyalty.earned > 0 && <Row a={L("Points earned", "অর্জিত পয়েন্ট")} b={`+${n(sale.loyalty.earned)}`} />}
+        </>
+      )}
+      {customer && sale.payments.some(p => p.method === "khata") && <Row a={L("Khata balance now", "এখন খাতায় বাকি")} b={m(customer.due)} bold />}
       <Rule />
       <div className="text-center">{settings.receipt.footer}</div>
       <div className="mt-1 text-center" style={{ fontSize: "9px" }}>Powered by DevEngine POS</div>

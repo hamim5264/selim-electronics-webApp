@@ -68,7 +68,7 @@ export default function CommandPalette({ open, onClose, onNavigate, isLocked }: 
     const customers: Entry[] = db.customers.map(c => ({
       key: `c-${c.id}`, group: "customers" as const, label: bn && c.nameBn ? c.nameBn : c.nameEn,
       sub: `${c.phone.replace("+880", "0")}${c.due ? ` · ${t("pos.due", { amount: money(c.due) })}` : ""}`,
-      hay: `${c.nameEn} ${c.nameBn ?? ""} ${c.phone.replace("+880", "0")}`, avatar: c.avatar, run: () => go(c.due ? "customer-dues" : "customers"),
+      hay: `${c.nameEn} ${c.nameBn ?? ""} ${c.phone.replace("+880", "0")}`, avatar: c.avatar, run: () => go(`customers/${c.id}`),
     }));
     const sales: Entry[] = db.sales.slice(0, 400).map(x => ({ key: `s-${x.id}`, group: "sales" as const, label: x.invoiceNo, sub: money(x.total), icon: "receipt", run: () => go(`sales/${x.id}`) }));
     return [...actions, ...pages, ...products, ...customers, ...sales];
@@ -77,7 +77,7 @@ export default function CommandPalette({ open, onClose, onNavigate, isLocked }: 
 
   const results = useMemo(() => {
     const s = norm(q);
-    if (!s) return entries.filter(e => e.group === "actions" || (e.group === "pages" && ["n-dashboard", "n-pos", "n-products", "n-customers", "n-customer-dues", "n-reports"].includes(e.key)) || e.key === `p-${entries.find(x => x.group === "products")?.key.slice(2)}`);
+    if (!s) return entries.filter(e => e.group === "actions" || (e.group === "pages" && ["n-dashboard", "n-pos", "n-products", "n-customers", "n-khata", "n-reports"].includes(e.key)) || e.key === `p-${entries.find(x => x.group === "products")?.key.slice(2)}`);
     const words = s.split(" ");
     return entries.filter(e => {
       if (e.group === "sales" && s.length < 4) return false;

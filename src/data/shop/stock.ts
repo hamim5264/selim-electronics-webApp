@@ -1,5 +1,5 @@
 // Stock rules (docs/phase-C §5.4): on-hand is always Σ movements; levels are a maintained cache.
-import type { Batch, Product, ShopDb, StockMovement } from "./types";
+import type { Batch, Order, Product, ShopDb, StockMovement } from "./types";
 
 export const levelKey = (productId: string, branchId: string) => `${productId}|${branchId}`;
 export const DAY = 86400000;
@@ -48,19 +48,38 @@ export function allocateFefo(db: Pick<ShopDb, "batches" | "movements">, productI
   return { allocations, shortfall: Math.max(0, left) };
 }
 
-/** Sellable qty: batch items exclude expired batches; serial items count in-stock serials. */
-export function sellable(db: ShopDb, p: Product, branchId: string, now: Date): number {
+/** Orders that hold stock (phase E §5.2): confirmed or packed, or on hold from one of those. */
+export const holdsStock = (o: Pick<Order, "status" | "holdFrom">) => o.status === "confirmed" || o.status === "packed" || (o.status === "on_hold" && (o.holdFrom === "confirmed" || o.holdFrom === "packed"));
+/** Quantity of a product reserved by online orders at a branch (bundles reserve their parts). */
+export function reservedQty(db: Pick<ShopDb, "orders" | "products">, productId: string, branchId: string, excludeOrderId?: string): number {
+  let q = 0;
+  for (const o of db.orders ?? []) {
+    if (o.branchId !== branchId || o.id === excludeOrderId || !holdsStock(o)) continue;
+    for (const l of o.items) {
+      if (l.productId === productId) q += l.qty;
+      else {
+        const p = db.products.find(x => x.id === l.productId);
+        if (p?.kind === "bundle") for (const bi of p.bundleItems ?? []) if (bi.productId === productId) q += bi.qty * l.qty;
+      }
+    }
+  }
+  return round3(q);
+}
+
+/** Sellable qty: batch items exclude expired batches; serial items count in-stock serials; online reservations are taken off. */
+export function sellable(db: ShopDb, p: Product, branchId: string, now: Date, excludeOrderId?: string): number {
   if (!p.trackStock || p.kind === "service") return Infinity;
   if (p.kind === "bundle") {
     const parts = (p.bundleItems ?? []).map(bi => {
       const c = db.products.find(x => x.id === bi.productId);
-      return c ? Math.floor(sellable(db, c, branchId, now) / bi.qty) : 0;
+      return c ? Math.floor(sellable(db, c, branchId, now, excludeOrderId) / bi.qty) : 0;
     });
     return parts.length ? Math.min(...parts) : 0;
   }
-  if (p.tracking === "serial") return db.serials.filter(s => s.productId === p.id && s.branchId === branchId && s.status === "in_stock").length;
-  if (p.tracking === "batch") return round3(batchesFor(db, p.id, branchId).filter(x => batchState(x.batch, now) !== "expired").reduce((s, x) => s + x.qty, 0));
-  return onHand(db, p.id, branchId);
+  const reserved = reservedQty(db, p.id, branchId, excludeOrderId);
+  if (p.tracking === "serial") return Math.max(0, db.serials.filter(s => s.productId === p.id && s.branchId === branchId && s.status === "in_stock").length - reserved);
+  if (p.tracking === "batch") return Math.max(0, round3(batchesFor(db, p.id, branchId).filter(x => batchState(x.batch, now) !== "expired").reduce((s, x) => s + x.qty, 0) - reserved));
+  return round3(onHand(db, p.id, branchId) - reserved);
 }
 
 export type StockMismatch = { productId: string; branchId: string; level: number; movements: number };

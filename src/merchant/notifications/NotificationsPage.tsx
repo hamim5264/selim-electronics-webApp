@@ -16,7 +16,7 @@ export const notifTypeIcon: Record<Notification["type"], string> = {
 export const sampleNotifications: Notification[] = [
   { id: 1, type: "order", title: "New online order", body: "#ORD-4821 · ৳14,200", time: "2 min ago", read: false, nav: "orders" },
   { id: 2, type: "inventory", title: "Low stock alert", body: "Philips LED Bulb 12W has only 6 units remaining.", time: "18 min ago", read: false, nav: "inventory" },
-  { id: 3, type: "payment", title: "Payment received", body: "Rahim Electronics paid ৳5,000.", time: "42 min ago", read: false, nav: "customer-dues" },
+  { id: 3, type: "payment", title: "Payment received", body: "Rahim Electronics paid ৳5,000.", time: "42 min ago", read: false, nav: "khata" },
   { id: 4, type: "purchase", title: "Purchase received", body: "PO-2048 was received and inventory updated.", time: "1 hr ago", read: false, nav: "purchases" },
   { id: 5, type: "delivery", title: "Delivery update", body: "Order #ORD-4818 is out for delivery.", time: "2 hr ago", read: true, nav: "delivery" },
   { id: 6, type: "inventory", title: "Out of stock", body: "Vision Table Fan 12\" is now out of stock.", time: "3 hr ago", read: true, nav: "inventory" },

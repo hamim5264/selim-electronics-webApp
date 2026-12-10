@@ -6,18 +6,20 @@ export type MathLine = {
   unitPrice: number; // paisa per unit
   qty: number; // may be fractional (kg)
   discount?: Discount; // fixed = paisa off the whole line
+  /** automatic promotion discount in paisa, applied after the line discount (phase D engine) */
+  promoDiscount?: number;
   vatRate: number; // %
   sdRate?: number; // % supplementary duty, applied before VAT
   priceIncludesVat: boolean;
 };
 export type LineResult = {
-  gross: number; lineDiscount: number; cartDiscount: number; net: number;
+  gross: number; lineDiscount: number; promoDiscount: number; cartDiscount: number; net: number;
   /** value before SD and VAT */ base: number; sd: number; vat: number; total: number;
 };
 export type CartResult = {
   lines: LineResult[];
   subtotal: number; // Σ gross
-  discountTotal: number; // line + cart discounts
+  discountTotal: number; // line + promotion + cart discounts
   sdTotal: number;
   vatTotal: number;
   rounding: number;
@@ -62,13 +64,14 @@ export function taxLine(net: number, vatRate: number, sdRate: number, inclusive:
 export function computeCart(lines: MathLine[], cartDiscount?: Discount, opts: { rounding?: boolean } = {}): CartResult {
   const gross = lines.map(l => roundHalfUp(l.unitPrice * l.qty));
   const lineDisc = lines.map((l, i) => discountAmount(l.discount, gross[i]));
-  const afterLine = gross.map((g, i) => g - lineDisc[i]);
+  const promo = lines.map((l, i) => Math.max(0, Math.min(gross[i] - lineDisc[i], roundHalfUp(l.promoDiscount ?? 0))));
+  const afterLine = gross.map((g, i) => g - lineDisc[i] - promo[i]);
   const cartTotal = discountAmount(cartDiscount, afterLine.reduce((s, x) => s + x, 0));
   const share = spreadLargestRemainder(cartTotal, afterLine);
   const results: LineResult[] = lines.map((l, i) => {
     const net = afterLine[i] - share[i];
     const t = taxLine(net, l.vatRate, l.sdRate ?? 0, l.priceIncludesVat);
-    return { gross: gross[i], lineDiscount: lineDisc[i], cartDiscount: share[i], net, ...t };
+    return { gross: gross[i], lineDiscount: lineDisc[i], promoDiscount: promo[i], cartDiscount: share[i], net, ...t };
   });
   const sum = (f: (r: LineResult) => number) => results.reduce((s, r) => s + f(r), 0);
   const raw = sum(r => r.total);
@@ -76,7 +79,7 @@ export function computeCart(lines: MathLine[], cartDiscount?: Discount, opts: { 
   return {
     lines: results,
     subtotal: sum(r => r.gross),
-    discountTotal: sum(r => r.lineDiscount + r.cartDiscount),
+    discountTotal: sum(r => r.lineDiscount + r.promoDiscount + r.cartDiscount),
     sdTotal: sum(r => r.sd),
     vatTotal: sum(r => r.vat),
     rounding: rounded - raw,

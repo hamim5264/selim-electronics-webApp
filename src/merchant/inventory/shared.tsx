@@ -14,6 +14,7 @@ export const REASON: Record<MovementReason, Pair> = {
   transfer_out: ["Transfer out", "ট্রান্সফার পাঠানো"], transfer_in: ["Transfer in", "ট্রান্সফার গ্রহণ"], transfer_loss: ["Lost in transit", "পথে হারানো"],
   damaged: ["Damaged", "নষ্ট"], lost: ["Lost", "হারানো"], found: ["Found", "পাওয়া গেছে"], expired: ["Expired", "মেয়াদোত্তীর্ণ"],
   internal_use: ["Internal use", "নিজস্ব ব্যবহার"], correction: ["Correction", "সংশোধন"], count: ["Stock count", "স্টক গণনা"], void: ["Sale voided", "বিক্রি বাতিল"],
+  supplier_return: ["Returned to supplier", "সরবরাহকারীকে ফেরত"],
 };
 export const TRANSFER_STATUS: Record<TransferStatus, [string, string, Tone]> = {
   draft: ["Draft", "খসড়া", "neutral"], sent: ["In transit", "পথে আছে", "warning"], received: ["Received", "গৃহীত", "success"],

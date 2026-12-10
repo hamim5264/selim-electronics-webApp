@@ -244,17 +244,81 @@ create table vat_settings (tenant_id uuid pk, status text, bin text, circle text
 
 ## 8. Acceptance checklist
 
-- [ ] A Got/Gave entry takes ≤ 3 taps on a phone, and the balance updates immediately.
-- [ ] A credit sale in POS appears in the customer's khata. Paying the due from POS reduces it.
-- [ ] Reversing an entry keeps the history and is audited.
-- [ ] The statement share link opens a public page with the correct balance and the shop's branding.
-- [ ] Promotions: 10% on a category, buy 2 get 1, a coupon code, and a non-stackable conflict all resolve as specified (unit tests).
-- [ ] Session: open → sales → cash out → close shows the correct expected cash and variance; the Z-report prints.
-- [ ] All reports filter by date and branch and export to CSV. VAT registers match the sample data by hand calculation.
-- [ ] The turnover monitor warns at 90% of ৳50 lakh in the demo data.
+- [x] A Got/Gave entry takes ≤ 3 taps on a phone, and the balance updates immediately.
+- [x] A credit sale in POS appears in the customer's khata. Paying the due from POS reduces it.
+- [x] Reversing an entry keeps the history and is audited.
+- [x] The statement share link opens a public page with the correct balance and the shop's branding.
+- [x] Promotions: 10% on a category, buy 2 get 1, a coupon code, and a non-stackable conflict all resolve as specified (unit tests).
+- [x] Session: open → sales → cash out → close shows the correct expected cash and variance; the Z-report prints.
+- [x] All reports filter by date and branch and export to CSV. VAT registers match the sample data by hand calculation.
+- [x] The turnover monitor warns at 90% of ৳50 lakh in the demo data.
 
 ## 9. Open questions and risks
 
 - **Mushak forms:** exact form layouts and numbering (6.7/6.8) and the buyer-info threshold are **unverified**. They need an accountant or NBR rules review before go-live.
 - **SMS rules:** BTRC rules on promotional SMS hours and masking registration. Treat reminders as transactional.
 - **Points tax:** the tax treatment of loyalty points and gift cards needs accountant advice.
+
+## 10. Implementation status (10 Dec 2026)
+
+**Phase D UI is done.** Every item in the §8 checklist passes, through unit tests on the data layer and a real browser (puppeteer) on the demo shops. There is still no backend: each shop's data lives in `localStorage` under `devengine_shop_v1_<tenantId>`, now at schema version 2 (`migrate.ts` upgrades a version 1 shop in place).
+
+### 10.1 Data layer: `src/data/shop/`
+
+| File | What it holds |
+|---|---|
+| `types.ts`, `base.ts` | Phase D types (khata entries, supplier entries, share links, messages, reminders, promotions and redemptions, gift cards and their transactions, loyalty transactions, register sessions, cash movements, expenses, debit notes, audit) and the shared helpers every transaction uses (ids, gap-free numbers, audit) |
+| `ledger.ts` | **Khata and supplier ledgers are append-only.** Got/Gave entries, reversals (a reversing entry, never an edit), FIFO ageing, overdue list, supplier payments, returns and opening balances, SMS (segments, DND hours, monthly limit, opt-out), reminders and the scheduled dispatch, statement share links and pay-by-link, and `verifyLedgers` (every cached balance = Σ its entries) |
+| `promotions.ts` | The pure promotions engine: percent and amount off, buy X get Y, bundle price, tiered spend; scope by product, category or brand; days, hours, dates, usage limits, customer groups, coupons, stacking and priority, never below the minimum price |
+| `money.ts` | Gift cards and store credit, loyalty (earn, redeem, reverse on return, expiry), register sessions (open with denominations, cash in and out, expected cash, close with variance, Z-report summary), expenses and categories |
+| `core.ts` | The sale now runs promotions and coupons, gift card and points tenders, credit limits (manager PIN), and records the register session; void and return post the khata, card, points and drawer effects |
+| `reportKit.ts`, `reports.ts` | 27 report builders over the same ledgers (sales, profit, inventory, customers, suppliers, cash, staff), each returning KPIs, a chart, a table and totals, filtered by Dhaka date range and branch |
+| `vat.ts` | Mushak 9.1 summary (output − credit notes + debit notes − creditable input VAT, due on the 15th), registers 6.1, 6.2, 6.2.1, 6.5, 6.7, 6.8 and 6.10, input VAT eligibility (supplier BIN; bank or cheque above ৳1 lakh), debit notes and the rolling 12-month turnover monitor |
+| `setup.ts` | Settings transactions: promotions, customer groups, loyalty, khata and cash settings |
+| `seedMoney.ts` | 30 days of phase D history generated through the real transactions: credit sales, collections, reminders, supplier payments, closed register sessions with variances, expenses, promotions, gift cards and points, plus turnover brought forward so Rang Fashion sits at 93% of ৳50 lakh |
+| `phaseD.test.ts` | 66 unit tests: seeds reconcile, khata got/gave/reversal/credit sale/return/void, credit-limit PIN, ageing, share and pay links, SMS rules, supplier ledger, every promotion type and conflict, register session expected and variance, gift cards, loyalty, VAT by hand calculation, turnover alert, every report's shape, and the v1 → v2 migration |
+
+### 10.2 Screens
+
+| Area | Files | Notes |
+|---|---|---|
+| Khata | `merchant/khata/KhataHome.tsx`, `KhataSettings.tsx` | "You will get / give", today's collections and credit, overdue, tabs (owing, overdue, advances, reminder queue), latest entries, sticky **Got / Gave**. Settings: reminder template, quiet hours, overdue days, statement link lifetime, drawer variance that needs a reason. Phone bottom tab |
+| Customers | `merchant/customers/*` | List with filters, groups dialog, export; profile with khata ledger (running balance, reverse with reason, photo, print statement), purchases, loyalty, gift cards, notes, addresses; entry sheet (Got in ≤ 3 taps, method and TrxID, cash goes into the open drawer); reminders by SMS or WhatsApp; statement share links |
+| Public statement | `storefront/StatementPage.tsx` | `/:shop/s/:token`, no sign-in, shop branding, Bangla/English, balance and recent entries (no notes or photos), mock bKash/Nagad/card **Pay now** that writes a Got entry. Expired and revoked links explain themselves |
+| Suppliers | `merchant/suppliers/*` | List and payables, ledger (GRNs, payments, returns), pay from the drawer, return to supplier, reverse a payment, print |
+| Cash drawer | `merchant/cash/*` | Panel per register (open with a denomination count, cash in and out, close with count and variance reason), session history, Z-report (print 80 mm) |
+| Expenses | `merchant/expenses/Expenses.tsx` | List, filters, by-category chart, add (paid from the drawer, receipt photo), void with reason, categories |
+| Promotions | `merchant/promotions/*` | List with state, editor for every type with a live preview on a sample cart |
+| Gift cards, loyalty | `merchant/giftcards/GiftCards.tsx`, `merchant/loyalty/Loyalty.tsx` | Issue and print a card, balance and history, void; loyalty settings, members, run expiry |
+| Reports | `merchant/reports/*` | Catalogue by group (locked reports name their plan), one frame for all: date presets or a custom range, branch picker, KPIs, chart (line, bars or the hour × day heatmap), table with totals, CSV/PDF export (`reports.export`), A4 print |
+| VAT centre | `merchant/reports/VatCentre.tsx` | Turnover monitor (every plan), monthly 9.1 summary with due date, links to each register, debit note entry |
+| Finance | `merchant/finance/Finance.tsx` | Profit and loss (from the gross-profit builder less expenses), expenses by category, cash flow, receivables, payables and gift card liability |
+| POS | `merchant/pos/*` | Closed-register banner and open dialog when sessions are on; promotions priced live with offer lines; coupon entry; gift card and points tenders; credit-limit warning and PIN; **Collect due** from the cart; receipt shows offers, points and the khata balance; receipt SMS is queued for real (DND and limit aware). Returns, exchanges and voids move cash through the open drawer |
+| Home | `merchant/home/Home.tsx` | Turnover alert (near or over a threshold) and dues with the overdue count, linking to Khata |
+
+### 10.3 Entitlements wired in this phase
+
+`khata.core`, `khata.reminders_sms`, `khata.reminders_whatsapp`, `khata.credit_limits`, `customers.groups`, `suppliers.payables`, `promo.discount_rules`, `promo.coupons`, `promo.gift_cards`, `promo.loyalty`, `expenses.core`, `pos.register_sessions`, `cash.register_reports`, `reports.basic`, `reports.advanced`, `reports.export`, `reports.vat_mushak` and `limit.sms_month`. Navigation adds Khata, Gift cards, Loyalty and Cash drawer; the old `customer-dues` and `registers` URLs still open the new pages.
+
+### 10.4 Demo tips
+
+- Demo controls add **Verify ledgers** and **Run scheduled jobs** (releases SMS held for quiet hours, sends due reminders, expires old points).
+- Rang Fashion (Starter) shows the turnover warning on Home and in the VAT centre. Shifa Pharmacy (Business) has gift cards and loyalty. Selim Electronics (Growth) has register sessions, promotions, coupons and the VAT registers.
+- Open a customer → **Share** to get a statement link, then open it in a private window to see the public page.
+
+### 10.5 Other changes
+
+- Removed legacy pages: `customers/CustomersPage.tsx`, `customers/CustomerDuesPage.tsx`, `expenses/ExpensesPage.tsx`, `finance/FinancePage.tsx`, `reports/ReportsPage.tsx`, `suppliers/SupplierPayablesPage.tsx`, `purchases/Suppliers.tsx`, `RegistersPage` and the `legacy*.ts` mock lists.
+- Got is cyan and Gave is black, following the black and white theme (the theme maps red to black inside the shop admin).
+
+### 10.6 Verified
+
+- `tsc` clean, 139 vitest tests pass (66 new), `vite build` passes.
+- Puppeteer: every phase D route and all 36 reports on Selim Electronics at 390, 768, 1280 and 1600 px wide, and on Shifa Pharmacy and Rang Fashion at 390 and 1280 px, with no horizontal overflow, no page errors and no React warnings. A POS flow script completes a sale that is recorded against the open register session.
+
+### 10.7 Left for later phases
+
+- Real SMS, WhatsApp and payment gateways (the statement's Pay now is mocked): phase H.
+- Mushak layouts, the VAT thresholds and points tax still need an accountant's review (§9).
+- Offline POS and the customer display: later.
+

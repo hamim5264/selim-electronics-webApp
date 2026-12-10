@@ -6,6 +6,10 @@ import {
   completeSaleTx, holdTx, openingStockTx, receiveGrnTx, returnSaleTx, saveProductTx, savePoTx, saveTransferTx, sendTransferTx, setPoStatusTx, slugify,
   type ProductInput,
 } from "./core";
+import { postKhata } from "./ledger";
+import { phaseDSettings, phaseDTables, phaseESettings, phaseETables } from "./migrate";
+import { seedPhaseD } from "./seedMoney";
+import { seedPhaseE } from "./seedOrders";
 import { allocateFefo, sellable } from "./stock";
 import type { Category, Customer, PriceList, Product, ShopDb, ShopSettings, Supplier, Tender, Unit } from "./types";
 
@@ -229,16 +233,20 @@ export function defaultSettings(t: Tenant, vat: ShopSettings["vat"] = { status: 
     receipt: { width: 80, lang: "both", footer: "Thank you! Goods sold are exchangeable within 7 days with the receipt.", showVatBreakdown: vat.status === "vat" },
     payments: { cash: true, bkash: true, nagad: true, rocket: false, upay: false, card: true, bangla_qr: false, walletNumber: "01711000001" },
     scale: { prefix: "2", itemDigits: 5, valueDigits: 5, mode: "weight" },
+    ...phaseDSettings(),
+    orders: phaseESettings(),
   };
 }
 
 export function emptyShop(t: Tenant): ShopDb {
   return {
-    schema: 1, tenantId: t.id, vertical: t.vertical, branchIds: t.branches.map(b => b.id),
+    schema: 3, tenantId: t.id, vertical: t.vertical, branchIds: t.branches.map(b => b.id),
     products: [], categories: [], brands: [], units: [UNITS.pc, UNITS.box, UNITS.kg], priceLists: [], levels: {}, movements: [], serials: [], batches: [],
     sales: [], returns: [], held: [], customers: [], suppliers: [], purchaseOrders: [], grns: [], transfers: [], counts: [], adjustments: [],
     settings: defaultSettings(t), onboarding: { done: false, step: 0, checklistDismissed: false, storefrontPublished: false, courierConnected: false },
     invites: [], labelQueue: [], seq: {},
+    ...phaseDTables(),
+    ...phaseETables(),
   };
 }
 
@@ -300,10 +308,13 @@ export function buildShopSeed(t: Tenant, now = new Date()): ShopDb {
   const isEl = t.vertical === "electronics";
 
   // people
-  const customers: Customer[] = (isEl ? DEMO_CUSTOMERS.map(x => ({ id: x.id, nameEn: x.nameEn, nameBn: x.nameBn, phone: x.phone, avatar: x.avatar, due: x.due, tag: x.tagEn, createdAt: start.toISOString(), priceListId: x.id === "c3" ? "pl_dealer" : null }))
-    : NAMES_EN.slice(0, 6).map((nm, i) => ({ id: `c${i + 1}`, nameEn: nm, nameBn: NAMES_BN[i], phone: `+88017${String(10000000 + i * 1234567).slice(0, 8)}`, avatar: demoAsset(`people/p${[12, 5, 13, 47, 59, 32][i]}.jpg`), due: 0, createdAt: start.toISOString(), priceListId: t.vertical === "wholesale" && i === 2 ? "pl_dealer" : null })));
+  // balances start at zero: dues carried in from the old paper khata are opening ledger entries
+  const opening: Record<string, number> = isEl ? Object.fromEntries(DEMO_CUSTOMERS.map(x => [x.id, x.due])) : { c1: 640000, c3: 1850000, c5: 220000 };
+  const customers: Customer[] = (isEl ? DEMO_CUSTOMERS.map(x => ({ id: x.id, nameEn: x.nameEn, nameBn: x.nameBn, phone: x.phone, avatar: x.avatar, due: 0, loyaltyPoints: 0, optInSms: x.id !== "c6", tag: x.tagEn, createdAt: start.toISOString(), priceListId: x.id === "c3" ? "pl_dealer" : null }))
+    : NAMES_EN.slice(0, 6).map((nm, i) => ({ id: `c${i + 1}`, nameEn: nm, nameBn: NAMES_BN[i], phone: `+88017${String(10000000 + i * 1234567).slice(0, 8)}`, avatar: demoAsset(`people/p${[12, 5, 13, 47, 59, 32][i]}.jpg`), due: 0, loyaltyPoints: 0, optInSms: true, createdAt: start.toISOString(), priceListId: t.vertical === "wholesale" && i === 2 ? "pl_dealer" : null })));
   const suppliers: Supplier[] = c.suppliers.map(([name, phone], i) => ({ id: `sup${i + 1}`, name, phone, contact: "Sales desk", payable: 0, createdAt: start.toISOString() }));
   d = { ...d, customers, suppliers };
+  for (const [id, due] of Object.entries(opening)) if (due > 0 && customers.some(x => x.id === id)) postKhata(d, { customerId: id, kind: "gave", amount: due, refType: "opening", note: "Balance brought forward from the paper khata", at: start.toISOString(), by: "seed" });
 
   // a purchase receipt three weeks ago
   const sellables = () => d.products.filter(p => !p.archivedAt && p.kind !== "variant_parent" && p.kind !== "service");
@@ -400,5 +411,5 @@ export function buildShopSeed(t: Tenant, now = new Date()): ShopDb {
       }
     } catch { /* ignore */ }
   }
-  return d;
+  return seedPhaseE(seedPhaseD(d, t, now, start), t, now);
 }

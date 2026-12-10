@@ -268,17 +268,71 @@ create table webhook_events (id uuid pk, provider text, event_id text, payload j
 
 ## 8. Acceptance checklist
 
-- [ ] Smart paste extracts the phone, district and items from 5 sample Bangla/English Messenger messages (unit tests).
-- [ ] The risk badge appears within 300 ms (mock) after the phone is entered, with the correct level for each seeded test number.
-- [ ] Confirm reserves stock (visible as "reserved" in inventory); cancel releases it.
-- [ ] Book with the mock Steadfast adapter gives a consignment ID, and the mock webhook simulator advances it to delivered or returned.
-- [ ] RTO receive brings stock back after inspection.
-- [ ] Payout CSV import matches orders and flags a planted mismatch; a dispute can be opened from it.
-- [ ] Delivery charge matches the zone table for Dhaka, Gazipur and Rajshahi addresses.
-- [ ] Inbox works on a phone (cards, sticky action bar, bulk select by long-press).
+- [x] Smart paste extracts the phone, district and items from 5 sample Bangla/English Messenger messages (unit tests).
+- [x] The risk badge appears within 300 ms (mock) after the phone is entered, with the correct level for each seeded test number.
+- [x] Confirm reserves stock (visible as "reserved" in inventory); cancel releases it.
+- [x] Book with the mock Steadfast adapter gives a consignment ID, and the mock webhook simulator advances it to delivered or returned.
+- [x] RTO receive brings stock back after inspection.
+- [x] Payout CSV import matches orders and flags a planted mismatch; a dispute can be opened from it.
+- [x] Delivery charge matches the zone table for Dhaka, Gazipur and Rajshahi addresses.
+- [x] Inbox works on a phone (cards, sticky action bar, bulk select by long-press).
 
 ## 9. Open questions and risks
 
 - **Courier APIs:** payloads and webhook formats must be confirmed with each courier.
 - **Network risk sharing** needs a clear privacy notice in the merchant terms and an opt-out. Review with a lawyer.
 - **Area mapping** between our geo data and each courier's taxonomy is ongoing data work. Unmapped areas need a manual fallback.
+
+## 10. Implementation status (11 Dec 2026)
+
+**Phase E UI is done.** Every item in the §8 checklist passes, through unit tests on the data layer and a real browser (puppeteer) on the demo shops. There is still no backend: shop data is now at schema version 3 (`migrate.ts` upgrades version 1 and 2 shops in place, adding the order tables, default zones and order settings).
+
+### 10.1 Data layer: `src/data/shop/`
+
+| File | What it holds |
+|---|---|
+| `types.ts` | Orders (ship-to, lines, payment mode with advance and COD, risk snapshot, events, comments, tags), shipments and tracking events, courier accounts, delivery zones, payouts and payout lines, disputes, the blocklist and order settings. `cod` is a sale tender |
+| `orders.ts` | The order lifecycle as pure transactions: create (idempotency key, monthly limit, find-or-add the customer by phone, POS pricing and VAT, delivery charge from the zone, advance/COD, risk snapshot, auto-hold), edit until packed, confirm (reserves stock), pack (picks serials), hold/release, cancel, comments, book (idempotent; stock leaves with FEFO batches and serials sold), courier events, RTO receive (good back to stock, damaged written off) and the daily auto-cancel. Delivery (COD) or shipping (prepaid) posts one online invoice with a delivery-charge line |
+| `stock.ts`, `core.ts` | `reservedQty` counts what confirmed and packed orders hold (bundles through their parts); `sellable` and the POS stock check subtract it |
+| `smartPaste.ts` | Reads a Messenger/WhatsApp message in Bangla, English or both: phone (+880, Bangla digits), name, district (with aliases such as Chittagong and Comilla), upazila, address and items with quantities |
+| `risk.ts` | Delivered/returned counts from this shop (12 months) and the mock network (phone hash only), blocklist, recent return; level = trusted, new, watch or high. Test numbers 01711000001 (trusted), 01811000002 (watch), 01911000003 (high), 01611000004 (new), 01511000005 (network only) |
+| `couriers.ts` | Courier list, default zones (Inside Dhaka ৳70, Sub-Dhaka ৳100, Outside Dhaka ৳130 for the first kg), charge and COD fee, mock adapters (quote, book, area mapping with some unmapped districts) and the shipment status flow |
+| `delivery.ts` | COD rows and totals, payout CSV parsing (taka, common column names), matching and import (fees booked as one Transport expense), disputes, courier connect/disconnect/default (masked key only), zones, blocklist, order settings and the courier performance report |
+| `seedOrders.ts` | 21 orders per demo shop at every stage, through the real transactions: Steadfast and Pathao connected, deliveries, returns (one received with a damaged unit), one Steadfast payout with a planted ৳50 short line and its dispute, and a weight dispute |
+| `phaseE.test.ts` | 32 unit tests: smart paste on 5 messages, risk levels for every test number, auto-hold, zone charges, reserve and release, POS blocked by reserved stock, idempotent create and book, order limit, edit until packed, delivered invoice with advance and COD, RTO receive, booking cancelled before pickup, unmapped area and manual tracking, auto-cancel, payout CSV, mismatch and dispute, seeds and the v2 → v3 migration |
+
+### 10.2 Screens
+
+| Area | Files | Notes |
+|---|---|---|
+| Order inbox | `merchant/orders/OrderInbox.tsx` | Tabs by status with counts, new today / to ship / on the road, the monthly order meter, search, source and risk filters, bulk confirm, pack, book and print (packing slips, labels), long-press to select on a phone, settings |
+| New / edit order | `merchant/orders/ManualOrder.tsx` | Smart paste fills the form (the merchant checks it), live risk panel, district and upazila pickers, items, discount, weight, zone charge or a custom one, advance with method and TrxID, "needs advance" warning, confirm-now toggle |
+| Order page | `merchant/orders/OrderDetail.tsx`, `OrderDialogs.tsx`, `BookSheet.tsx` | Items and money, invoice link, courier panel (tracking, fees, payout, timeline) with the update simulator, comments, activity; customer card with call and WhatsApp; risk panel (OTP, ask for advance, block); hold, cancel, serial picking, RTO receive, disputes. Phone: sticky call / WhatsApp / next-step bar |
+| Settings | `merchant/orders/OrderSettings.tsx` | Fulfilment branch, auto-cancel days, advance threshold, auto-hold high risk, network sharing, blocklist |
+| Delivery | `merchant/delivery/*` | Overview (on the road, owed by couriers, returns waiting, courier scores), COD reconciliation (filters, payout import with a preview and sample fill, payout detail), couriers (connect with a tested key, default), zones and charges, disputes (sent, resolved with credit, rejected) |
+| Elsewhere | inventory, customer profile, reports, demo controls | Inventory shows reserved units; the customer profile shows the risk badge; a Courier performance report in a new Delivery group; cash flow counts COD when the courier pays out; demo controls add **Advance courier parcels**, and **Run scheduled jobs** also auto-cancels stale orders |
+
+### 10.3 Entitlements wired in this phase
+
+`orders.inbox`, `orders.manual_social`, `delivery.manual`, `delivery.courier_api`, `delivery.cod_risk`, `delivery.cod_reconcile` and `limit.orders_month` (usage synced from the orders created this month; Starter blocks at the limit, Growth and Business allow overage).
+
+### 10.4 Demo tips
+
+- Selim Electronics (Growth): open **Orders → New order** and paste a message such as `Name: Rakib, 01911000003, House 5, Mirpur, Dhaka` to see a high-risk buyer.
+- Open a shipped order and use the simulator, or **Demo controls → Advance courier parcels**.
+- **Delivery → COD → Import payout → Fill a sample** builds a statement for the parcels awaiting payout.
+
+### 10.5 Other changes
+
+- Removed the legacy `orders/OnlineOrdersPage.tsx` and `delivery/DeliveryPage.tsx`.
+
+### 10.6 Verified
+
+- `tsc` clean, 172 vitest tests pass (32 new), `vite build` passes.
+- Puppeteer: every phase E route (inbox, new, each status, edit, all delivery tabs, the courier report, cash flow, a customer profile, inventory) on Selim Electronics at 390, 768, 1280 and 1600 px, on Shifa Pharmacy and Rang Fashion at 390 and 1280 px (Rang also at 768), with no horizontal overflow and no page errors. A flow script pastes a message, saves, packs, books Steadfast and simulates delivery; the order gets an invoice with a COD payment.
+
+### 10.7 Left for later phases
+
+- Real courier APIs, webhooks and OTP SMS: phase H (the adapters here are mocks).
+- The network risk service and its privacy notice (§9).
+- Storefront orders arrive in this inbox in phase F.

@@ -1,43 +1,22 @@
 // Shop transactions (pure). Each takes the current ShopDb and returns the next one, or throws ShopError.
 // They are the browser mock of the phase-H Postgres functions: rpc_complete_sale, rpc_return_sale,
 // rpc_receive_grn, rpc_send_transfer, rpc_receive_transfer, rpc_post_count (docs/phase-C §6).
+import { ShopError, audit, branchCode, fail, nextNo, uid, type Ctx } from "./base";
+import { postKhata, postSupplier } from "./ledger";
+import { addStoreCredit, cardProblem, postCard, postPoints, pointsFor, pointsToEarn } from "./money";
 import { computeCart, discountAmount, landedPerUnit, roundHalfUp, weightedAvgCost, type Discount } from "./posMath";
-import { allocateFefo, avgCost, batchesFor, batchState, levelKey, onHand, round3, sellable } from "./stock";
+import { evaluatePromotions, type PromoResult } from "./promotions";
+import { allocateFefo, avgCost, batchesFor, batchState, levelKey, onHand, reservedQty, round3, sellable } from "./stock";
 import type {
-  Adjustment, Batch, CartLine, Customer, Grn, GrnLine, HeldSale, MovementReason, Product, PurchaseOrder, RefType, Sale, SaleLine,
-  SalePayment, SaleReturn, Serial, ShopDb, StockCount, StockMovement, Supplier, Tender, Transfer,
+  Adjustment, Batch, CartLine, Customer, Grn, GrnLine, HeldSale, MovementReason, Product, PurchaseOrder, RefType, RefundMethod, Sale, SaleLine,
+  SalePayment, SaleReturn, Serial, ShopDb, StockCount, StockMovement, Supplier, SupplierReturn, Tender, Transfer,
 } from "./types";
 
-export type ShopErrorCode =
-  | "empty" | "not_found" | "stock" | "serial" | "batch" | "payment" | "trx" | "customer" | "approval" | "window"
-  | "limit_reached" | "duplicate" | "state" | "invalid";
-export class ShopError extends Error {
-  code: ShopErrorCode;
-  constructor(code: ShopErrorCode, message: string) {
-    super(message);
-    this.code = code;
-  }
-}
-const fail = (code: ShopErrorCode, msg: string): never => { throw new ShopError(code, msg); };
-
-export type Ctx = { now: Date; by: string };
-
-let n = 0;
-export const uid = (prefix: string) => `${prefix}_${Date.now().toString(36)}${(n++ % 1296).toString(36).padStart(2, "0")}${Math.floor(Math.random() * 1296).toString(36)}`;
+export { ShopError, fail, uid, nextNo, branchCode, type Ctx, type ShopErrorCode } from "./base";
 
 /** Copy the parts a transaction changes, so updates stay immutable without deep clones. */
 function draft(db: ShopDb): ShopDb {
   return { ...db, levels: { ...db.levels }, movements: [...db.movements], serials: [...db.serials], batches: [...db.batches], seq: { ...db.seq } };
-}
-
-export const branchCode = (db: Pick<ShopDb, "tenantId">, branchId: string, branchIds: string[]) => `BR${Math.max(1, branchIds.indexOf(branchId) + 1)}`;
-/** Gap-free per-branch, per-year document numbers: BR1-2026-000123. */
-export function nextNo(d: ShopDb, branchId: string, doc: string, now: Date, prefix: string, width = 6) {
-  const y = now.getFullYear();
-  const k = `${branchId}:${doc}:${y}`;
-  const v = d.seq[k] ?? 1;
-  d.seq[k] = v + 1;
-  return `${prefix}-${y}-${String(v).padStart(width, "0")}`;
 }
 
 /** Append a movement and keep the cached level (on-hand and weighted average cost) in step. */
@@ -55,21 +34,50 @@ const product = (d: ShopDb, id: string) => d.products.find(p => p.id === id) ?? 
 export const displayName = (p: Product, parent?: Product) => (parent && p.attributes ? `${parent.nameEn} (${Object.values(p.attributes).join(" / ")})` : p.nameEn);
 
 // ── sale ────────────────────────────────────────────────────────────────────────
+/**
+ * What the shop's plan switches on for this sale (phase D). The server derives it from the entitlements;
+ * the browser passes it from useEntitlement(). Everything is off when omitted (seeds, phase C tests).
+ */
+export type SaleFeatures = {
+  promotions?: boolean; coupons?: boolean; groups?: boolean; loyalty?: boolean; giftCards?: boolean; creditLimits?: boolean;
+  /** pos.register_sessions: a sale needs an open register session */ requireSession?: boolean;
+};
 export type SaleInput = {
   idempotencyKey: string; branchId: string; registerId: string; cashierId: string; customerId?: string | null;
   lines: CartLine[]; cartDiscount?: Discount; payments: SalePayment[];
-  /** set when a manager PIN approved a below-floor price, a big discount or an out-of-window return */
+  /** set when a manager PIN approved a below-floor price, a big discount, a credit-limit overrun or an out-of-window return */
   approvedBy?: string | null; discountCapPct?: number; note?: string; exchangeOf?: string | null;
+  sessionId?: string | null; couponCode?: string | null; features?: SaleFeatures;
 };
 const NEEDS_TRX: Tender[] = ["bkash", "nagad", "rocket", "upay", "card", "bangla_qr"];
 
-/** Price the cart exactly as completeSale will (the POS shows this). */
-export function priceCart(db: ShopDb, lines: CartLine[], cartDiscount?: Discount) {
-  const items = lines.map(l => {
-    const p = db.products.find(x => x.id === l.productId);
-    return { unitPrice: l.unitPrice, qty: l.qty, discount: l.discount, vatRate: p?.vatRate ?? 0, sdRate: p?.sdRate ?? 0, priceIncludesVat: p?.priceIncludesVat ?? true };
+export type PromoCtx = { now: Date; customerId?: string | null; coupon?: string | null; features?: SaleFeatures };
+/** Run the promotions engine over a cart (null when no promotion feature is on). */
+export function evaluateCart(db: ShopDb, lines: CartLine[], pc?: PromoCtx): PromoResult | null {
+  const f = pc?.features ?? {};
+  if (!pc || (!f.promotions && !f.coupons && !f.groups)) return null;
+  const cust = pc.customerId ? db.customers.find(c => c.id === pc.customerId) : undefined;
+  const group = cust?.groupId ? db.customerGroups.find(g => g.id === cust.groupId) ?? null : null;
+  return evaluatePromotions({
+    lines: lines.map(l => {
+      const p = db.products.find(x => x.id === l.productId);
+      const parent = p?.parentId ? db.products.find(x => x.id === p.parentId) : undefined;
+      const gross = roundHalfUp(l.unitPrice * l.qty);
+      return { productId: l.productId, parentId: p?.parentId ?? null, categoryId: p?.categoryId ?? parent?.categoryId ?? null, brandId: p?.brandId ?? parent?.brandId ?? null, qty: l.qty, unitPrice: l.unitPrice, net: gross - discountAmount(l.discount, gross), minPrice: p?.minPrice };
+    }),
+    promotions: db.promotions, redemptions: db.promoRedemptions, now: pc.now, channel: "pos", customerId: pc.customerId ?? null, group,
+    coupon: pc.coupon ?? null, enabled: { rules: !!f.promotions, coupons: !!f.coupons, groups: !!f.groups },
   });
-  return computeCart(items, cartDiscount, { rounding: db.settings.rounding });
+}
+
+/** Price the cart exactly as completeSale will (the POS shows this). Pass `promo` to apply promotions. */
+export function priceCart(db: ShopDb, lines: CartLine[], cartDiscount?: Discount, promo?: PromoCtx) {
+  const pr = evaluateCart(db, lines, promo);
+  const items = lines.map((l, i) => {
+    const p = db.products.find(x => x.id === l.productId);
+    return { unitPrice: l.unitPrice, qty: l.qty, discount: l.discount, promoDiscount: pr?.perLine[i] ?? 0, vatRate: p?.vatRate ?? 0, sdRate: p?.sdRate ?? 0, priceIncludesVat: p?.priceIncludesVat ?? true };
+  });
+  return { ...computeCart(items, cartDiscount, { rounding: db.settings.rounding }), promos: pr?.applied ?? [], coupon: pr?.coupon ?? null };
 }
 
 /** Discount % over the line's gross: used for the cashier cap. */
@@ -98,6 +106,12 @@ export function completeSaleTx(db: ShopDb, input: SaleInput, ctx: Ctx): { db: Sh
   if (!input.lines.length) fail("empty", "The cart is empty");
   const d = draft(db);
   const { branchId } = input;
+  const f = input.features ?? {};
+  const sessionId = input.sessionId ?? null;
+  if (sessionId) {
+    const ses = d.sessions.find(x => x.id === sessionId);
+    if (!ses || ses.status !== "open" || ses.registerId !== input.registerId) fail("state", "This register's session is closed: open it again");
+  } else if (f.requireSession) fail("state", "Open the register (count the float) before selling");
   const cap = input.discountCapPct ?? d.settings.cashierDiscountCapPct;
   if (!input.approvedBy && effectiveDiscountPct(input.lines, input.cartDiscount) > cap + 1e-9) fail("approval", `Discount over ${cap}% needs a manager PIN`);
   if (!input.approvedBy && belowFloor(d, input.lines, branchId).length) fail("approval", "Price below the minimum needs a manager PIN");
@@ -129,13 +143,15 @@ export function completeSaleTx(db: ShopDb, input: SaleInput, ctx: Ctx): { db: Sh
     if (p.tracking === "batch") {
       const { shortfall } = allocateFefo(d, id, branchId, q, ctx.now);
       if (shortfall > 0) fail("batch", `Only ${round3(q - shortfall)} of ${p.nameEn} in unexpired batches`);
-    } else if (!d.settings.allowNegativeStock && p.tracking !== "serial" && onHand(d, id, branchId) < q) {
-      fail("stock", `Only ${onHand(d, id, branchId)} ${p.nameEn} in stock`);
+    } else if (!d.settings.allowNegativeStock && p.tracking !== "serial" && onHand(d, id, branchId) - reservedQty(d, id, branchId) < q) {
+      const free = round3(onHand(d, id, branchId) - reservedQty(d, id, branchId));
+      fail("stock", free < onHand(d, id, branchId) ? `Only ${free} ${p.nameEn} free: the rest is reserved for online orders` : `Only ${free} ${p.nameEn} in stock`);
     }
   });
 
   // money
-  const priced = priceCart(d, input.lines, input.cartDiscount);
+  const priced = priceCart(d, input.lines, input.cartDiscount, { now: ctx.now, customerId: input.customerId, coupon: input.couponCode, features: f });
+  if (input.couponCode && !priced.coupon?.valid) fail("invalid", `Coupon ${input.couponCode}: ${priced.coupon?.reason ?? "not valid"}`);
   const paid = input.payments.reduce((s, p) => s + p.amount, 0);
   if (input.payments.some(p => p.amount <= 0)) fail("payment", "Each payment needs an amount");
   if (paid < priced.total) fail("payment", "The payments don't cover the total");
@@ -144,6 +160,31 @@ export function completeSaleTx(db: ShopDb, input: SaleInput, ctx: Ctx): { db: Sh
   for (const p of input.payments) if (NEEDS_TRX.includes(p.method) && !p.trxId?.trim()) fail("trx", `Enter the TrxID or last 4 digits for ${p.method}`);
   const khata = input.payments.filter(p => p.method === "khata").reduce((s, p) => s + p.amount, 0);
   if (khata && !input.customerId) fail("customer", "Credit (khata) needs a customer");
+  const cust = input.customerId ? d.customers.find(c => c.id === input.customerId) ?? fail("customer", "Customer not found") : null;
+  if (khata && f.creditLimits && cust?.creditLimit != null && cust.due + khata > cust.creditLimit && !input.approvedBy) {
+    fail("approval", `Over ${cust.nameEn}'s credit limit of ৳${(cust.creditLimit / 100).toLocaleString("en-IN")}: needs a manager PIN`);
+  }
+  // gift cards: each card covers at most its balance
+  const cardUse = new Map<string, number>();
+  for (const p of input.payments.filter(x => x.method === "gift_card")) {
+    if (!f.giftCards) fail("payment", "Gift cards aren't on your plan");
+    const card = d.giftCards.find(g => g.id === p.giftCardId);
+    const why = cardProblem(card, ctx.now);
+    if (why) fail("payment", why);
+    cardUse.set(card!.id, (cardUse.get(card!.id) ?? 0) + p.amount);
+    if (cardUse.get(card!.id)! > card!.balance) fail("payment", `Card ${card!.code} has only ৳${(card!.balance / 100).toLocaleString("en-IN")}`);
+  }
+  // loyalty points as a tender
+  const loyaltyPaid = input.payments.filter(p => p.method === "loyalty").reduce((s, p) => s + p.amount, 0);
+  let pointsUsed = 0;
+  if (loyaltyPaid) {
+    const cfg = d.settings.loyalty;
+    if (!f.loyalty || !cfg.enabled) fail("payment", "Loyalty points aren't switched on");
+    if (!cust) fail("customer", "Points need a customer");
+    pointsUsed = pointsFor(loyaltyPaid, cfg.redeemValuePerPoint);
+    if (pointsUsed < cfg.minRedeem) fail("payment", `Use at least ${cfg.minRedeem} points`);
+    if (pointsUsed > cust!.loyaltyPoints) fail("payment", `${cust!.nameEn} has only ${cust!.loyaltyPoints} points`);
+  }
 
   const saleId = uid("sale");
   const lines: SaleLine[] = input.lines.map((l, i) => {
@@ -154,7 +195,9 @@ export function completeSaleTx(db: ShopDb, input: SaleInput, ctx: Ctx): { db: Sh
       productId: p.id, nameSnapshot: displayName(p, parent), qty: l.qty, unitId: p.unitId, unitPrice: l.unitPrice,
       discount: r.lineDiscount, cartDiscount: r.cartDiscount, vatRate: p.vatRate, vatAmount: r.vat, sdAmount: r.sd, total: r.total,
       costSnapshot: p.kind === "service" ? 0 : avgCost(d, p.id, branchId, p.cost), priceListId: l.priceListId ?? null,
+      categoryId: p.categoryId ?? parent?.categoryId ?? null, brandId: p.brandId ?? parent?.brandId ?? null,
     };
+    if (r.promoDiscount) line.promoDiscount = r.promoDiscount;
     const base = { branchId, reason: "sale" as MovementReason, refType: "sale" as RefType, refId: saleId, at: ctx.now.toISOString(), by: ctx.by };
     if (p.kind === "bundle") {
       (p.bundleItems ?? []).forEach(bi => {
@@ -179,18 +222,34 @@ export function completeSaleTx(db: ShopDb, input: SaleInput, ctx: Ctx): { db: Sh
       return { ...s, status: "sold", saleId, warrantyUntil: p?.warrantyMonths ? new Date(ctx.now.getFullYear(), ctx.now.getMonth() + p.warrantyMonths, ctx.now.getDate()).toISOString() : null };
     });
   }
-  if (khata) d.customers = d.customers.map(c => (c.id === input.customerId ? { ...c, due: c.due + khata } : c));
+  const at = ctx.now.toISOString();
+  if (khata) postKhata(d, { customerId: cust!.id, kind: "gave", amount: khata, refType: "sale", refId: saleId, branchId, at, by: ctx.by });
+  cardUse.forEach((amount, cardId) => postCard(d, { cardId, kind: "redeem", amount: -amount, saleId, branchId, sessionId, at, by: ctx.by }));
+  if (pointsUsed) postPoints(d, { customerId: cust!.id, kind: "redeem", points: -pointsUsed, saleId, at, by: ctx.by });
 
   // change goes back from the cash tender
   const change = paid - priced.total;
-  const payments = input.payments.map(p => (p.method === "cash" && change > 0 ? { ...p, tendered: p.amount, change, amount: p.amount - change } : p)).filter(p => p.amount > 0 || p.method === "cash");
+  const payments = input.payments
+    .map(p => (p.method === "cash" && change > 0 ? { ...p, tendered: p.amount, change, amount: p.amount - change } : p))
+    .map(p => (p.method === "loyalty" ? { ...p, points: pointsFor(p.amount, d.settings.loyalty.redeemValuePerPoint) } : p))
+    .filter(p => p.amount > 0 || p.method === "cash");
   const sale: Sale = {
     id: saleId, invoiceNo: nextNo(d, branchId, "sale", ctx.now, branchCode(d, branchId, branchOrder(d))), branchId,
     registerId: input.registerId, cashierId: input.cashierId, customerId: input.customerId ?? null, lines,
     subtotal: priced.subtotal, discountTotal: priced.discountTotal, vatTotal: priced.vatTotal, sdTotal: priced.sdTotal,
     rounding: priced.rounding, total: priced.total, payments, status: "completed", createdAt: ctx.now.toISOString(),
     idempotencyKey: input.idempotencyKey, note: input.note, exchangeOf: input.exchangeOf ?? null, approvedBy: input.approvedBy ?? null,
+    sessionId, couponCode: input.couponCode ? priced.coupon?.code ?? null : null,
   };
+  if (priced.promos.length) {
+    sale.promotions = priced.promos;
+    d.promoRedemptions = [...d.promoRedemptions, ...priced.promos.filter(x => !x.id.startsWith("group:")).map(x => ({ promotionId: x.id, saleId, customerId: cust?.id ?? null, amount: x.amount, at }))];
+  }
+  if (cust && f.loyalty && d.settings.loyalty.enabled) {
+    const earned = pointsToEarn(d, sale);
+    if (earned > 0) postPoints(d, { customerId: cust.id, kind: "earn", points: earned, saleId, at, by: ctx.by });
+    sale.loyalty = { earned, redeemed: pointsUsed };
+  }
   d.sales = [sale, ...d.sales];
   return { db: d, sale };
 }
@@ -199,7 +258,7 @@ export function completeSaleTx(db: ShopDb, input: SaleInput, ctx: Ctx): { db: Sh
 export const branchOrder = (d: ShopDb) => d.branchIds;
 
 // ── void ────────────────────────────────────────────────────────────────────────
-export function voidSaleTx(db: ShopDb, saleId: string, reason: string, approvedBy: string, ctx: Ctx): ShopDb {
+export function voidSaleTx(db: ShopDb, saleId: string, reason: string, approvedBy: string, ctx: Ctx, opts: { sessionId?: string | null } = {}): ShopDb {
   const sale = db.sales.find(s => s.id === saleId) ?? fail("not_found", "Sale not found");
   if (sale.status !== "completed") fail("state", "Only a completed sale without returns can be voided");
   if (!approvedBy) fail("approval", "Voiding needs a manager PIN");
@@ -207,16 +266,27 @@ export function voidSaleTx(db: ShopDb, saleId: string, reason: string, approvedB
   const d = draft(db);
   d.movements.filter(m => m.refType === "sale" && m.refId === saleId).forEach(m => move(d, { ...m, qty: -m.qty, reason: "void", refType: "void", at: ctx.now.toISOString(), by: ctx.by }));
   d.serials = d.serials.map(s => (s.saleId === saleId ? { ...s, status: "in_stock", saleId: null, warrantyUntil: null } : s));
+  const at = ctx.now.toISOString();
   const khata = sale.payments.filter(p => p.method === "khata").reduce((s, p) => s + p.amount, 0);
-  if (khata) d.customers = d.customers.map(c => (c.id === sale.customerId ? { ...c, due: Math.max(0, c.due - khata) } : c));
-  d.sales = d.sales.map(s => (s.id === saleId ? { ...s, status: "void", voidReason: reason, voidedAt: ctx.now.toISOString(), approvedBy } : s));
+  if (khata && sale.customerId) postKhata(d, { customerId: sale.customerId, kind: "got", amount: khata, refType: "void", refId: sale.id, branchId: sale.branchId, note: `Void of ${sale.invoiceNo}`, at, by: ctx.by });
+  sale.payments.filter(p => p.method === "gift_card" && p.giftCardId).forEach(p => postCard(d, { cardId: p.giftCardId!, kind: "refund", amount: p.amount, saleId: sale.id, branchId: sale.branchId, at, by: ctx.by, note: "Sale voided" }));
+  if (sale.customerId && sale.loyalty) {
+    if (sale.loyalty.redeemed) postPoints(d, { customerId: sale.customerId, kind: "refund", points: sale.loyalty.redeemed, saleId: sale.id, at, by: ctx.by, note: "Sale voided" });
+    const have = d.customers.find(c => c.id === sale.customerId)?.loyaltyPoints ?? 0;
+    const back = Math.min(sale.loyalty.earned, Math.max(0, have));
+    if (back) postPoints(d, { customerId: sale.customerId, kind: "reverse", points: -back, saleId: sale.id, at, by: ctx.by, note: "Sale voided" });
+  }
+  d.promoRedemptions = d.promoRedemptions.filter(r => r.saleId !== sale.id);
+  d.sales = d.sales.map(s => (s.id === saleId ? { ...s, status: "void", voidReason: reason, voidedAt: at, approvedBy, voidSessionId: opts.sessionId ?? null } : s));
+  audit(d, ctx, "sale.void", sale.invoiceNo, { detail: `৳${(sale.total / 100).toFixed(2)} · ${reason} · approved by ${approvedBy}`, customerId: sale.customerId ?? null });
   return d;
 }
 
 // ── returns and exchanges ───────────────────────────────────────────────────────
 export type ReturnInput = {
   saleId: string; lines: { index: number; qty: number; restock: boolean; serialIds?: string[] }[];
-  refunds: { method: Tender | "store_credit"; amount: number }[]; reason: string; approvedBy?: string | null;
+  refunds: { method: RefundMethod; amount: number }[]; reason: string; approvedBy?: string | null;
+  /** register session the cash refund comes out of */ sessionId?: string | null;
 };
 export function returnable(sale: Sale) {
   return sale.lines.map((l, index) => ({ index, line: l, left: round3(l.qty - (l.returnedQty ?? 0)) }));
@@ -271,23 +341,41 @@ export function returnSaleTx(db: ShopDb, input: ReturnInput, ctx: Ctx): { db: Sh
   const total = out.reduce((s, l) => s + l.amount, 0);
   const refunded = input.refunds.reduce((s, r) => s + r.amount, 0);
   if (refunded !== total) fail("payment", "Refunds must add up to the return value");
-  const credit = input.refunds.filter(r => r.method === "khata" || r.method === "store_credit").reduce((s, r) => s + r.amount, 0);
-  if (credit) {
-    if (!sale.customerId) fail("customer", "Credit refunds need the sale's customer");
-    d.customers = d.customers.map(c => (c.id === sale.customerId ? { ...c, due: c.due - credit } : c));
+  const at = ctx.now.toISOString();
+  for (const r of input.refunds.filter(x => x.amount > 0)) {
+    if (r.method === "khata" || r.method === "store_credit" || r.method === "loyalty") {
+      if (!sale.customerId) fail("customer", "Credit refunds need the sale's customer");
+    }
+    if (r.method === "khata") postKhata(d, { customerId: sale.customerId!, kind: "got", amount: r.amount, refType: "return", refId: retId, branchId: sale.branchId, note: `Return on ${sale.invoiceNo}`, at, by: ctx.by });
+    else if (r.method === "store_credit") addStoreCredit(d, sale.customerId!, r.amount, { saleId: sale.id, returnId: retId, branchId: sale.branchId }, ctx);
+    else if (r.method === "gift_card") {
+      const used = sale.payments.find(p => p.method === "gift_card" && p.giftCardId);
+      if (!used) fail("payment", "This sale wasn't paid by gift card");
+      postCard(d, { cardId: used!.giftCardId!, kind: "refund", amount: r.amount, saleId: sale.id, returnId: retId, branchId: sale.branchId, at, by: ctx.by });
+    } else if (r.method === "loyalty") postPoints(d, { customerId: sale.customerId!, kind: "refund", points: pointsFor(r.amount, d.settings.loyalty.redeemValuePerPoint), saleId: sale.id, returnId: retId, at, by: ctx.by });
+  }
+  // points earned on goods that came back are taken back, pro rata
+  let pointsReversed = 0;
+  if (sale.customerId && sale.loyalty?.earned) {
+    const before = d.returns.filter(r => r.saleId === sale.id).reduce((s, r) => s + (r.pointsReversed ?? 0), 0);
+    const share = sale.total > 0 ? Math.floor((sale.loyalty.earned * total) / sale.total) : 0;
+    const have = Math.max(0, d.customers.find(c => c.id === sale.customerId)?.loyaltyPoints ?? 0);
+    pointsReversed = Math.min(share, sale.loyalty.earned - before, have);
+    if (pointsReversed > 0) postPoints(d, { customerId: sale.customerId, kind: "reverse", points: -pointsReversed, saleId: sale.id, returnId: retId, at, by: ctx.by });
   }
   const all = updated.every(l => (l.returnedQty ?? 0) >= l.qty);
   d.sales = d.sales.map(s => (s.id === sale.id ? { ...s, lines: updated, status: all ? "returned" : "partially_returned" } : s));
   const ret: SaleReturn = {
     id: retId, number: nextNo(d, sale.branchId, "return", ctx.now, `CN${branchCode(d, sale.branchId, branchOrder(d)).slice(2)}`), saleId: sale.id,
     branchId: sale.branchId, lines: out, total, refunds: input.refunds.filter(r => r.amount > 0), reason: input.reason, at: ctx.now.toISOString(), by: ctx.by, approvedBy: input.approvedBy ?? null,
+    sessionId: input.sessionId ?? null, pointsReversed: pointsReversed || undefined,
   };
   d.returns = [ret, ...d.returns];
   return { db: d, ret };
 }
 
 /** Exchange = a return plus a new sale in one step; only the difference is paid or refunded (§5.3). */
-export function exchangeTx(db: ShopDb, ret: Omit<ReturnInput, "refunds">, sale: Omit<SaleInput, "payments"> & { payments: SalePayment[] }, refundMethod: Tender | "store_credit", ctx: Ctx) {
+export function exchangeTx(db: ShopDb, ret: Omit<ReturnInput, "refunds">, sale: Omit<SaleInput, "payments"> & { payments: SalePayment[] }, refundMethod: RefundMethod, ctx: Ctx) {
   const orig = db.sales.find(s => s.id === ret.saleId) ?? fail("not_found", "Sale not found");
   const credit = ret.lines.reduce((s, l) => s + refundFor(orig.lines[l.index], l.qty), 0);
   const newTotal = priceCart(db, sale.lines, sale.cartDiscount).total;
@@ -548,8 +636,10 @@ export function receiveGrnTx(db: ShopDb, g: GrnInput, ctx: Ctx): { db: ShopDb; g
     if (!done && !g.allowPartial) fail("approval", "Partial receiving isn't on your plan: receive the full order");
     d.purchaseOrders = d.purchaseOrders.map(x => (x.id === po.id ? { ...x, lines: recv, status: done ? "received" : "partially_received" } : x));
   }
-  d.suppliers = d.suppliers.map(s => (s.id === g.supplierId ? { ...s, payable: s.payable + total } : s));
-  const grn: Grn = { id: grnId, number: nextNo(d, g.branchId, "grn", ctx.now, "GRN", 4), poId: po?.id ?? null, supplierId: g.supplierId, branchId: g.branchId, lines: full, charges, total, at: ctx.now.toISOString(), by: ctx.by, note: g.note };
+  const grnNo = nextNo(d, g.branchId, "grn", ctx.now, "GRN", 4);
+  if (!d.suppliers.some(s => s.id === g.supplierId)) fail("not_found", "Supplier not found");
+  if (total > 0) postSupplier(d, { supplierId: g.supplierId, kind: "bill", amount: total, refId: grnId, number: grnNo, branchId: g.branchId, at: ctx.now.toISOString(), by: ctx.by });
+  const grn: Grn = { id: grnId, number: grnNo, poId: po?.id ?? null, supplierId: g.supplierId, branchId: g.branchId, lines: full, charges, total, at: ctx.now.toISOString(), by: ctx.by, note: g.note };
   d.grns = [grn, ...d.grns];
   return { db: d, grn };
 }
@@ -629,21 +719,70 @@ export function archiveProductTx(db: ShopDb, id: string, archived: boolean, ctx:
   return { ...db, products: db.products.map(x => (x.id === id || x.parentId === id ? { ...x, archivedAt: at } : x)) };
 }
 
-// ── people (phase C needs only the basics; ledgers are phase D) ───────────────
-export function saveCustomerTx(db: ShopDb, c: Partial<Customer> & { nameEn: string; phone: string }, ctx: Ctx): { db: ShopDb; customer: Customer } {
+// ── people ──────────────────────────────────────────────────────────────────────
+export type CustomerInput = Partial<Omit<Customer, "due" | "loyaltyPoints">> & { nameEn: string; phone: string };
+/** Balances (due, points) only change through their ledgers; an opening balance is a ledger entry too. */
+export function saveCustomerTx(db: ShopDb, c: CustomerInput, ctx: Ctx, opts: { openingDue?: number } = {}): { db: ShopDb; customer: Customer } {
   if (!c.nameEn.trim()) fail("invalid", "Name is required");
   if (!/^(\+?880|0)1[3-9]\d{8}$/.test(c.phone.replace(/[\s-]/g, ""))) fail("invalid", "Enter a Bangladesh mobile number");
   const phone = c.phone.replace(/[\s-]/g, "");
   if (db.customers.some(x => x.id !== c.id && x.phone.replace(/^\+?88/, "") === phone.replace(/^\+?88/, ""))) fail("duplicate", "A customer with this phone exists");
+  if (c.creditLimit != null && c.creditLimit < 0) fail("invalid", "The credit limit can't be negative");
+  if (c.groupId && !db.customerGroups.some(g => g.id === c.groupId)) fail("invalid", "Unknown customer group");
+  if (c.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c.email)) fail("invalid", "Enter a valid email");
+  const { due: _d, loyaltyPoints: _p, ...clean } = c as CustomerInput & { due?: unknown; loyaltyPoints?: unknown };
+  void _d; void _p;
   const existing = c.id ? db.customers.find(x => x.id === c.id) : undefined;
-  const customer: Customer = existing ? { ...existing, ...c, phone } : { id: uid("c"), due: 0, createdAt: ctx.now.toISOString(), ...c, phone };
-  return { db: { ...db, customers: existing ? db.customers.map(x => (x.id === customer.id ? customer : x)) : [customer, ...db.customers] }, customer };
+  const customer: Customer = existing
+    ? { ...existing, ...clean, phone }
+    : { id: uid("c"), due: 0, loyaltyPoints: 0, optInSms: true, createdAt: ctx.now.toISOString(), ...clean, phone } as Customer;
+  const d: ShopDb = { ...db, customers: existing ? db.customers.map(x => (x.id === customer.id ? customer : x)) : [customer, ...db.customers] };
+  if (!existing && opts.openingDue) postKhata(d, { customerId: customer.id, kind: opts.openingDue > 0 ? "gave" : "got", amount: Math.abs(Math.round(opts.openingDue)), refType: "opening", note: "Opening balance", at: ctx.now.toISOString(), by: ctx.by });
+  if (existing && existing.creditLimit !== customer.creditLimit) audit(d, ctx, "customer.credit_limit", customer.nameEn, { detail: `${existing.creditLimit == null ? "none" : `৳${existing.creditLimit / 100}`} → ${customer.creditLimit == null ? "none" : `৳${customer.creditLimit / 100}`}`, customerId: customer.id });
+  if (!existing) audit(d, ctx, "customer.add", customer.nameEn, { customerId: customer.id });
+  return { db: d, customer: d.customers.find(x => x.id === customer.id)! };
 }
-export function saveSupplierTx(db: ShopDb, s: Partial<Supplier> & { name: string; phone: string }, ctx: Ctx): { db: ShopDb; supplier: Supplier } {
+export function saveSupplierTx(db: ShopDb, s: Partial<Omit<Supplier, "payable">> & { name: string; phone: string }, ctx: Ctx, opts: { opening?: number } = {}): { db: ShopDb; supplier: Supplier } {
   if (!s.name.trim()) fail("invalid", "Name is required");
+  const { payable: _p, ...clean } = s as typeof s & { payable?: unknown };
+  void _p;
   const existing = s.id ? db.suppliers.find(x => x.id === s.id) : undefined;
-  const supplier: Supplier = existing ? { ...existing, ...s } : { id: uid("sup"), payable: 0, createdAt: ctx.now.toISOString(), ...s };
-  return { db: { ...db, suppliers: existing ? db.suppliers.map(x => (x.id === supplier.id ? supplier : x)) : [supplier, ...db.suppliers] }, supplier };
+  const supplier: Supplier = existing ? { ...existing, ...clean } : { id: uid("sup"), payable: 0, createdAt: ctx.now.toISOString(), ...clean } as Supplier;
+  const d: ShopDb = { ...db, suppliers: existing ? db.suppliers.map(x => (x.id === supplier.id ? supplier : x)) : [supplier, ...db.suppliers] };
+  if (!existing && opts.opening && opts.opening > 0) postSupplier(d, { supplierId: supplier.id, kind: "opening", amount: Math.round(opts.opening), note: "Opening balance", at: ctx.now.toISOString(), by: ctx.by });
+  if (!existing) audit(d, ctx, "supplier.add", supplier.name, { supplierId: supplier.id });
+  return { db: d, supplier: d.suppliers.find(x => x.id === supplier.id)! };
+}
+
+/** Send goods back to a supplier: stock leaves at average cost and the supplier owes us `qty × cost` (a ledger credit). */
+export function supplierReturnTx(db: ShopDb, r: { supplierId: string; branchId: string; lines: { productId: string; qty: number; cost: number; batchId?: string | null }[]; reason: string }, ctx: Ctx): { db: ShopDb; ret: SupplierReturn } {
+  const sup = db.suppliers.find(x => x.id === r.supplierId) ?? fail("not_found", "Supplier not found");
+  const lines = r.lines.filter(l => l.qty > 0);
+  if (!lines.length) fail("empty", "Add at least one product");
+  if (r.reason.trim().length < 3) fail("invalid", "Give a reason");
+  const d = draft(db);
+  const id = uid("srt");
+  for (const l of lines) {
+    const p = product(d, l.productId);
+    if (p.tracking === "serial") fail("serial", `Return ${p.nameEn} serials through a stock adjustment`);
+    if (l.cost < 0) fail("invalid", "Cost can't be negative");
+    const base = { productId: p.id, branchId: r.branchId, reason: "supplier_return" as MovementReason, refType: "supplier_return" as RefType, refId: id, at: ctx.now.toISOString(), by: ctx.by, unitCost: avgCost(d, p.id, r.branchId, p.cost), note: r.reason.trim() };
+    if (p.tracking === "batch") {
+      const batchId = l.batchId ?? fail("batch", `Pick the batch of ${p.nameEn}`);
+      const have = batchesFor(d, p.id, r.branchId).find(x => x.batch.id === batchId)?.qty ?? 0;
+      if (have < l.qty) fail("stock", `That batch of ${p.nameEn} has only ${have}`);
+      move(d, { ...base, qty: -l.qty, batchId: batchId! });
+    } else {
+      if (!d.settings.allowNegativeStock && onHand(d, p.id, r.branchId) < l.qty) fail("stock", `Only ${onHand(d, p.id, r.branchId)} ${p.nameEn} in stock`);
+      move(d, { ...base, qty: -l.qty });
+    }
+  }
+  const total = lines.reduce((s, l) => s + roundHalfUp(l.qty * l.cost), 0);
+  const ret: SupplierReturn = { id, number: nextNo(d, r.branchId, "sret", ctx.now, "SR", 4), supplierId: sup.id, branchId: r.branchId, lines: lines.map(l => ({ productId: l.productId, qty: l.qty, cost: l.cost, batchId: l.batchId ?? null })), total, reason: r.reason.trim(), at: ctx.now.toISOString(), by: ctx.by };
+  if (total > 0) postSupplier(d, { supplierId: sup.id, kind: "return", amount: total, refId: id, number: ret.number, branchId: r.branchId, note: r.reason.trim(), at: ret.at, by: ctx.by });
+  d.supplierReturns = [ret, ...d.supplierReturns];
+  audit(d, ctx, "supplier.return", sup.name, { detail: `${ret.number} · ৳${(total / 100).toFixed(2)} · ${ret.reason}`, supplierId: sup.id });
+  return { db: d, ret };
 }
 
 /** Recent non-cash TrxIDs, for the duplicate warning (same TrxID within 30 days). */

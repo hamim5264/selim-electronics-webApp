@@ -8,6 +8,7 @@ import { toAsciiDigits } from "../../i18n/format";
 import { mockNow } from "../../data/mock/store";
 import { errorText, useShopRun } from "../../data/shop/actions";
 import { exchangeTx, priceCart, refundFor, returnable, returnSaleTx, trxSeen } from "../../data/shop/core";
+import { drawerSession } from "../../data/shop/money";
 import { useShop } from "../../data/shop/store";
 import type { CartLine, Product, Sale, SaleReturn, Tender } from "../../data/shop/types";
 import Button from "../../ui/Button";
@@ -163,14 +164,18 @@ function ReturnForm({ saleId, exchange, setExchange, onBack, onClose, onDone }: 
     try {
       const retInput = { saleId: sale.id, lines: chosen.map(l => ({ index: l.index, qty: l.qty, restock: l.restock, serialIds: l.serialIds.length ? l.serialIds : undefined })), reason, approvedBy };
       if (!exchange) {
-        const r = run((d, ctx) => returnSaleTx(d, { ...retInput, refunds: [{ method: refundMethod, amount: credit }] }, ctx));
+        const r = run((d, ctx) => returnSaleTx(d, { ...retInput, refunds: [{ method: refundMethod, amount: credit }], sessionId: drawerSession(d, sale.branchId)?.id ?? null }, ctx));
         setDone({ ret: r.ret });
         toast(tr("Return {n} saved · refund {a}", "ফেরত {n} সংরক্ষিত · ফেরত {a}", { n: r.ret.number, a: money(r.ret.total) }));
       } else {
         const payAmount = payMethod === "cash" && tenderedPaisa > due ? tenderedPaisa : due;
         const payments = due > 0 ? [{ method: payMethod as Tender, amount: payAmount, trxId: needsTrx(payMethod) ? trxId.trim() : undefined }] : [];
         const reg = tenant.registers.find(r => r.branchId === sale.branchId)?.id ?? "";
-        const r = run((d, ctx) => exchangeTx(d, retInput, { idempotencyKey: `ex-${sale.id}-${Date.now()}`, branchId: sale.branchId, registerId: reg, cashierId: sale.cashierId, customerId: sale.customerId, lines: newLines, payments, approvedBy }, refundMethod, ctx));
+        const r = run((d, ctx) => {
+          // money moves through the branch's open drawer, if there is one
+          const ses = drawerSession(d, sale.branchId);
+          return exchangeTx(d, { ...retInput, sessionId: ses?.id ?? null }, { idempotencyKey: `ex-${sale.id}-${Date.now()}`, branchId: sale.branchId, registerId: ses?.registerId ?? reg, cashierId: sale.cashierId, customerId: sale.customerId, lines: newLines, payments, approvedBy, sessionId: ses?.id ?? null }, refundMethod, ctx);
+        });
         setDone({ ret: r.ret, sale: r.sale });
         toast(tr("Exchange done · new invoice {n}", "এক্সচেঞ্জ সম্পন্ন · নতুন চালান {n}", { n: r.sale.invoiceNo }));
       }

@@ -1,6 +1,7 @@
 // POS cart state (docs/phase-C §5.2). Prices follow the price-list rules unless the cashier overrides them.
 import { useMemo, useState } from "react";
-import { belowFloor, effectiveDiscountPct, priceCart } from "../../data/shop/core";
+import { belowFloor, effectiveDiscountPct, priceCart, type SaleFeatures } from "../../data/shop/core";
+import { mockNow } from "../../data/mock/store";
 import type { Discount } from "../../data/shop/posMath";
 import type { CartLine, Customer, Product, ShopDb } from "../../data/shop/types";
 
@@ -20,7 +21,7 @@ export function resolvePrice(db: Pick<ShopDb, "priceLists">, p: Product, qty: nu
 const newKey = () => `sale-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const NONE: Discount = { kind: "fixed", value: 0 };
 
-export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string) {
+export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string, features: SaleFeatures = {}) {
   const [lines, setLines] = useState<CartLine[]>([]);
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [cartDiscount, setCartDiscount] = useState<Discount>(NONE);
@@ -28,6 +29,8 @@ export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string) {
   /** one key per cart: a retried "Complete" returns the same sale */
   const [idemKey, setIdemKey] = useState(newKey);
   const [approvedBy, setApprovedBy] = useState<string | null>(null);
+  /** coupon typed at the till (phase D); priced and checked by the promotions engine */
+  const [coupon, setCouponState] = useState("");
   const customer = db.customers.find(c => c.id === customerId) ?? null;
 
   const reprice = (ls: CartLine[], cust: Customer | null) =>
@@ -40,7 +43,7 @@ export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string) {
     });
 
   const api = {
-    lines, customer, cartDiscount, selected, idemKey, approvedBy,
+    lines, customer, cartDiscount, selected, idemKey, approvedBy, coupon,
     setSelected,
     setApprovedBy,
     add(p: Product, qty = 1, serialIds?: string[]) {
@@ -85,6 +88,10 @@ export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string) {
       setLines(prev => reprice(prev, c));
       setIdemKey(newKey());
     },
+    setCoupon(code: string) {
+      setCouponState(code.trim().toUpperCase());
+      setIdemKey(newKey());
+    },
     setCartDiscount(d: Discount) {
       setCartDiscount(d);
       setIdemKey(newKey());
@@ -93,6 +100,7 @@ export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string) {
       setLines(ls);
       setCustomerId(custId);
       setCartDiscount(d);
+      setCouponState("");
       setSelected(ls[ls.length - 1]?.key ?? null);
       setApprovedBy(null);
       setIdemKey(newKey());
@@ -101,12 +109,18 @@ export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string) {
       setLines([]);
       setCustomerId(null);
       setCartDiscount(NONE);
+      setCouponState("");
       setSelected(null);
       setApprovedBy(null);
       setIdemKey(newKey());
     },
   };
-  const priced = useMemo(() => priceCart(db, lines, cartDiscount), [db, lines, cartDiscount]);
+  const fKey = JSON.stringify(features);
+  const priced = useMemo(
+    () => priceCart(db, lines, cartDiscount, { now: mockNow(), customerId, coupon: coupon || null, features }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [db, lines, cartDiscount, customerId, coupon, fKey],
+  );
   const count = lines.reduce((s, l) => s + l.qty, 0);
   const discountPct = effectiveDiscountPct(lines, cartDiscount);
   const floorLines = useMemo(() => belowFloor(db, lines, branchId), [db, lines, branchId]);
