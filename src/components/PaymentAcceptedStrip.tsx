@@ -9,7 +9,7 @@ function PaymentBadgeArtwork({ id }: { id: string }) {
     case "visa":
       return (
         <div className="flex items-center gap-1.5">
-          <span className="text-[16px] font-black italic tracking-[-0.06em] text-[#1A1F71]">VISA</span>
+          <span className="text-[16px] font-black italic tracking-[-0.03em] text-[#1A1F71]">VISA</span>
         </div>
       );
     case "mastercard":
