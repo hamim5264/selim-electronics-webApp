@@ -1,7 +1,9 @@
 import { Badge, BadgeVariant, Btn, Input, Modal } from "../../ui/legacy/primitives";
+import Avatar from "../../ui/Avatar";
+import { avatarFor } from "../../data/mock/catalog";
 import { DropFilter, FilterBar, FilterChip, KpiRow, PageHeader, Pagination, PaymentModal, SelectField, TableWrap } from "../../ui/legacy/blocks";
 import { Icon, fmt, icons } from "../../ui/legacy/icons";
-import { SaleStatus, salesStatusBadge } from "../sales/SalesPage";
+import { SaleStatus, salesStatusBadge } from "../sales/legacySalesStatus";
 import { useState } from "react";
 
 export type CustomerStatus = "active" | "inactive";
@@ -228,7 +230,7 @@ export function CustomersPage({ onNavigate }: { onNavigate: (id: string) => void
             {filtered.map(c => (
               <tr key={c.id} onClick={() => { setSelected(c); setView("detail"); }} className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--secondary)] cursor-pointer transition-colors">
                 <td className="px-4 py-3">
-                  <div className="flex items-center gap-3"><div className="h-8 w-8 rounded-lg bg-[var(--secondary)] border border-[var(--border)] flex items-center justify-center text-[10px] font-bold text-[var(--muted-foreground)] shrink-0">{c.name.slice(0,2).toUpperCase()}</div><div><div className="font-semibold text-[var(--foreground)]">{c.name}</div><div className="font-mono text-[10px] text-[var(--muted-foreground)]">{c.customerId}</div></div></div>
+                  <div className="flex items-center gap-3"><Avatar src={avatarFor(c.name)} name={c.name} size={36} /><div><div className="font-semibold text-[var(--foreground)]">{c.name}</div><div className="font-mono text-[10px] text-[var(--muted-foreground)]">{c.customerId}</div></div></div>
                 </td>
                 <td className="px-4 py-3 font-mono text-[12px] text-[var(--muted-foreground)]">{c.phone}</td>
                 <td className="px-4 py-3"><Badge variant="default">{c.type}</Badge></td>

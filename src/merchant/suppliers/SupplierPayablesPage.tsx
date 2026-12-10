@@ -1,7 +1,7 @@
 import { Badge, BadgeVariant, Btn, Input, Modal } from "../../ui/legacy/primitives";
 import { FilterBar, FilterChip, KpiRow, PageHeader, Pagination, TableWrap } from "../../ui/legacy/blocks";
 import { Icon, fmt, icons } from "../../ui/legacy/icons";
-import { supplierPayments } from "./SuppliersPage";
+import { supplierPayments } from "../purchases/legacySupplierData";
 import { useState } from "react";
 
 export type PayableDueStatus = "outstanding" | "paid" | "overdue";

@@ -29,6 +29,9 @@ type Ctx = {
   settings: LocaleSettings;
   setSettings: (patch: Partial<LocaleSettings>) => void;
   t: (key: MessageKey, vars?: Vars) => string;
+  /** inline pair for module screens: tr("Products", "পণ্য") */
+  tr: (en: string, bn: string, vars?: Vars) => string;
+  bn: boolean;
   money: (paisa: number, opts?: { decimals?: 0 | 2 }) => string;
   moneyShort: (paisa: number) => string;
   num: (n: number, decimals?: number) => string;
@@ -86,6 +89,12 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
       settings,
       setSettings,
       t,
+      tr: (en, bnText, vars) => {
+        let s = settings.lang === "bn" ? bnText : en;
+        if (vars) for (const [k, v] of Object.entries(vars)) s = s.replace(`{${k}}`, String(v));
+        return s;
+      },
+      bn: settings.lang === "bn",
       money: (p, o) => formatMoney(p, { digits: d, ...o }),
       moneyShort: p => formatMoneyShort(p, { digits: d }),
       num: (n, decimals) => formatNumber(n, { digits: d, decimals }),

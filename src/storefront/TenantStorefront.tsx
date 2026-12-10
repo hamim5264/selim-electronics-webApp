@@ -1,5 +1,8 @@
 import { PlatformTenant } from "../platform/platformState";
 import { useState } from "react";
+import { useMockDb } from "../data/mock/store";
+import { useLocale } from "../i18n";
+import Icon from "../ui/Icon";
 
 export function TenantStorefront({
   tenant,
@@ -18,6 +21,22 @@ export function TenantStorefront({
   const store = tenantRecord?.name || tenant.replace(/-/g, " ").replace(/\b\w/g, letter => letter.toUpperCase());
   const products = [{ name: "Smart LED Television", price: "৳ 48,500", category: "Electronics" }, { name: "Ceiling Fan", price: "৳ 7,100", category: "Home appliances" }, { name: "LED Bulb 12W", price: "৳ 680", category: "Lighting" }];
   const title = page === "products" ? "Browse products" : page === "cart" ? "Your shopping cart" : page === "checkout" ? "Checkout" : page === "orders" ? "Your orders" : page === "wishlist" ? "Saved items" : page === "contact" ? "Contact our store" : page === "policies" ? "Store policies" : "Everything your home needs, from one trusted store.";
+
+  // Phase B: a suspended or closed shop shows "temporarily closed" (status comes from the mock store).
+  const status = useMockDb(d => d.tenants.find(x => x.slug === tenant)?.status);
+  const { t } = useLocale();
+  if (status === "suspended" || status === "closed") {
+    return (
+      <main className="flex min-h-[100dvh] items-center justify-center bg-[#0a0a0a] p-6 text-white">
+        <div className="w-full max-w-md rounded-3xl bg-white p-8 text-center text-black shadow-2xl">
+          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-black text-brand"><Icon name="lock" size={24} /></span>
+          <h1 className="mt-5 text-[24px] font-bold tracking-tight">{t("shell.closedTitle")}</h1>
+          <p className="mt-2 text-[14px] leading-relaxed text-neutral-600">{t("shell.closedBody", { shop: store })}</p>
+          <p className="mt-6 text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-400">Powered by DevEngine POS</p>
+        </div>
+      </main>
+    );
+  }
 
   if (tenantRecord && !tenantRecord.modules.storefront) {
     return (

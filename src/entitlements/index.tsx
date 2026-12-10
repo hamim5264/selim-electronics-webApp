@@ -1,7 +1,7 @@
 // React layer over the pure resolver: <EntitlementProvider>, useEntitlement(), gates and banners.
 // The server is the authority (phase H); this only decides what to show.
 
-import { createContext, useContext, useMemo } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { FEATURES, LIMITS, UNLIMITED, type FeatureKey, type LimitKey } from "./catalogue";
 import { can as canFn, resolveEntitlements, usageState, within, type Effective, type UsageState } from "./resolver";
 import { mockNow, useMockDb } from "../data/mock/store";
@@ -36,6 +36,9 @@ export function EntitlementProvider({ tenantSlug, children }: { tenantSlug: stri
   const versions = useMockDb(db => db.planVersions);
   const addons = useMockDb(db => db.addons);
   const clock = useMockDb(db => db.settings.clockOffsetDays);
+  // Re-resolve every 15 s so overrides and add-ons expire without a reload (acceptance §8).
+  const [tick, setTick] = useState(0);
+  useEffect(() => { const id = setInterval(() => setTick(x => x + 1), 15000); return () => clearInterval(id); }, []);
 
   const value = useMemo<EntitlementCtx>(() => {
     const tenant = tenantRow ?? fallbackTenant(tenantSlug);
@@ -78,7 +81,7 @@ export function EntitlementProvider({ tenantSlug, children }: { tenantSlug: stri
           : null,
     };
     // clock is a dependency so changing the demo clock re-evaluates expiries
-  }, [tenantRow, tenantSlug, plans, versions, addons, clock]);
+  }, [tenantRow, tenantSlug, plans, versions, addons, clock, tick]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -3,12 +3,16 @@ import { createPortal } from "react-dom";
 import Icon from "./Icon";
 
 function useEscAndLock(open: boolean, onClose: () => void, ref: React.RefObject<HTMLDivElement | null>) {
+  // Keep the latest onClose without re-running the effect: parents that re-render (timers, inline
+  // callbacks) must not re-trigger the initial focus and steal it from the field being typed in.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") closeRef.current();
       if (e.key === "Tab" && ref.current) {
         // simple focus trap
         const f = ref.current.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
@@ -20,12 +24,12 @@ function useEscAndLock(open: boolean, onClose: () => void, ref: React.RefObject<
       }
     };
     document.addEventListener("keydown", onKey);
-    setTimeout(() => ref.current?.querySelector<HTMLElement>("[data-autofocus], button, input")?.focus(), 30);
+    setTimeout(() => (ref.current?.querySelector<HTMLElement>("[data-autofocus]") ?? ref.current?.querySelector<HTMLElement>("button, input"))?.focus(), 30);
     return () => {
       document.body.style.overflow = prev;
       document.removeEventListener("keydown", onKey);
     };
-  }, [open, onClose, ref]);
+  }, [open, ref]);
 }
 
 /** Bottom sheet on phones, right-side drawer on tablet and up. */

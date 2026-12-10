@@ -299,18 +299,76 @@ create table stock_counts (...); create table stock_count_lines (...);
 
 ## 8. Acceptance checklist
 
-- [ ] A new shop completes the wizard on a phone in under 5 minutes, and the checklist reflects progress.
-- [ ] POS: scan, search, add a variant, add an IMEI item (serial required), add a batch item (FEFO), split payment cash + bKash with TrxID, then print the receipt. Works at all 4 sizes.
-- [ ] Keyboard-only sale is possible on desktop.
-- [ ] Hold → resume works; return a partial line and get a refund to cash; exchange works.
-- [ ] Every stock number on the stock list equals the sum of its movements (a dev check button verifies this).
-- [ ] GRN with serials makes those serials sellable; transfer makes them unavailable until received.
-- [ ] Stock count variance posts the correct movements.
-- [ ] Product limit enforced: on the Lite plan the 101st product is blocked, with an upgrade option.
-- [ ] `posMath` unit tests cover VAT-inclusive and VAT-exclusive prices, cart discount spread, rounding and SD.
+- [x] A new shop completes the wizard on a phone in under 5 minutes, and the checklist reflects progress.
+- [x] POS: scan, search, add a variant, add an IMEI item (serial required), add a batch item (FEFO), split payment cash + bKash with TrxID, then print the receipt. Works at all 4 sizes.
+- [x] Keyboard-only sale is possible on desktop.
+- [x] Hold → resume works; return a partial line and get a refund to cash; exchange works.
+- [x] Every stock number on the stock list equals the sum of its movements (a dev check button verifies this).
+- [x] GRN with serials makes those serials sellable; transfer makes them unavailable until received.
+- [x] Stock count variance posts the correct movements.
+- [x] Product limit enforced: on the Lite plan the 101st product is blocked, with an upgrade option.
+- [x] `posMath` unit tests cover VAT-inclusive and VAT-exclusive prices, cart discount spread, rounding and SD.
 
 ## 9. Open questions and risks
 
 - **Retail VAT rate per category:** unverified, so keep rates configurable per product.
 - **Scale barcode format** varies by brand. Make prefix, item length and weight/price digits configurable.
 - **Big catalogues on cheap phones:** virtualise the product grid (windowing) above 500 items.
+
+## 10. Implementation status (10 Dec 2026)
+
+**Phase C UI is done.** Every item in the §8 checklist passes in a real browser (puppeteer) on the demo shops. There is still no backend: each shop's data lives in `localStorage` under `devengine_shop_v1_<tenantId>` (phase H swaps the store for the API with the same transaction payloads).
+
+### 10.1 Data layer: `src/data/shop/`
+
+| File | What it holds |
+|---|---|
+| `types.ts` | Product (standard, variant parent/child, service, bundle; tracking none/serial/batch), units, categories, brands, price lists, stock movements and levels, serials, batches, sales, returns, held sales, customers, suppliers, POs, GRNs, transfers, counts, adjustments, shop settings, onboarding state |
+| `posMath.ts` | Pure money maths in paisa: half-up rounding, discounts, largest-remainder cart discount spread, SD before VAT, VAT-inclusive back-out, whole-taka rounding, quick-cash notes, settle (paid / remaining / change), weighted average cost, landed cost per unit, scale barcode parser |
+| `stock.ts` | On-hand from levels, batch quantities from movements, FEFO allocation (expired batches never sell), sellable quantity (bundle, serial and batch aware), `verifyStock` (levels = Σ movements), low stock, expiring batches |
+| `core.ts` | **Every write is a pure transaction** `(db, input, ctx) → db`: complete sale (idempotency key, discount cap, price floor, stock, serials, FEFO, TrxID, khata), void, return, exchange, hold/resume check, adjustments, transfers (save, send, receive with loss reason, cancel), counts (start, enter, submit, approve), POs and GRN (landed cost, weighted average cost, serials, batches, partial receive), products (limit check, opening stock, variant matrix, archive), customers and suppliers. Errors are `ShopError(code, message)` and nothing is saved |
+| `seed.ts` | Demo catalogue per vertical, then 30 days of history generated through the real transactions (GRN, sales, a partial return, POs, a held sale, a transfer), so the demo data obeys the same rules. Includes a near-expiry and an expired pharmacy batch. `sampleCatalog()` feeds the wizard |
+| `store.ts`, `actions.ts` | `ShopProvider`, `useShop(selector)`, `useShopRun()` (runs a transaction and saves), cross-tab sync, and plan usage sync (`limit.products`) |
+| `posMath.test.ts`, `core.test.ts` | Unit tests: VAT-inclusive and exclusive, SD, discount spread, rounding, quick cash, idempotent sale, FEFO, serial rules, transfers, counts, GRN costing, product limit |
+
+Invoice numbers are gap-free per branch and year (`BR1-2026-000123`); PO, GRN, transfer and count numbers follow the same pattern.
+
+### 10.2 Screens
+
+| Area | Files | Notes |
+|---|---|---|
+| Onboarding | `merchant/onboarding/OnboardingWizard.tsx`, `data/bdAddress.ts` | 7 steps, full screen, step rail on laptop and a progress bar on phones. Address: all 8 divisions and 64 districts, upazilas for the main retail districts (typed elsewhere). First products: quick add, CSV (template download), or the vertical's sample catalogue. Draft survives a refresh; Finish writes everything in one transaction and updates the tenant's vertical and name |
+| Home | `merchant/home/Home.tsx`, `SetupChecklist.tsx` | Replaces the old hard-coded dashboard. Checklist with a progress ring (hide once all 6 are done), today's sales, transactions, gross profit, dues, 14-day chart, top products, low stock, expiring batches, recent sales. Follows the branch picker |
+| POS | `merchant/pos/PosScreen.tsx`, `CartPanel.tsx`, `PaymentSheet.tsx`, `Pickers.tsx`, `usePosCart.ts` | Layout as §3.2: phone cart bar + full-height cart sheet, tablet 56/44 split, laptop 390 px and desktop 430 px cart. Scanner (burst under 50 ms + Enter, works without focus), barcode/SKU/IMEI/scale lookup, "create product" for an unknown code (prefills the barcode). Variant, IMEI, customer (quick add), keypad (qty/price) and discount dialogs. Price lists per customer and wholesale minimum quantity. Manager PIN when the discount is over the cashier cap or a price is under the floor. Payment sheet: tenders from settings, khata needs a customer, quick cash, TrxID with 30-day duplicate warning, split tender, large change, Enter completes. Receipt preview with print, SMS (queued, phase D), share link. Hold/resume (re-checks stock). Shortcuts F1 F2 F3 F4 F6 F8 F9 Esc + − Del. Register picker per branch |
+| Sales | `merchant/sales/index.tsx`, `ReturnFlow.tsx`, `Receipt.tsx`, `TaxInvoice.tsx` | List with filters and CSV/PDF; invoice detail with reprint (copy), A4 Mushak-6.3, share, void with reason + PIN; return/exchange flow (lookup by invoice, phone or IMEI scan; restock or defective; refund to original, cash, khata or store credit; exchange collects or refunds the difference). 58/80 mm thermal receipts in en, bn or both |
+| Products | `merchant/products/*` | List, editor (all kinds, variants matrix, serial/batch opening stock, bundles, price-list prices, online), categories, brands, units, price lists, CSV import with column mapping and row errors, labels (queue, 4 templates, Code 128 / EAN-13, A4 or roll). `barcode.ts` + tests, `csv.ts` + tests |
+| Inventory | `merchant/inventory/*` | Stock by branch (low, out, expiring filters, value at average cost, verify stock), movement ledger, adjustments with reasons, transfers (send, receive, shortfall reason, Mushak-6.5 challan), blind counts with variance and approval, serial and batch registers |
+| Purchases | `merchant/purchases/*` | PO list and editor, receive (GRN) with serials, batches, landed charges and partial receive, GRN print and labels, suppliers list |
+
+### 10.3 Entitlements wired in this phase
+
+`pos.hold_resume`, `pos.returns`, `pos.split_tender`, `pos.manager_pin`, `pos.scale_barcode`, `catalog.variants`, `catalog.units`, `catalog.price_lists`, `catalog.bulk_import`, `catalog.bundles`, `catalog.labels`, `inventory.transfers`, `inventory.counts`, `inventory.adjust_reasons`, `purchases.orders`, the electronics (serials) and pharmacy (batches) packs, and `limit.products` (Lite: product 101 is blocked with an upgrade card). Locked features name the cheapest plan that has them. Read-only shops can browse but every write is disabled.
+
+### 10.4 Demo tips
+
+- Demo controls (shop admin → Demo) now has **Verify stock**, **Restart setup wizard** and **Reset shop data**. Any slug without a demo tenant (for example `/nobin-store/admin`) starts in the wizard.
+- Manager PIN is `1234`. The **Scan** button in the POS simulates a scanner burst.
+- ⌘K searches the shop's real products, customers and invoice numbers.
+
+### 10.5 Other changes
+
+- `formatMoney` puts the minus sign before ৳ (`-৳0.15`, was `৳-0.15`).
+- Dialogs focus `[data-autofocus]` first (the PIN field instead of the close button).
+- Removed legacy pages: `pos/POSPage.tsx`, `dashboard/DashboardPage.tsx`, `sales/SalesPage.tsx`, `inventory/InventoryPage.tsx`, `purchases/PurchasesPage.tsx`, `suppliers/SuppliersPage.tsx`, `products/ProductsPage.tsx`, `CategoriesBrandsPage.tsx`. Pages from later phases that still read the old mock lists import them from the `legacy*.ts` files.
+
+### 10.6 Verified
+
+- `tsc` clean, 73 vitest tests pass, `vite build` passes.
+- Puppeteer: 408 page loads (every phase C route and the older merchant pages, 4 demo shops, at 390, 768, 1280 and 1600 px) with no horizontal overflow and no page errors. Flow scripts cover the full POS sale (scan, IMEI, PIN, split cash + bKash, receipt, hold/resume, F9, cash change), variants, FEFO batches, Lite gating, scale barcodes, the wizard on desktop and phone, sales returns/exchange/void, GRN, transfers and counts.
+
+### 10.7 Left for later phases
+
+- Register sessions (open/close float, Z report) and gift cards: phase D. Receipt SMS is queued but not sent until phase D.
+- Offline POS (`pos.offline`) and the customer display: later.
+- Product photos come from a demo set; real upload arrives with storage in phase H.
+- The product grid is not virtualised yet; needed above about 500 items (§9).

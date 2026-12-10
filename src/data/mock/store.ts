@@ -1,18 +1,18 @@
 // Browser-only mock database. Screens never touch this directly: they go through
 // src/data/source.ts (DataSource) or the hooks in src/data/hooks.ts.
 
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import type { MockDb, Tenant } from "../types";
 import { buildSeed, fallbackTenant } from "./seed";
 
-const KEY = "devengine_mock_v2";
+const KEY = "devengine_mock_v3";
 
 function load(): MockDb {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as MockDb;
-      if (parsed.schema === 2) return parsed;
+      if (parsed.schema === 3) return parsed;
     }
   } catch {
     /* corrupted storage → reseed */
@@ -70,8 +70,26 @@ if (typeof window !== "undefined") {
   });
 }
 
+function shallowEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+  if (Array.isArray(b)) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every(k => Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+/** Subscribe to a slice of the mock db. Selectors may build new arrays/objects (e.g. `.filter()`):
+ *  a shallow-equal result is reused so useSyncExternalStore sees a stable snapshot. */
 export function useMockDb<T>(select: (db: MockDb) => T): T {
-  return useSyncExternalStore(mockStore.subscribe, () => select(mockStore.get()), () => select(mockStore.get()));
+  const last = useRef<{ v: T } | null>(null);
+  const get = () => {
+    const v = select(mockStore.get());
+    if (last.current && shallowEqual(last.current.v, v)) return last.current.v;
+    last.current = { v };
+    return v;
+  };
+  return useSyncExternalStore(mockStore.subscribe, get, get);
 }
 
 /** "Now" including the developer clock offset (used to demo trials and expiries). */

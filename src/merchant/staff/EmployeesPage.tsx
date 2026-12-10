@@ -1,4 +1,6 @@
 import { Badge, BadgeVariant, Btn, Input, Modal } from "../../ui/legacy/primitives";
+import Avatar from "../../ui/Avatar";
+import { avatarFor } from "../../data/mock/catalog";
 import { FilterBar, FilterChip, KpiRow, PageHeader, Pagination, SelectField, TableWrap } from "../../ui/legacy/blocks";
 import { Icon, icons } from "../../ui/legacy/icons";
 import { useState } from "react";
@@ -299,7 +301,7 @@ export function EmployeesPage({ onNavigate: _ }: { onNavigate: (id: string) => v
             {filtered.map(e => (
               <tr key={e.id} onClick={() => { setSelected(e); setView("detail"); }} className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--secondary)] cursor-pointer transition-colors">
                 <td className="px-4 py-3">
-                  <div className="flex items-center gap-3"><div className="h-8 w-8 rounded-lg bg-[var(--secondary)] border border-[var(--border)] flex items-center justify-center text-[10px] font-bold text-[var(--muted-foreground)] shrink-0">{e.name.slice(0,2).toUpperCase()}</div><div className="font-semibold text-[var(--foreground)]">{e.name}</div></div>
+                  <div className="flex items-center gap-3"><Avatar src={avatarFor(e.name)} name={e.name} size={36} /><div className="font-semibold text-[var(--foreground)]">{e.name}</div></div>
                 </td>
                 <td className="px-4 py-3 font-mono text-[12px] text-[var(--muted-foreground)]">{e.employeeId}</td>
                 <td className="px-4 py-3"><Badge variant={empRoleMap[e.role]}>{e.role}</Badge></td>

@@ -1,38 +1,42 @@
 // Responsive merchant shell (docs/phase-A-foundation.md §3.1):
 // phone < 640 → bottom tabs + More sheet · tablet 640–1023 → icon rail + drawer · laptop/desktop ≥ 1024 → sidebar.
-import { useEffect, useState } from "react";
-import { BASE_PATH } from "../../router/legacyRoute";
+import { useCallback, useEffect, useState } from "react";
+import { BASE_PATH, getAppPath } from "../../router/legacyRoute";
 import type { GuestAppConfig } from "../../marketing/brand";
-import { TENANT_MODULE_META, type PlatformContentState, type PlatformTenant } from "../../platform/platformState";
+import type { PlatformContentState, PlatformTenant } from "../../platform/platformState";
 import { EntitlementProvider, useEntitlement } from "../../entitlements";
 import { LifecycleBanner, UpgradeCard } from "../../entitlements/ui";
 import { useLocale } from "../../i18n";
 import Icon from "../../ui/Icon";
 import Button from "../../ui/Button";
-import { BottomTabs, Drawer, MoreSheet, Rail, Sidebar } from "./ShellNav";
-import TopBar, { BranchPicker, LanguageSwitch } from "./TopBar";
+import { BottomTabs, Drawer, MoreSheet, Sidebar } from "./ShellNav";
+import TopBar from "./TopBar";
+import CommandPalette, { useCommandHotkey } from "./CommandPalette";
 import DemoControls from "./DemoControls";
+import PlatformBanners from "./PlatformBanners";
 import { navItem, type NavItem } from "./nav";
-import { BranchesPage, ModulePlaceholder, RegistersPage, SubscriptionPage, TransfersPage } from "../misc";
-import { CategoriesBrandsPage } from "../products/CategoriesBrandsPage";
+import { BranchesPage, ModulePlaceholder, RegistersPage, SubscriptionPage } from "../misc";
+import { ShopProvider, useShop } from "../../data/shop/store";
+import { MerchantNav, PrintHost, type MerchantNavCtx } from "../kit";
+import ProductsModule from "../products";
+import InventoryModule from "../inventory";
+import PurchasesModule from "../purchases";
+import SuppliersPage from "../purchases/Suppliers";
+import SalesModule from "../sales";
+import PosScreen from "../pos/PosScreen";
+import OnboardingWizard from "../onboarding/OnboardingWizard";
 import { CustomerDuesPage } from "../customers/CustomerDuesPage";
 import { CustomersPage } from "../customers/CustomersPage";
-import { DashboardPage } from "../dashboard/DashboardPage";
+import Home from "../home/Home";
 import { DeliveryPage } from "../delivery/DeliveryPage";
 import { EmployeesPage } from "../staff/EmployeesPage";
 import { ExpensesPage } from "../expenses/ExpensesPage";
 import { FinancePage } from "../finance/FinancePage";
-import { InventoryPage } from "../inventory/InventoryPage";
 import { NotificationsPage } from "../notifications/NotificationsPage";
 import { OnlineOrdersPage } from "../orders/OnlineOrdersPage";
-import { POSPage } from "../pos/POSPage";
-import { ProductsPage } from "../products/ProductsPage";
-import { PurchasesPage } from "../purchases/PurchasesPage";
 import { ReportsPage } from "../reports/ReportsPage";
-import { SalesPage } from "../sales/SalesPage";
 import { SettingsPage } from "../settings/SettingsPage";
 import { SupplierPayablesPage } from "../suppliers/SupplierPayablesPage";
-import { SuppliersPage } from "../suppliers/SuppliersPage";
 
 type ShellProps = {
   onSignOut: () => void;
@@ -50,9 +54,17 @@ type ShellProps = {
 export default function MerchantShell(props: ShellProps) {
   return (
     <EntitlementProvider tenantSlug={props.tenant}>
-      <ShellInner {...props} />
+      <WithShop>
+        <ShellInner {...props} />
+      </WithShop>
     </EntitlementProvider>
   );
+}
+
+/** Phase C: every module reads the shop's own mock database. */
+function WithShop({ children }: { children: React.ReactNode }) {
+  const { tenant } = useEntitlement();
+  return <ShopProvider key={tenant.id} tenant={tenant}>{children}<PrintHost /></ShopProvider>;
 }
 
 function Scroll({ children }: { children: React.ReactNode }) {
@@ -79,6 +91,11 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
   const [drawer, setDrawer] = useState(false);
   const [more, setMore] = useState(false);
   const [demo, setDemo] = useState(false);
+  const [search, setSearch] = useState(false);
+  // POS gets the most room: the sidebar starts collapsed there, and the user can still expand it.
+  const [posCollapsed, setPosCollapsed] = useState(true);
+  const openSearch = useCallback(() => setSearch(true), []);
+  useCommandHotkey(openSearch);
   const branchKey = `devengine_branch_${tenant}`;
   const [branchId, setBranchId] = useState(() => localStorage.getItem(branchKey) || "all");
 
@@ -86,34 +103,26 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
   useEffect(() => localStorage.setItem("devengine_sidebar_collapsed", collapsed ? "1" : "0"), [collapsed]);
   useEffect(() => localStorage.setItem(branchKey, branchId), [branchKey, branchId]);
 
+  // ids may carry a sub-path: "products/new", "inventory/transfers/tr_1"
   const navigate = (id: string) => {
-    setActive(id);
+    setActive(id.split("/")[0]);
     onNavigate(id);
+  };
+  const onboarded = useShop(d => d.onboarding.done);
+  const sub = getAppPath().split("/").filter(Boolean).slice(3);
+  const branches = ent.tenant.branches;
+  const navCtx: MerchantNavCtx = {
+    sub, go: navigate, branchId, setBranch: setBranchId, branches,
+    activeBranch: branches.find(b => b.id === branchId) ?? branches.find(b => b.isDefault) ?? branches[0],
   };
   const businessName = tenantRecord?.name || ent.tenant.name;
 
-  // Legacy Super Admin module switches (replaced by overrides in phase B) still lock modules.
-  const legacyOff = tenantRecord ? TENANT_MODULE_META.filter(m => !tenantRecord.modules[m.key]).flatMap(m => m.sidebarIds) : [];
-  const isLocked = (item: NavItem) => legacyOff.includes(item.id) || (item.feature ? !ent.can(item.feature) : false);
-
-  if (tenantRecord && !tenantRecord.access && !impersonating) {
-    return (
-      <main className="flex min-h-[100dvh] items-center justify-center bg-black p-6 text-white">
-        <div className="w-full max-w-lg rounded-3xl bg-white p-8 text-black shadow-2xl">
-          <div className="inline-flex items-center gap-2 rounded-full bg-amber-50 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-amber-800">Workspace restricted · {tenantRecord.status}</div>
-          <h1 className="mt-4 text-[26px] font-bold tracking-tight">{businessName} POS is currently paused</h1>
-          <p className="mt-3 text-[13.5px] leading-relaxed text-neutral-600">
-            Workspace access for <strong>/{tenantRecord.slug}</strong> is locked by DevEngine Super Admin ({tenantRecord.verification}). Staff sign-in and register operations resume once approved.
-          </p>
-          <Button className="mt-6" onClick={onSignOut}>Return to sign in</Button>
-        </div>
-      </main>
-    );
-  }
+  // Phase B: access comes only from the mock-store lifecycle, plan, add-ons and overrides
+  // (the legacy per-module switches and access toggle are gone).
+  const isLocked = (item: NavItem) => (item.feature ? !ent.can(item.feature) : false);
 
   const renderPage = () => {
     const item = navItem(active);
-    const legacyModule = TENANT_MODULE_META.find(m => m.sidebarIds.includes(active) && tenantRecord && !tenantRecord.modules[m.key]);
     if (ent.effective.mode === "locked" && active !== "subscription") {
       return (
         <Scroll>
@@ -125,34 +134,21 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
         </Scroll>
       );
     }
-    if (legacyModule && active !== "dashboard") {
-      return (
-        <Scroll>
-          <div className="mx-auto max-w-xl rounded-3xl border border-neutral-200 bg-white p-8 text-center">
-            <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-black text-brand"><Icon name="shield" size={22} /></span>
-            <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-500">Turned off by Super Admin</p>
-            <h2 className="mt-2 text-[22px] font-bold text-black">{legacyModule.label} is disabled</h2>
-            <p className="mt-2 text-[14px] text-neutral-600">{legacyModule.description}</p>
-            <div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row">
-              <Button onClick={() => navigate("dashboard")}>{t("nav.dashboard")}</Button>
-              {impersonating && onExitImpersonation && <Button variant="secondary" onClick={onExitImpersonation}>Enable in Super Admin →</Button>}
-            </div>
-          </div>
-        </Scroll>
-      );
-    }
     if (item?.feature && !ent.can(item.feature)) {
       return <Scroll><UpgradeCard feature={item.feature} onUpgrade={() => navigate("subscription")} /></Scroll>;
     }
     switch (active) {
-      case "dashboard": return <DashboardPage onNavigate={navigate} businessName={businessName} />;
-      case "pos": return <POSPage onNavigate={navigate} />;
-      case "sales": return <SalesPage onNavigate={navigate} />;
-      case "products": return <ProductsPage onNavigate={navigate} />;
-      case "categories": return <CategoriesBrandsPage onNavigate={navigate} />;
-      case "inventory": return <InventoryPage onNavigate={navigate} />;
-      case "suppliers": return <SuppliersPage onNavigate={navigate} />;
-      case "purchases": return <PurchasesPage onNavigate={navigate} />;
+      case "dashboard": case "home": return <Home />;
+      case "onboarding": return <OnboardingWizard />;
+      case "pos": return <PosScreen />;
+      case "sales": return <SalesModule sub={sub} />;
+      case "products": return <ProductsModule sub={sub} />;
+      case "categories": return <ProductsModule sub={["categories"]} />;
+      case "labels": return <ProductsModule sub={["labels"]} />;
+      case "inventory": return <InventoryModule sub={sub} />;
+      case "transfers": return <InventoryModule sub={["transfers", ...sub]} />;
+      case "suppliers": return <SuppliersPage />;
+      case "purchases": return <PurchasesModule sub={sub} />;
       case "supplier-payables": return <SupplierPayablesPage onNavigate={navigate} />;
       case "customers": return <CustomersPage onNavigate={navigate} />;
       case "customer-dues": return <CustomerDuesPage onNavigate={navigate} />;
@@ -164,7 +160,6 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
       case "finance": return <FinancePage onNavigate={navigate} />;
       case "reports": return <ReportsPage onNavigate={navigate} />;
       case "branches": return <BranchesPage onNavigate={navigate} />;
-      case "transfers": return <TransfersPage />;
       case "registers": return <RegistersPage />;
       case "subscription": return <SubscriptionPage onStartTrial={() => window.open(`${BASE_PATH}/signup?plan=growth`, "_self")} />;
       case "employees": return <EmployeesPage onNavigate={navigate} />;
@@ -182,10 +177,10 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
           {onExitImpersonation && <button onClick={onExitImpersonation} className="rounded-lg bg-white px-3 py-1 text-[11px] font-bold text-black">← {t("shell.returnToAdmin")}</button>}
         </div>
       )}
-      {(tenantRecord?.maintenance || platformContent?.maintenanceBannerEnabled) && (
+      <PlatformBanners />
+      {platformContent?.maintenanceBannerEnabled && (
         <div className="mx-4 mt-3 rounded-xl border border-neutral-300 bg-white px-4 py-2.5 text-[12.5px] text-black sm:mx-6">
-          <strong>Platform notice:</strong>{" "}
-          {tenantRecord?.maintenance ? `${businessName} is in read-only maintenance mode set by Super Admin.` : platformContent?.maintenanceBannerText}
+          <strong>Platform notice:</strong> {platformContent.maintenanceBannerText}
         </div>
       )}
       {active !== "pos" && ent.effective.mode !== "locked" && (
@@ -201,39 +196,33 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
     </>
   );
 
-  // POS: full-screen layout with a slim top bar (no sidebar, no bottom tabs).
-  if (active === "pos" && !(navItem("pos")?.feature && !ent.can("pos.core"))) {
-    return (
-      <div className="flex h-[100dvh] flex-col bg-white">
-        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-neutral-200 bg-black px-3 text-white sm:px-4">
-          <button onClick={() => navigate("dashboard")} className="flex h-10 items-center gap-2 rounded-xl px-2 text-[13px] font-semibold hover:bg-white/10">
-            <Icon name="chevronLeft" size={18} /> <span className="hidden sm:inline">{t("shell.backToAdmin")}</span>
-          </button>
-          <div className="min-w-0 truncate text-[14px] font-bold">{businessName} · <span className="text-brand">POS</span></div>
-          <div className="flex items-center gap-1 [&_button]:text-white">
-            <div className="hidden sm:block [&_*]:!border-white/20 [&_*]:!bg-transparent"><BranchPicker compact branchId={branchId} onChange={setBranchId} /></div>
-            <LanguageSwitch compact />
-          </div>
-        </div>
-        {banners}
-        <div className="merchant-main flex min-h-0 flex-1 flex-col">{renderPage()}</div>
-      </div>
-    );
+  if (!onboarded && ent.effective.mode === "full" && active !== "subscription") {
+    // first sign-in after approval: the setup wizard runs full screen (docs/phase-C §3.1)
+    return <MerchantNav.Provider value={navCtx}><OnboardingWizard /></MerchantNav.Provider>;
   }
 
   return (
-    <div className="flex h-[100dvh] bg-neutral-50" style={{ fontFamily: "var(--font-inter)" }}>
-      <Sidebar active={active} onNavigate={navigate} isLocked={isLocked} businessName={businessName} collapsed={collapsed} onToggle={() => setCollapsed(c => !c)} />
-      <Rail active={active} onNavigate={navigate} isLocked={isLocked} onOpenDrawer={() => setDrawer(true)} />
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <TopBar active={active} businessName={businessName} branchId={branchId} onBranch={setBranchId} onNavigate={navigate} onSignOut={onSignOut} onDemo={() => setDemo(true)} />
+    <MerchantNav.Provider value={navCtx}>
+    <div className="flex h-[100dvh] bg-[#0a0a0a]">
+      <Sidebar
+        active={active}
+        onNavigate={navigate}
+        isLocked={isLocked}
+        collapsed={active === "pos" ? posCollapsed : collapsed}
+        onToggle={() => (active === "pos" ? setPosCollapsed(c => !c) : setCollapsed(c => !c))}
+        onOpenDrawer={() => setDrawer(true)}
+      />
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white sm:rounded-l-[20px]">
+        <TopBar active={active} branchId={branchId} onBranch={setBranchId} onNavigate={navigate} onSignOut={onSignOut} onDemo={() => setDemo(true)} onSearch={openSearch} />
         {banners}
         <main className="merchant-main flex min-h-0 flex-1 flex-col overflow-x-hidden bg-white">{renderPage()}</main>
         <BottomTabs active={active} onNavigate={navigate} onMore={() => setMore(true)} />
       </div>
-      <Drawer open={drawer} onClose={() => setDrawer(false)} active={active} onNavigate={navigate} isLocked={isLocked} businessName={businessName} />
+      <Drawer open={drawer} onClose={() => setDrawer(false)} active={active} onNavigate={navigate} isLocked={isLocked} />
+      <CommandPalette open={search} onClose={() => setSearch(false)} onNavigate={navigate} isLocked={isLocked} />
       <MoreSheet open={more} onClose={() => setMore(false)} active={active} onNavigate={navigate} isLocked={isLocked} />
       <DemoControls open={demo} onClose={() => setDemo(false)} />
     </div>
+    </MerchantNav.Provider>
   );
 }

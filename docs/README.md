@@ -19,9 +19,11 @@ This folder holds everything a new developer needs to continue DevEngine POS. Re
 ## Current status (10 Dec 2026)
 
 - **UI prototype.** Everything runs in the browser with mock data saved in `localStorage`. There is **no backend** yet.
-- **Shipped:** landing page with the product tour, business registration, shop sign-in, Super Admin workspace (first version), shop admin (first version), and a basic storefront.
+- **Shipped:** landing page with the product tour, business registration, shop sign-in, Super Admin workspace (phase B: plans, shops, billing, support, audit), shop admin (first version), and a basic storefront.
 - **Phase A (foundation) is done**; see the status table at the end of phase-A-foundation.md.
-- **Next:** phase B (Super Admin control), then C to G (UI), then H (backend). Phases are built and reviewed one at a time.
+- **Phase B (Super Admin control centre) is done**; see §10 of phase-B-super-admin.md. Sign in at `/workspace` with TOTP `123456`.
+- **Phase C (onboarding, POS, products, inventory, purchases) is done**; see §10 of phase-C-pos-catalog-inventory.md. Shop data lives in `devengine_shop_v1_<tenantId>`; every write is a pure transaction in `src/data/shop/core.ts`.
+- **Next:** phase D (khata, suppliers ledger, promotions, register sessions, reports), then E to G (UI), then H (backend). Phases are built and reviewed one at a time.
 
 ## How each phase file is laid out
 

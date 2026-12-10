@@ -38,8 +38,8 @@ export function formatNumber(n: number, opts: { digits?: DigitStyle; decimals?: 
 export function formatMoney(paisa: number, opts: { digits?: DigitStyle; decimals?: 0 | 2; symbol?: boolean } = {}): string {
   const taka = paisa / 100;
   const decimals = opts.decimals ?? (Number.isInteger(taka) ? 0 : 2);
-  const body = formatNumber(taka, { digits: opts.digits, decimals });
-  return (opts.symbol === false ? "" : "৳") + body;
+  const body = formatNumber(Math.abs(taka), { digits: opts.digits, decimals });
+  return (taka < 0 ? "-" : "") + (opts.symbol === false ? "" : "৳") + body;
 }
 
 /** Short money for charts and tiles: ৳1.25L, ৳3.4Cr, ৳850. */
@@ -70,7 +70,7 @@ export function formatDate(iso: string | Date, opts: { digits?: DigitStyle; time
     year: "numeric",
     ...(opts.time ? { hour: "2-digit", minute: "2-digit", hour12: true } : {}),
   }).format(d);
-  return opts.digits === "bn" ? toBnDigits(parts) : parts;
+  return opts.digits === "bn" ? toBnDigits(parts).replace(/\bam\b/i, "পূর্বাহ্ণ").replace(/\bpm\b/i, "অপরাহ্ণ") : parts;
 }
 
 /** Bangladesh mobile → E.164. Accepts 01XXXXXXXXX, 8801…, +8801…, with Bangla digits too. */

@@ -1,0 +1,122 @@
+// Thermal receipt (58 or 80 mm). VAT-registered shops get the Mushak-6.3 heading and BIN.
+// Shown on screen in the POS and printed through printNode().
+import { useLocale } from "../../i18n";
+import { formatDate, formatMoney, formatNumber } from "../../i18n/format";
+import { useEntitlement } from "../../entitlements";
+import { useShop } from "../../data/shop/store";
+import type { Sale, SaleReturn, ShopDb, ShopSettings } from "../../data/shop/types";
+import { printNode } from "../kit";
+
+const TENDER: Record<string, [string, string]> = {
+  cash: ["Cash", "নগদ"], bkash: ["bKash", "বিকাশ"], nagad: ["Nagad", "নগদ (মোবাইল)"], rocket: ["Rocket", "রকেট"], upay: ["Upay", "উপায়"],
+  card: ["Card", "কার্ড"], bangla_qr: ["Bangla QR", "বাংলা QR"], khata: ["Credit (khata)", "বাকি (খাতা)"], gift_card: ["Gift card", "গিফট কার্ড"],
+  exchange: ["Exchange credit", "এক্সচেঞ্জ ক্রেডিট"], store_credit: ["Store credit", "স্টোর ক্রেডিট"],
+};
+export const tenderLabel = (m: string, bn: boolean) => (TENDER[m] ? TENDER[m][bn ? 1 : 0] : m);
+
+type Props = { sale: Sale; db: Pick<ShopDb, "products" | "customers" | "serials" | "units">; settings: ShopSettings; branchName: string; cashier: string; width?: 58 | 80; copy?: boolean };
+
+/** Pure receipt body: no hooks, so it renders the same on screen and in the print root. */
+export function ReceiptView({ sale, db, settings, branchName, cashier, width = settings.receipt.width, copy }: Props) {
+  const lang = settings.receipt.lang;
+  const dg = lang === "bn" ? "bn" : "en";
+  const L = (en: string, bn: string) => (lang === "bn" ? bn : lang === "both" ? `${en} / ${bn}` : en);
+  const m = (p: number) => formatMoney(p, { digits: dg });
+  const n = (x: number) => formatNumber(x, { digits: dg });
+  const customer = db.customers.find(c => c.id === sale.customerId);
+  const vatReg = settings.vat.status === "vat";
+  const small = width === 58;
+  return (
+    <div className="receipt bg-white font-mono text-black" style={{ width: `${width}mm`, padding: small ? "3mm 2.5mm" : "4mm 4mm", fontSize: small ? "9.5px" : "11px", lineHeight: 1.35 }}>
+      <div className="text-center">
+        <div style={{ fontSize: small ? "13px" : "15px" }} className="font-bold">{lang === "bn" ? settings.nameBn : settings.nameEn}</div>
+        {lang === "both" && <div className="font-semibold">{settings.nameBn}</div>}
+        <div>{[settings.address.area, settings.address.district].filter(Boolean).join(", ")}</div>
+        <div>{branchName}{settings.phone ? ` · ${settings.phone}` : ""}</div>
+        {vatReg && <div>BIN: {settings.vat.bin}</div>}
+        {vatReg && <div className="mt-1 font-bold">{L("Tax invoice (Mushak-6.3)", "কর চালানপত্র (মূসক-৬.৩)")}</div>}
+        {copy && <div className="mt-1 font-bold">*** {L("COPY", "কপি")} ***</div>}
+        {sale.status === "void" && <div className="mt-1 font-bold">*** {L("VOID", "বাতিল")} ***</div>}
+      </div>
+      <Rule />
+      <Row a={L("Invoice", "চালান")} b={sale.invoiceNo} />
+      <Row a={L("Date", "তারিখ")} b={formatDate(sale.createdAt, { digits: dg, time: true })} />
+      <Row a={L("Cashier", "ক্যাশিয়ার")} b={cashier} />
+      {customer && <Row a={L("Customer", "গ্রাহক")} b={`${lang === "bn" && customer.nameBn ? customer.nameBn : customer.nameEn} ${customer.phone.replace("+880", "0")}`} />}
+      <Rule />
+      {sale.lines.map((l, i) => {
+        const p = db.products.find(x => x.id === l.productId);
+        const unit = db.units.find(u => u.id === l.unitId);
+        return (
+          <div key={i} className="mb-1">
+            <div className="font-semibold">{lang === "bn" && p?.nameBn ? p.nameBn : l.nameSnapshot}</div>
+            <Row a={`${n(l.qty)} ${unit?.[lang === "bn" ? "nameBn" : "name"] ?? ""} × ${m(l.unitPrice)}`} b={m(l.total)} />
+            {l.discount + l.cartDiscount > 0 && <Row a={`  ${L("Discount", "ছাড়")}`} b={`-${m(l.discount + l.cartDiscount)}`} />}
+            {(l.serialIds ?? []).map(id => <div key={id}>  IMEI/SN: {db.serials.find(s => s.id === id)?.serial}</div>)}
+            {p?.warrantyMonths ? <div>  {L("Warranty", "ওয়ারেন্টি")}: {n(p.warrantyMonths)} {L("months", "মাস")}</div> : null}
+            {(l.returnedQty ?? 0) > 0 && <div>  {L("Returned", "ফেরত")}: {n(l.returnedQty ?? 0)}</div>}
+          </div>
+        );
+      })}
+      <Rule />
+      <Row a={L("Subtotal", "উপমোট")} b={m(sale.subtotal)} />
+      {sale.discountTotal > 0 && <Row a={L("Discount", "ছাড়")} b={`-${m(sale.discountTotal)}`} />}
+      {settings.receipt.showVatBreakdown && sale.sdTotal > 0 && <Row a={L("SD", "সম্পূরক শুল্ক")} b={m(sale.sdTotal)} />}
+      {settings.receipt.showVatBreakdown && sale.vatTotal > 0 && <Row a={`${L("VAT", "ভ্যাট")}${sale.lines.every(l => l.vatRate === sale.lines[0].vatRate) ? ` ${sale.lines[0].vatRate}%` : ""}${settings.vat.pricesIncludeVat ? ` (${L("incl.", "সহ")})` : ""}`} b={m(sale.vatTotal)} />}
+      {sale.rounding !== 0 && <Row a={L("Rounding", "রাউন্ডিং")} b={m(sale.rounding)} />}
+      <div style={{ fontSize: small ? "12px" : "14px" }}><Row a={L("TOTAL", "মোট")} b={m(sale.total)} bold /></div>
+      <Rule />
+      {sale.payments.map((p, i) => (
+        <div key={i}>
+          <Row a={`${tenderLabel(p.method, lang === "bn")}${p.trxId ? ` (${p.trxId})` : ""}`} b={m(p.tendered ?? p.amount)} />
+          {p.change ? <Row a={L("Change", "ফেরত")} b={m(p.change)} /> : null}
+        </div>
+      ))}
+      <Rule />
+      <div className="text-center">{settings.receipt.footer}</div>
+      <div className="mt-1 text-center" style={{ fontSize: "9px" }}>Powered by DevEngine POS</div>
+    </div>
+  );
+}
+function Row({ a, b, bold }: { a: string; b: string; bold?: boolean }) {
+  return <div className={`flex justify-between gap-2 ${bold ? "font-bold" : ""}`}><span className="min-w-0">{a}</span><span className="shrink-0 text-right">{b}</span></div>;
+}
+function Rule() {
+  return <div className="my-1.5 border-t border-dashed border-black" />;
+}
+
+/** Credit note (Mushak-6.7 style heading) for a return. */
+export function CreditNoteView({ ret, sale, settings, db }: { ret: SaleReturn; sale: Sale; settings: ShopSettings; db: Pick<ShopDb, "products"> }) {
+  const m = (p: number) => formatMoney(p);
+  return (
+    <div className="bg-white font-mono text-black" style={{ width: `${settings.receipt.width}mm`, padding: "4mm", fontSize: "11px", lineHeight: 1.35 }}>
+      <div className="text-center"><div className="text-[14px] font-bold">{settings.nameEn}</div>{settings.vat.status === "vat" && <div className="font-bold">Credit note (Mushak-6.7)</div>}</div>
+      <Rule />
+      <Row a="Credit note" b={ret.number} />
+      <Row a="Against invoice" b={sale.invoiceNo} />
+      <Row a="Date" b={formatDate(ret.at, { time: true })} />
+      <Rule />
+      {ret.lines.map((l, i) => <Row key={i} a={`${db.products.find(p => p.id === l.productId)?.nameEn ?? ""} × ${l.qty}${l.restock ? "" : " (defective)"}`} b={m(l.amount)} />)}
+      <Rule />
+      <Row a="TOTAL REFUND" b={m(ret.total)} bold />
+      {ret.refunds.map((r, i) => <Row key={i} a={tenderLabel(r.method, false)} b={m(r.amount)} />)}
+      <Rule />
+      <div>Reason: {ret.reason}</div>
+    </div>
+  );
+}
+
+/** Hook: print a sale's receipt with the shop's settings. */
+export function usePrintReceipt() {
+  const db = useShop(d => d);
+  const { tenant } = useEntitlement();
+  const { bn } = useLocale();
+  return (sale: Sale, opts: { copy?: boolean; width?: 58 | 80 } = {}) => {
+    const br = tenant.branches.find(b => b.id === sale.branchId);
+    const width = opts.width ?? db.settings.receipt.width;
+    printNode(<ReceiptView sale={sale} db={db} settings={db.settings} branchName={(bn ? br?.nameBn : br?.nameEn) ?? ""} cashier={cashierName(sale.cashierId)} width={width} copy={opts.copy} />, `${width}mm auto`);
+  };
+}
+
+const CASHIERS: Record<string, string> = { s1: "Md. Selim", s2: "Arif Hasan", s3: "Shirin Sultana", owner: "Owner" };
+export const cashierName = (id: string) => CASHIERS[id] ?? id ?? "";

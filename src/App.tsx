@@ -1,18 +1,18 @@
 import { LocaleProvider } from "./i18n";
 import { ToastProvider } from "./ui/Toast";
 import { AuditCategory, AuditEntry, PlatformState, clearPlatformState, loadPlatformState, savePlatformState } from "./platform/platformState";
-import { BASE_PATH, DEFAULT_TENANT, RouteState, readRoute, setPageMetadata } from "./router/legacyRoute";
+import { BASE_PATH, DEFAULT_TENANT, RouteState, getAppPath, readRoute, setPageMetadata } from "./router/legacyRoute";
 import { GuestAppConfig } from "./marketing/brand";
 import { LandingPage, PublicInfoPage } from "./marketing/LandingPage";
 import { PasswordRecoveryFlow } from "./marketing/PasswordRecoveryFlow";
-import { PlatformAccess } from "./workspace/PlatformAccess";
+import { submitApplication } from "./workspace/actions";
 import { StartTrialPage } from "./marketing/registration";
 import { TenantWorkspaceSignInV2 } from "./marketing/auth";
 import { Suspense, lazy, useEffect, useState } from "react";
 
 // Code-split the three big surfaces so the marketing site stays light.
 const MerchantShell = lazy(() => import("./merchant/shell/MerchantShell"));
-const SuperAdminControlCenter = lazy(() => import("./workspace/SuperAdminControlCenter").then(m => ({ default: m.SuperAdminControlCenter })));
+const WorkspaceApp = lazy(() => import("./workspace/WorkspaceApp"));
 const TenantStorefront = lazy(() => import("./storefront/TenantStorefront").then(m => ({ default: m.TenantStorefront })));
 
 function ScreenLoader() {
@@ -134,6 +134,8 @@ export default function App() {
           onContinue={(slug) => navigateTo(`/${slug}/login?pending=true`)}
           livePlans={platformState.plans}
           onRegisterTenant={(createdTenant) => {
+            // phase B: the application lands in the Super Admin verification queue
+            submitApplication({ businessName: createdTenant.name, slug: createdTenant.slug, ownerName: createdTenant.owner, phone: createdTenant.phone, email: createdTenant.email, address: createdTenant.city, planId: `plan_${String(createdTenant.plan ?? "growth").toLowerCase()}` });
             updatePlatformState(
               prev => ({
                 ...prev,
@@ -159,7 +161,7 @@ export default function App() {
           impersonating={impersonatingTenant === route.tenant}
           onExitImpersonation={() => {
             setImpersonatingTenant(null);
-            navigateTo("/workspace/organisations");
+            navigateTo("/workspace/shops");
           }}
         />
       )}
@@ -172,20 +174,14 @@ export default function App() {
           sslEnvironment={platformState.gateway.environment}
         />
       )}
-      {route.view === "platformAuth" && <PlatformAccess onSuccess={() => navigateTo("/workspace/dashboard")} onBack={() => navigateTo("/")} />}
-      {route.view === "platform" && (
-        <SuperAdminControlCenter
-          state={platformState}
-          onUpdateState={updatePlatformState}
-          onResetState={resetPlatformState}
-          onImpersonateTenant={(slug, targetRoute) => {
-            setImpersonatingTenant(slug);
-            navigateTo(`/${slug}/admin/${targetRoute || "dashboard"}`);
-          }}
-          onOpenStorefront={(slug) => navigateTo(`/${slug}`)}
+      {(route.view === "platformAuth" || route.view === "platform") && (
+        <WorkspaceApp
+          segments={getAppPath().split("/").filter(Boolean).slice(1)}
+          navigate={navigateTo}
           onExit={() => navigateTo("/")}
-          onNavigate={(tab) => navigateTo(`/workspace/${tab}`)}
-          initialActive={({ dashboard: "overview", organizations: "organisations", subscriptions: "subscriptions", revenue: "subscriptions", users: "organisations", settings: "settings", website: "content", flags: "features" } as Record<string, string>)[route.workspacePage] || route.workspacePage}
+          onOpenShopAdmin={(slug) => { setImpersonatingTenant(slug); navigateTo(`/${slug}/admin/dashboard`); }}
+          onOpenStorefront={(slug) => navigateTo(`/${slug}`)}
+          legacy={{ state: platformState, onUpdateState: updatePlatformState, onResetState: resetPlatformState }}
         />
       )}
       <PasswordRecoveryFlow open={passwordRecoveryOpen} onClose={() => setPasswordRecoveryOpen(false)} />

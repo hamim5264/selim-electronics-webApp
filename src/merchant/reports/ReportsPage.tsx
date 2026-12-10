@@ -2,7 +2,7 @@ import { Badge, Btn } from "../../ui/legacy/primitives";
 import { FilterChip } from "../../ui/legacy/blocks";
 import { Icon, fmt, icons } from "../../ui/legacy/icons";
 import { allCustomers } from "../customers/CustomersPage";
-import { invStatusMap, inventoryData } from "../inventory/InventoryPage";
+import { invStatusMap, inventoryData } from "../inventory/legacyInventoryData";
 import { useState } from "react";
 
 export type ReportTab = "sales" | "products" | "inventory" | "purchases" | "customers" | "expenses" | "finance";

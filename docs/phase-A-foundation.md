@@ -284,3 +284,24 @@ Phase A defines the **whole catalogue** in `catalogue.ts`, so later phases only 
 - **Legacy pages in read-only mode:** they still show their create buttons. Each module adopts `useEntitlement().can(f, { write: true })` and `LimitGate` when it is rebuilt (phases C–G).
 - **Page content in Bangla:** nav, shell, plan cards and the dashboard greeting are translated. Module content is translated in each module's phase.
 - **Legacy pages were made phone-safe mechanically:** grids collapse, tables scroll inside themselves, headers stack. The POS phone layout (cart sheet) is part of phase C.
+
+### 10.1 Post-review polish (10 Dec 2026)
+
+After the owner's first review:
+
+- **Shell redesign:** black sidebar with the shop logo, a cyan "New sale" button, collapsible groups and a plan-usage card. Collapsed mode shows hover labels. The POS no longer hides the sidebar; it opens collapsed and can be expanded. Tablets use the collapsed sidebar plus a full drawer.
+- **Header:** breadcrumb and title, a wide search bar, branch, language, notifications and a photo user menu.
+- **Search:** `CommandPalette.tsx` (⌘K, Ctrl+K or `/`) replaces the legacy `GlobalSearch`. It jumps to any page, product or customer and matches Bangla names.
+- **POS rebuilt** (`merchant/pos/POSPage.tsx`):
+  - Product photos, category filters, search with Enter-to-add, and a simulated barcode scan.
+  - Customer picker, six payment methods with khata validation, hold and resume, and a receipt dialog.
+  - Fully Bangla, with shortcuts F2, F4 and F9.
+  - On phone and tablet, a sticky cart bar opens a cart sheet.
+- **Demo images:**
+  - Photos live in `public/demo/` (credits in `public/demo/CREDITS.md`). `src/data/mock/catalog.ts` holds the demo catalogue: products with Bangla names, customers, staff and shop logos.
+  - `productImageFor()` and `avatarFor()` add photos to the legacy Products, Inventory, Customers, Staff and Dashboard lists.
+- **Fixes:**
+  - The global focus outline moved into `@layer base`. It had drawn a second outline inside search fields.
+  - Monospace now uses Geist Mono; it had fallen back to Courier.
+  - Muted text is darker (#5c5c5c).
+  - Legacy `Btn` buttons with no action show a "demo only" toast instead of doing nothing.

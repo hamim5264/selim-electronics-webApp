@@ -3,6 +3,7 @@
 
 import { FEATURE_KEYS, UNLIMITED, type FeatureKey } from "../../entitlements/catalogue";
 import type { Addon, MockDb, Plan, PlanVersion, Tenant } from "../types";
+import { buildPlatformSeed } from "./platformSeed";
 
 const tk = (taka: number) => Math.round(taka * 100);
 const T0 = "2026-01-01T00:00:00.000Z";
@@ -148,14 +149,34 @@ const lightTenants: Tenant[] = light.map(([slug, name, nameBn, vertical, status,
   createdAt: `2026-${String(1 + (i % 11)).padStart(2, "0")}-15T00:00:00.000Z`, demo: "light",
 }));
 
-export function buildSeed(): MockDb {
+/** Phase B: subscription + health fields, deterministic per shop. */
+function withPlatformFields(t: Tenant, i: number): Tenant {
+  const healthy = t.status === "active" || t.status === "trialing";
+  const day = 86400000;
   return {
-    schema: 2,
+    ...t,
+    email: t.email ?? `${t.slug.split("-")[0]}@${t.slug.replace(/-/g, "")}.com.bd`,
+    billingCycle: t.billingCycle ?? (i % 4 === 3 ? "year" : "month"),
+    autoRenew: t.autoRenew ?? i % 3 === 0,
+    lastActiveAt: t.lastActiveAt ?? new Date(Date.now() - (healthy ? (i % 3) * 3600000 * 5 : (6 + i) * day)).toISOString(),
+    currentPeriodEnd: t.currentPeriodEnd ?? (t.status === "trialing" ? null : new Date(Date.now() + ((i * 7) % 28 + 1) * day).toISOString()),
+    trialEndsAt: t.trialEndsAt ?? (t.status === "trialing" ? new Date(Date.now() + ((i % 10) + 2) * day).toISOString() : null),
+    health: t.health ?? (healthy
+      ? { activeDays14: 9 + (i % 6), sales7d: 20 + ((i * 37) % 90), setupDone: 5 + (i % 3), setupTotal: 8 }
+      : { activeDays14: i % 4, sales7d: (i * 3) % 12, setupDone: 2 + (i % 3), setupTotal: 8 }),
+  };
+}
+
+export function buildSeed(): MockDb {
+  const tenants = [...fullTenants, ...lightTenants].map(withPlatformFields);
+  return {
+    schema: 3,
     plans: SEED_PLANS,
     planVersions: SEED_PLAN_VERSIONS,
-    addons: SEED_ADDONS,
-    tenants: [...fullTenants, ...lightTenants],
+    addons: SEED_ADDONS.map(a => ({ ...a, allowedPlanIds: a.key.startsWith("addon.pack_") ? ["plan_starter", "plan_growth"] : [] })),
+    tenants,
     settings: { latencyMs: [150, 400], errorRate: 0, clockOffsetDays: 0 },
+    platform: buildPlatformSeed(tenants, SEED_PLAN_VERSIONS),
   };
 }
 

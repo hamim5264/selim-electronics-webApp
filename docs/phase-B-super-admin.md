@@ -281,18 +281,102 @@ Phase B adds no new keys. It **edits** the catalogue from phase A and makes plan
 
 ## 8. Acceptance checklist
 
-- [ ] Creating a plan, saving version 2 and choosing "grandfather" leaves existing shops on v1, and new sign-ups get v2.
-- [ ] An override with an expiry 1 minute away (mock clock) turns the feature on, then off after expiry, without a reload.
-- [ ] Downgrading a shop over the product limit is blocked, with a clear message.
-- [ ] Lifecycle transitions follow the state machine. Illegal transitions are not offered.
-- [ ] Restricting a shop makes its admin read-only, and suspending it shows "closed" on the storefront.
-- [ ] Every action appears in the audit log with before and after values.
-- [ ] Support session banner appears in the shop admin and ends after the timer.
-- [ ] All screens work at 390, 768, 1280 and 1600 px. The plan matrix is usable on a phone.
-- [ ] Role matrix: the `support` role cannot see the plan builder edit actions.
+- [x] Creating a plan, saving version 2 and choosing "grandfather" leaves existing shops on v1, and new sign-ups get v2.
+- [x] An override with an expiry 1 minute away (mock clock) turns the feature on, then off after expiry, without a reload.
+- [x] Downgrading a shop over the product limit is blocked, with a clear message.
+- [x] Lifecycle transitions follow the state machine. Illegal transitions are not offered.
+- [x] Restricting a shop makes its admin read-only, and suspending it shows "closed" on the storefront.
+- [x] Every action appears in the audit log with before and after values.
+- [x] Support session banner appears in the shop admin and ends after the timer.
+- [x] All screens work at 390, 768, 1280 and 1600 px. The plan matrix is usable on a phone.
+- [x] Role matrix: the `support` role cannot see the plan builder edit actions.
 
 ## 9. Open questions and risks
 
 - **Final prices** are the owner's decision. The seed prices are proposals (see platform-ui-plan §8).
 - **SaaS invoices** may need VAT and a Mushak 6.3 for the platform itself. Confirm with an accountant.
 - **Auto-charge through bKash agreement** needs a merchant agreement with bKash (unverified). Until then renewals are "pay link" only.
+
+## 10. Implementation status (10 Dec 2026)
+
+**Phase B UI is done.** Everything runs on the mock store (`devengine_mock_v3`, schema 3). There is no backend yet (phase H).
+
+### 10.1 Where the code lives
+
+The layout is flatter than the §4 sketch: one file per section.
+
+| File | What it holds |
+|---|---|
+| `src/workspace/WorkspaceApp.tsx` | Sign-in (email, password, TOTP `123456`) and the section router for `/workspace/:section/:id?/:tab?`. The shell keeps the original Super Admin look: a floating black "Control Dock" (62 px icon pill with hover labels and count badges, expands to 228 px, remembered per browser; a floating slide-over below 1024 px) and a floating rounded header (⌘K search over pages and shops, Live pill, Review queue, notifications, profile menu with demo role switch, Exit), plus a quick-switch chip strip |
+| `src/workspace/logic.ts` | Pure rules from §5: state machine, proration, downgrade blockers, health score, role matrix, coupons, MRR, announcement targeting. Phase H copies these into the Worker |
+| `src/workspace/actions.ts` | Every mutation. Each one applies the rules and appends an audit entry (actor, before, after, reason). This is the mock of `/api/v1/platform` |
+| `src/workspace/kit.tsx` | Card, Tabs, ReasonDialog (reason ≥ 10 characters), SVG charts, `ExportMenu` (Export ▾ → PDF / CSV), `useCan()` |
+| `src/workspace/export.ts` | CSV writer and the branded PDF writer (black DevEngine band, headline figures, paged tables, page numbers), plus the single tax-invoice PDF. jsPDF and jspdf-autotable are imported only on the first PDF export, as a separate chunk |
+| `src/workspace/reports.ts` | Pure billing report builders with period ranges: revenue summary, invoice register, payments, outstanding and aging, VAT (Mushak), MRR by plan, and `invoiceDoc()` |
+| `src/workspace/sections/*.tsx` | Overview, Applications, Shops, Shop360 (10 tabs), Plans (list, builder, compare), Catalogue (catalogue, flags, add-ons), Billing (6 tabs, including Reports), Announcements, Support, Audit, Team, Settings (9 tabs plus Demo data) |
+| `src/data/mock/platformSeed.ts` | Team, 3 months of invoices and payments, coupons, tickets, applications, flags, announcements, audit history, settings. Dates are relative to "now" |
+| `src/merchant/shell/PlatformBanners.tsx` | In the shop admin: the red support-session banner with a timer, the owner's consent prompt, and targeted announcements (banner and one-time pop-up) |
+
+### 10.2 What changed outside the workspace
+
+- **Shop admin:**
+  - `MerchantShell` no longer uses the legacy per-module switches or the access toggle. Access comes only from lifecycle, plan, add-ons and overrides.
+  - `EntitlementProvider` re-resolves every 15 s, so expiring overrides and add-ons apply without a reload.
+- **Storefront:** a suspended or closed shop shows "Temporarily closed" (en and bn).
+- **Sign-up:** a sign-up also creates an Application in the verification queue. The requested plan falls back to Growth when the legacy plan id is unknown.
+- **`useMockDb`:** it now reuses a shallow-equal result. Selectors may `.filter()` without causing a render loop.
+- **Dialogs and sheets:** they no longer steal focus when their parent re-renders (for example, the support timer ticking every second).
+- **Removed:** `SuperAdminControlCenter.tsx` and `PlatformAccess.tsx`. The legacy website editor (`ContentView` in `SuperAdminViews.tsx`) is reused as **Website content**, because it still drives the marketing site.
+
+### 10.2a Exports and billing reports
+
+Every list that had a CSV export now has an **Export ▾** menu with **PDF** and **CSV**:
+
+| Where | PDF | CSV |
+|---|---|---|
+| Billing → Invoices | Invoice register for the current filter | Same rows, amounts in taka |
+| Billing → Payments | Payments with a by-method summary | Same |
+| Invoice sheet; Shop 360 → Billing (each row) | Single tax invoice: issuer BIN, bill-to, lines, discount, VAT, total, payments received | — |
+| Shop 360 → Billing → Statement | Invoices and payments for that shop with outstanding, paid and credit | Same |
+| Shops (page and bulk bar) | Filtered or selected shops with MRR and health totals | Same |
+| Audit log | Readable trail (when, actor, action, target, reason) | Full rows including before and after JSON |
+
+**Billing → Reports** has a period picker (this month, last month (the default), 3 months, 6 months, this year, all time) and six reports, each downloadable as PDF or CSV:
+1. Revenue summary (monthly invoiced, discounts, VAT, collected, refunded);
+2. Invoice register;
+3. Payments and collections;
+4. Outstanding and aging (as of today: not due, 1–30, 31–60, 61–90, 90+ days);
+5. VAT report (Mushak): taxable value and output VAT on invoices paid in the period, with the platform BIN;
+6. MRR by plan (as of today).
+
+**Full billing pack** puts all six in one PDF (a new page when less than a third of the page remains) or one CSV (sections separated by blank lines).
+
+Format notes:
+- PDFs write money as "Tk 1,199.00", because the standard PDF fonts have no ৳ glyph or Bangla script. Any other characters those fonts cannot draw are dropped.
+- Bangla shop names would need an embedded Unicode font. This is a phase H follow-up.
+- CSV money columns are headed "(BDT)" and hold taka with 2 decimals. Files start with a UTF-8 BOM so Excel reads them correctly.
+
+### 10.3 How the checklist was verified
+
+- **Unit tests** (`npm test`, 37 tests): `logic.test.ts`, `actions.test.ts` and `reports.test.ts`. The reports tests check that totals reconcile with invoices and payments, that aging buckets sum to the open balance, that VAT counts only paid invoices, that MRR matches the tenants, and that CSV and PDF text are formatted correctly.
+  - grandfathering keeps shops on v1;
+  - downgrade blocked;
+  - illegal transition refused, legal one audited;
+  - paying the last invoice reactivates the shop;
+  - support consent and end;
+  - announcement targeting;
+  - sign-up → approval → trialing shop.
+- **Browser runs (puppeteer):**
+  - every section at 390, 768, 1280 and 1600 px with no horizontal overflow and no page errors;
+  - every export downloaded in a real browser (25 checks: 20 PDF and CSV downloads plus layout checks at 390 and 768 px), with pages rendered and checked by eye;
+  - an end-to-end flow: wrong TOTP rejected, plan saved as v2 with grandfather, override added, downgrade blocked, restrict → shop admin read-only, support request → owner banner with timer, suspend → storefront closed, `support` role sees the plan builder read-only, audit drawer shows before and after.
+- **Override expiry:** covered by the resolver tests plus the 15 s provider tick. To check it by hand: add a "1 minute" override, then wait or use Settings → Demo data → +1 day.
+
+### 10.4 Demo notes and limits
+
+- **Sign-in:** pick any staff email shown on the sign-in page, any password of 6 or more characters, and code `123456`. The avatar menu switches roles (Owner, Finance, Support, Reviewer, Viewer).
+- **Support access:** "Request access" is approved by the owner automatically after 3 seconds. The owner can also approve or decline from the prompt in the shop admin.
+- **Settings → Demo data:** moves the mock clock and resets all demo data. "Run billing jobs" on Overview runs the past due → restricted → suspended job against that clock.
+- **Gateway keys:** these are masked placeholders. Real credentials will live only in Worker secrets.
+- **Still simulated:** SMS, email, KYC image zoom, courier area-mapping upload and real payments. Each shows a "simulated" toast.
+

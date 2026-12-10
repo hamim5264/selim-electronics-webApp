@@ -1,0 +1,159 @@
+// /workspace/applications: verification queue with a detail sheet (approve / request docs / reject).
+import { useState } from "react";
+import { mockNow, useMockDb } from "../../data/mock/store";
+import type { Application } from "../../data/types";
+import Button from "../../ui/Button";
+import DataView from "../../ui/DataView";
+import { PageHeader, StatusBadge } from "../../ui/Display";
+import { Select, TextInput } from "../../ui/Form";
+import Icon from "../../ui/Icon";
+import Sheet, { Dialog } from "../../ui/Sheet";
+import { useToast } from "../../ui/Toast";
+import { EmptyState } from "../../ui/States";
+import { decideApplication, setApplicationChecklist } from "../actions";
+import { KV, NoPermission, ReasonDialog, SearchBox, Tabs, relTime, useCan, useWs, VERTICAL_LABEL } from "../kit";
+
+type Tab = Application["status"];
+const STATUS: Record<Tab, { label: string; tone: "warning" | "brand" | "success" | "neutral" }> = {
+  pending: { label: "Pending", tone: "warning" },
+  docs_requested: { label: "Docs requested", tone: "brand" },
+  approved: { label: "Approved", tone: "success" },
+  rejected: { label: "Rejected", tone: "neutral" },
+};
+const CHECKS: { key: string; label: string }[] = [
+  { key: "name", label: "Business name matches the trade licence" },
+  { key: "licence", label: "Trade licence is valid and not expired" },
+  { key: "nid", label: "Owner NID matches the owner name" },
+  { key: "address", label: "Address and district look real" },
+];
+
+export default function Applications() {
+  const apps = useMockDb(d => d.platform.applications);
+  const { route, go } = useWs();
+  const [tab, setTab] = useState<Tab>("pending");
+  const [q, setQ] = useState("");
+  const now = mockNow();
+  const rows = apps.filter(a => a.status === tab && `${a.businessName} ${a.ownerName} ${a.phone} ${a.district}`.toLowerCase().includes(q.toLowerCase()));
+  const selected = apps.find(a => a.id === route.id);
+
+  return (
+    <div className="space-y-4">
+      <PageHeader eyebrow="Operate" title="Applications" subtitle="New shops wait here until a reviewer checks their documents." />
+      <Tabs value={tab} onChange={setTab} tabs={(Object.keys(STATUS) as Tab[]).map(s => ({ value: s, label: STATUS[s].label, count: apps.filter(a => a.status === s).length }))} />
+      <SearchBox value={q} onChange={setQ} placeholder="Search business, owner, phone" />
+      <DataView
+        rows={rows}
+        rowKey={a => a.id}
+        onRowClick={a => go(`/applications/${a.id}`)}
+        empty={<EmptyState icon="shield" title="Nothing here" body="No applications in this tab." />}
+        columns={[
+          { key: "b", header: "Business", render: a => <div><div className="font-semibold text-black">{a.businessName}</div><div className="text-[12px] text-neutral-500">/{a.slug}</div></div> },
+          { key: "o", header: "Owner", render: a => <div><div>{a.ownerName}</div><div className="text-[12px] text-neutral-500">{a.phone}</div></div> },
+          { key: "v", header: "Vertical", render: a => VERTICAL_LABEL[a.vertical], hideMd: true },
+          { key: "d", header: "District", render: a => a.district, hideMd: true },
+          { key: "docs", header: "Documents", render: a => <span className="tabular-nums">{a.docs.filter(d => d.provided).length}/{a.docs.length}</span> },
+          { key: "t", header: "Submitted", render: a => <span className={now.getTime() - new Date(a.submittedAt).getTime() > 48 * 3600000 && a.status === "pending" ? "font-semibold text-red-600" : ""}>{relTime(a.submittedAt, now)}</span> },
+          { key: "s", header: "Status", render: a => <StatusBadge tone={STATUS[a.status].tone}>{STATUS[a.status].label}</StatusBadge> },
+        ]}
+        renderCard={a => (
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="truncate font-semibold text-black">{a.businessName}</div>
+              <div className="text-[12.5px] text-neutral-500">{a.ownerName} · {a.district}</div>
+              <div className="mt-1 text-[12px] text-neutral-500">{a.docs.filter(d => d.provided).length}/{a.docs.length} documents · {relTime(a.submittedAt, now)}</div>
+            </div>
+            <StatusBadge tone={STATUS[a.status].tone}>{STATUS[a.status].label}</StatusBadge>
+          </div>
+        )}
+      />
+      <ApplicationSheet app={selected} onClose={() => go("/applications")} />
+    </div>
+  );
+}
+
+function DocTile({ label, provided }: { label: string; provided: boolean }) {
+  return (
+    <div className={`flex aspect-[4/3] flex-col justify-between rounded-xl border p-3 ${provided ? "border-neutral-200 bg-[repeating-linear-gradient(135deg,#fafafa_0,#fafafa_8px,#f3f3f3_8px,#f3f3f3_16px)]" : "border-dashed border-neutral-300 bg-white"}`}>
+      <Icon name={provided ? "receipt" : "alertCircle"} size={18} className={provided ? "text-neutral-700" : "text-amber-600"} />
+      <div>
+        <div className="text-[12px] font-semibold leading-tight text-black">{label}</div>
+        <div className={`text-[11px] ${provided ? "text-neutral-500" : "text-amber-700"}`}>{provided ? "Uploaded · tap to zoom" : "Missing"}</div>
+      </div>
+    </div>
+  );
+}
+
+function ApplicationSheet({ app, onClose }: { app?: Application; onClose: () => void }) {
+  const plans = useMockDb(d => d.plans.filter(p => !p.archivedAt));
+  const trialDefault = useMockDb(d => d.platform.settings.lifecycle.trialDays);
+  const can = useCan();
+  const toast = useToast();
+  const { go } = useWs();
+  const [approve, setApprove] = useState(false);
+  const [planId, setPlanId] = useState("plan_growth");
+  const [trial, setTrial] = useState(String(trialDefault));
+  const [mode, setMode] = useState<"docs" | "reject" | null>(null);
+  if (!app) return null;
+  const open = app.status === "pending" || app.status === "docs_requested";
+  const allChecked = CHECKS.every(c => app.checklist[c.key]);
+
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title={app.businessName}
+      width={520}
+      footer={open ? (can("applications.decide") ? (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="brand" icon="checkCircle" onClick={() => { setPlanId(app.requestedPlanId); setApprove(true); }} disabled={!allChecked} title={allChecked ? undefined : "Tick every check first"}>Approve</Button>
+          <Button variant="secondary" icon="send" onClick={() => setMode("docs")}>Request documents</Button>
+          <Button variant="ghost" className="text-red-600" onClick={() => setMode("reject")}>Reject</Button>
+        </div>
+      ) : <NoPermission what="decide applications" />) : undefined}
+    >
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge tone={STATUS[app.status].tone}>{STATUS[app.status].label}</StatusBadge>
+          <span className="text-[12.5px] text-neutral-500">Requested plan: {plans.find(p => p.id === app.requestedPlanId)?.nameEn ?? app.requestedPlanId}</span>
+        </div>
+        {app.message && <div className="rounded-xl bg-neutral-50 p-3 text-[13px] text-neutral-700"><span className="font-semibold">Message sent:</span> {app.message}</div>}
+        <div className="divide-y divide-neutral-100">
+          <KV k="Shop link" v={`/${app.slug}`} />
+          <KV k="Owner" v={app.ownerName} />
+          <KV k="Phone" v={<a href={`tel:${app.phone}`} className="underline">{app.phone}</a>} />
+          <KV k="Email" v={app.email} />
+          <KV k="Vertical" v={VERTICAL_LABEL[app.vertical]} />
+          <KV k="Address" v={`${app.address}, ${app.district}`} />
+        </div>
+        <div>
+          <h3 className="mb-2 text-[13px] font-bold text-black">Documents</h3>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{app.docs.map(d => <DocTile key={d.kind} label={d.label} provided={d.provided} />)}</div>
+        </div>
+        <div>
+          <h3 className="mb-1 text-[13px] font-bold text-black">Reviewer checklist</h3>
+          {CHECKS.map(c => (
+            <label key={c.key} className="flex cursor-pointer items-center gap-3 py-2 text-[13.5px]">
+              <input type="checkbox" className="h-4.5 w-4.5 accent-black" checked={!!app.checklist[c.key]} disabled={!open || !can("applications.decide")} onChange={e => setApplicationChecklist(app.id, c.key, e.target.checked)} />
+              {c.label}
+            </label>
+          ))}
+        </div>
+        {app.tenantId && app.status === "approved" && <Button variant="secondary" iconRight="arrowRight" onClick={() => go(`/shops/${app.tenantId}`)}>Open Shop 360</Button>}
+        {app.decidedBy && <p className="text-[12px] text-neutral-500">Decided by {app.decidedBy}</p>}
+      </div>
+
+      <Dialog open={approve} onClose={() => setApprove(false)} title={`Approve ${app.businessName}`} footer={<>
+        <Button variant="secondary" onClick={() => setApprove(false)}>Cancel</Button>
+        <Button variant="brand" onClick={() => { decideApplication(app.id, { kind: "approve", planId, trialDays: Math.max(0, Number(trial) || 0) }); setApprove(false); toast(`${app.businessName} approved · welcome SMS sent (simulated)`); }}>Approve & start trial</Button>
+      </>}>
+        <div className="space-y-4">
+          <Select label="Plan" value={planId} onChange={setPlanId} options={plans.map(p => ({ value: p.id, label: p.nameEn }))} />
+          <TextInput label="Trial days" inputMode="numeric" value={trial} onChange={e => setTrial(e.target.value.replace(/\D/g, ""))} hint="The shop becomes trialing and the owner gets a welcome SMS." />
+        </div>
+      </Dialog>
+      <ReasonDialog open={mode === "docs"} onClose={() => setMode(null)} title="Request documents" confirmLabel="Send request" body="The owner gets this message by SMS and email." onConfirm={m => { decideApplication(app.id, { kind: "docs", message: m }); toast("Document request sent (simulated)"); }} />
+      <ReasonDialog open={mode === "reject"} onClose={() => setMode(null)} danger title="Reject application" confirmLabel="Reject" body="The owner sees this reason. They can apply again." onConfirm={r => { decideApplication(app.id, { kind: "reject", reason: r }); toast("Application rejected"); }} />
+    </Sheet>
+  );
+}
+

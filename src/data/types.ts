@@ -3,6 +3,7 @@
 
 import type { FeatureKey, LimitKey } from "../entitlements/catalogue";
 import type { LifecycleStatus } from "../entitlements/resolver";
+export type { LifecycleStatus };
 
 export type Paisa = number;
 export type ISODate = string;
@@ -26,6 +27,7 @@ export type PlanVersion = {
   id: string;
   planId: string;
   version: number;
+  note?: string;
   priceMonth: Paisa;
   priceYear: Paisa;
   setupFee: Paisa;
@@ -39,6 +41,9 @@ export type PlanVersion = {
 export type Addon = {
   id: string;
   key: string;
+  description?: string;
+  allowedPlanIds?: string[];
+  archived?: boolean;
   nameEn: string;
   nameBn: string;
   billing: "month" | "year" | "once";
@@ -94,6 +99,14 @@ export type Tenant = {
   createdAt: ISODate;
   /** demo-only: lightweight tenants exist only to fill Super Admin lists */
   demo?: "full" | "light";
+  // phase B: subscription + health inputs
+  email?: string;
+  billingCycle?: "month" | "year";
+  autoRenew?: boolean;
+  lastActiveAt?: ISODate;
+  health?: { activeDays14: number; sales7d: number; setupDone: number; setupTotal: number };
+  /** scheduled plan change (downgrades apply at renewal) */
+  pendingPlanVersionId?: string | null;
 };
 
 export type MockSettings = {
@@ -102,13 +115,115 @@ export type MockSettings = {
   clockOffsetDays: number;
 };
 
+// ── Phase B: platform (Super Admin) data ─────────────────────────────────────
+
+export type PlatformRole = "owner" | "finance" | "support" | "reviewer" | "viewer";
+
+export type PlatformMember = {
+  id: string; name: string; email: string; role: PlatformRole; totp: boolean;
+  status: "active" | "invited" | "disabled"; lastLoginAt?: ISODate | null; avatar?: string;
+};
+
+export type InvoiceStatus = "draft" | "open" | "paid" | "void" | "uncollectible" | "refunded";
+export type PlatformInvoice = {
+  id: string; number: string; tenantId: string; periodStart: ISODate; periodEnd: ISODate;
+  lines: { label: string; amount: Paisa }[]; subtotal: Paisa; discount: Paisa; vat: Paisa; total: Paisa;
+  status: InvoiceStatus; dueAt: ISODate; paidAt?: ISODate | null; couponCode?: string | null;
+};
+export type PlatformPayment = {
+  id: string; tenantId: string; invoiceId?: string | null; method: "bkash" | "nagad" | "sslcommerz" | "bank" | "cash" | "credit";
+  ref: string; amount: Paisa; status: "succeeded" | "failed" | "refunded"; at: ISODate; note?: string;
+};
+export type Coupon = {
+  id: string; code: string; kind: "percent" | "fixed"; value: number; planIds: string[];
+  /** 1 = first payment only, n = n billing cycles, 0 = forever */
+  cycles: number; maxRedemptions: number; redeemed: number; startsAt: ISODate; endsAt?: ISODate | null; active: boolean;
+};
+export type DunningSettings = { reminderDays: number[]; retryDays: number[]; autoCharge: boolean };
+
+export type TicketMessage = { id: string; from: "shop" | "staff" | "note"; author: string; body: string; at: ISODate };
+export type Ticket = {
+  id: string; tenantId: string; subject: string; category: "billing" | "technical" | "onboarding" | "verification" | "feature";
+  priority: "low" | "normal" | "high" | "urgent"; status: "open" | "pending" | "solved";
+  assigneeId?: string | null; createdAt: ISODate; slaDueAt: ISODate; messages: TicketMessage[];
+};
+
+export type AuditCategory = "plan" | "catalogue" | "addon" | "tenant" | "lifecycle" | "override" | "billing" | "coupon" | "flag" | "announcement" | "support" | "application" | "settings" | "team" | "content" | "auth";
+export type AuditEntry = {
+  id: string; at: ISODate; actor: string; actorKind: "platform" | "member" | "system" | "support";
+  category: AuditCategory; action: string; tenantId?: string | null; target: string;
+  before?: unknown; after?: unknown; reason?: string; emergency?: boolean;
+};
+
+export type FeatureFlag = { key: string; label: string; description: string; mode: "off" | "tenants" | "percent" | "all"; percent: number; tenantIds: string[]; updatedAt: ISODate };
+
+export type Announcement = {
+  id: string; kind: "banner" | "modal" | "inbox"; tone: "info" | "warning" | "success";
+  titleEn: string; titleBn: string; bodyEn: string; bodyBn: string;
+  target: { plans: string[]; verticals: Vertical[]; statuses: LifecycleStatus[]; districts: string[]; tenantIds: string[] };
+  startsAt: ISODate; endsAt?: ISODate | null; createdAt: ISODate; createdBy: string; ctaLabel?: string; ctaUrl?: string;
+};
+
+export type ApplicationDoc = { kind: "trade_licence" | "nid_front" | "nid_back" | "bin" | "shop_photo"; label: string; provided: boolean };
+export type Application = {
+  id: string; businessName: string; slug: string; ownerName: string; phone: string; email: string;
+  vertical: Vertical; district: string; address: string; submittedAt: ISODate;
+  status: "pending" | "docs_requested" | "approved" | "rejected";
+  docs: ApplicationDoc[]; checklist: Record<string, boolean>; requestedPlanId: string;
+  message?: string; decidedAt?: ISODate | null; decidedBy?: string | null; tenantId?: string | null;
+};
+
+export type SupportSession = {
+  id: string; tenantId: string; staffId: string; reason: string; emergency: boolean;
+  status: "requested" | "active" | "ended" | "declined"; requestedAt: ISODate; startsAt?: ISODate | null; endsAt?: ISODate | null;
+};
+export type SubscriptionEvent = { id: string; tenantId: string; from: LifecycleStatus; to: LifecycleStatus; reason: string; actor: string; at: ISODate };
+export type TenantNote = { id: string; tenantId: string; author: string; body: string; at: ISODate; pinned?: boolean };
+export type CatalogueEdit = { labelEn?: string; labelBn?: string; description?: string; beta?: boolean; showOnPricing?: boolean };
+
+export type PlatformSettings = {
+  general: { name: string; supportWhatsapp: string; supportEmail: string; defaultLang: "en" | "bn" };
+  lifecycle: { graceDays: number; restrictionDays: number; retentionDays: number; trialDays: number };
+  tax: { vatPct: number; bin: string; invoicePrefix: string };
+  gateways: { id: string; name: string; enabled: boolean; mode: "sandbox" | "live"; key: string }[];
+  sms: { providers: { id: string; name: string; enabled: boolean }[]; sender: string; resalePrice: Paisa };
+  couriers: { id: string; name: string; enabled: boolean }[];
+  templates: { id: string; name: string; channel: "sms" | "email"; en: string; bn: string }[];
+  security: { require2fa: boolean; sessionHours: number; ipAllowlist: string };
+  reservedSlugs: string[];
+  dunning: DunningSettings;
+};
+
+export type PlatformData = {
+  members: PlatformMember[];
+  invoices: PlatformInvoice[];
+  payments: PlatformPayment[];
+  coupons: Coupon[];
+  tickets: Ticket[];
+  cannedReplies: { id: string; title: string; body: string }[];
+  audit: AuditEntry[];
+  flags: FeatureFlag[];
+  announcements: Announcement[];
+  applications: Application[];
+  sessions: SupportSession[];
+  events: SubscriptionEvent[];
+  notes: TenantNote[];
+  catalogue: Record<string, CatalogueEdit>;
+  settings: PlatformSettings;
+  /** demo: which platform member is signed in */
+  currentMemberId: string;
+  /** plan id → plan ids a shop on it may move to (upgrade/downgrade rules) */
+  upgradeRules: Record<string, string[]>;
+};
+
 export type MockDb = {
-  schema: 2;
+  schema: 3;
   plans: Plan[];
   planVersions: PlanVersion[];
   addons: Addon[];
   tenants: Tenant[];
   settings: MockSettings;
+  platform: PlatformData;
 };
 
 export type ListQuery = { q?: string; page?: number; limit?: number; sort?: string; filter?: Record<string, string> };

@@ -8,6 +8,9 @@ import Button from "../../ui/Button";
 import { Select, Toggle } from "../../ui/Form";
 import { UsagePanel } from "../../entitlements/ui";
 import { useToast } from "../../ui/Toast";
+import { shopStore } from "../../data/shop/store";
+import { useShopRun } from "../../data/shop/actions";
+import { verifyStock } from "../../data/shop/stock";
 
 const STATUSES: LifecycleStatus[] = ["trialing", "active", "past_due", "restricted", "suspended", "pending_review"];
 
@@ -15,6 +18,8 @@ export default function DemoControls({ open, onClose }: { open: boolean; onClose
   const { t, settings } = useLocale();
   const { tenant } = useEntitlement();
   const toast = useToast();
+  const run = useShopRun();
+  const bn = settings.lang === "bn";
   const plans = useMockDb(db => db.plans);
   const versions = useMockDb(db => db.planVersions);
   const mock = useMockDb(db => db.settings);
@@ -49,6 +54,15 @@ export default function DemoControls({ open, onClose }: { open: boolean; onClose
         <section>
           <h3 className="mb-3 text-[13px] font-bold text-black">{t("plan.usage")}</h3>
           <UsagePanel />
+        </section>
+        <section className="space-y-2 rounded-2xl border border-neutral-200 p-4">
+          <h3 className="text-[13px] font-bold text-black">{bn ? "এই দোকানের ডেটা" : "This shop's data"}</h3>
+          <Button variant="secondary" block icon="shield" onClick={() => {
+            const r = verifyStock(shopStore.get(tenant));
+            toast(r.ok ? (bn ? `স্টক ঠিক আছে (${r.checked}টি)` : `Stock verified: ${r.checked} levels match their movements`) : (bn ? `${r.mismatches.length}টি অমিল` : `${r.mismatches.length} stock levels don't match`), r.ok ? "success" : "error");
+          }}>{bn ? "স্টক যাচাই" : "Verify stock"}</Button>
+          <Button variant="secondary" block icon="sparkle" onClick={() => { localStorage.removeItem(`devengine_onboarding_draft_${tenant.id}`); run(d => ({ ...d, onboarding: { ...d.onboarding, done: false, step: 0 } })); onClose(); }}>{bn ? "সেটআপ উইজার্ড আবার চালান" : "Restart setup wizard"}</Button>
+          <Button variant="secondary" block icon="rotateCcw" onClick={() => { shopStore.reset(tenant); toast(bn ? "দোকানের ডেটা রিসেট হয়েছে" : "Shop data reset"); }}>{bn ? "দোকানের ডেটা রিসেট" : "Reset shop data"}</Button>
         </section>
         <Button variant="secondary" block icon="rotateCcw" onClick={() => { mockStore.reset(); toast("Demo data reset"); }}>
           {t("demo.reset")}

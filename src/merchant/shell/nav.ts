@@ -21,7 +21,9 @@ export const MERCHANT_NAV: NavGroup[] = [
     items: [
       { id: "products", label: "nav.products", icon: "products" },
       { id: "categories", label: "nav.categories", icon: "tag" },
+      { id: "labels", label: "nav.labels", icon: "barcode", feature: "catalog.labels" },
       { id: "inventory", label: "nav.inventory", icon: "inventory" },
+      { id: "transfers", label: "nav.transfers", icon: "layers", feature: "inventory.transfers" },
       { id: "purchases", label: "nav.purchases", icon: "purchases", feature: "purchases.orders" },
     ],
   },
@@ -64,7 +66,6 @@ export const MERCHANT_NAV: NavGroup[] = [
     label: "navg.setup",
     items: [
       { id: "branches", label: "nav.branches", icon: "mapPin", feature: "branches.multi" },
-      { id: "transfers", label: "nav.transfers", icon: "layers", feature: "inventory.transfers" },
       { id: "registers", label: "nav.registers", icon: "printer", feature: "pos.register_sessions" },
       { id: "subscription", label: "nav.subscription", icon: "zap" },
       { id: "notifications", label: "nav.notifications", icon: "bell" },

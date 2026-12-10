@@ -1,0 +1,236 @@
+// /workspace/settings/:tab: platform settings (doc §3.3). Gateway keys are masked placeholders:
+// real credentials live only in Worker secrets (phase H) and never reach the browser.
+import { useEffect, useState } from "react";
+import { mockStore, useMockDb } from "../../data/mock/store";
+import type { PlatformSettings } from "../../data/types";
+import Button from "../../ui/Button";
+import { PageHeader, StatusBadge } from "../../ui/Display";
+import { MoneyInput, Select, StickySaveBar, TextInput, Toggle } from "../../ui/Form";
+import { useToast } from "../../ui/Toast";
+import { saveSettings } from "../actions";
+import { Card, NoPermission, Tabs, Textarea, useCan, useWs } from "../kit";
+
+const TABS = [["general", "General"], ["lifecycle", "Lifecycle"], ["tax", "Tax"], ["gateways", "Payment gateways"], ["sms", "SMS"], ["couriers", "Couriers"], ["templates", "Templates"], ["security", "Security"], ["reservedSlugs", "Reserved slugs"], ["demo", "Demo data"]] as const;
+type Tab = (typeof TABS)[number][0];
+
+/** Local draft of one settings section with a sticky save bar. */
+function useDraft<K extends keyof PlatformSettings>(key: K) {
+  const saved = useMockDb(d => d.platform.settings[key]);
+  const [draft, setDraft] = useState(saved);
+  useEffect(() => setDraft(saved), [saved]);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  return { draft, setDraft, dirty, reset: () => setDraft(saved) };
+}
+
+const num = (v: string) => Math.max(0, Number(v.replace(/\D/g, "")) || 0);
+
+export default function Settings() {
+  const { route, go } = useWs();
+  const can = useCan();
+  const tab = (TABS.some(([k]) => k === route.id) ? route.id : "general") as Tab;
+  return (
+    <div className="space-y-4 pb-20">
+      <PageHeader eyebrow="Admin" title="Platform settings" />
+      <Tabs value={tab} onChange={v => go(`/settings/${v}`)} tabs={TABS.map(([value, label]) => ({ value, label }))} />
+      {!can("settings.edit") && <NoPermission what="change platform settings" />}
+      <div className={can("settings.edit") ? "" : "pointer-events-none opacity-70"}>
+        {tab === "demo" ? <DemoData /> : <Section tab={tab} />}
+      </div>
+    </div>
+  );
+}
+
+function Section({ tab }: { tab: Exclude<Tab, "demo"> }) {
+  // keyed so each tab gets a fresh draft
+  return (
+    <div key={tab}>
+      {tab === "general" && <General />}
+      {tab === "lifecycle" && <Lifecycle />}
+      {tab === "tax" && <Tax />}
+      {tab === "gateways" && <Gateways />}
+      {tab === "sms" && <Sms />}
+      {tab === "couriers" && <Couriers />}
+      {tab === "templates" && <Templates />}
+      {tab === "security" && <Security />}
+      {tab === "reservedSlugs" && <Reserved />}
+    </div>
+  );
+}
+
+function Save<K extends keyof PlatformSettings>({ k, d }: { k: K; d: ReturnType<typeof useDraft<K>> }) {
+  const toast = useToast();
+  return <StickySaveBar dirty={d.dirty} onDiscard={d.reset} onSave={() => { saveSettings(k, d.draft); toast("Settings saved"); }} />;
+}
+
+function General() {
+  const d = useDraft("general");
+  return (
+    <Card title="General" className="max-w-2xl">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TextInput label="Platform name" value={d.draft.name} onChange={e => d.setDraft({ ...d.draft, name: e.target.value })} />
+        <TextInput label="Support WhatsApp" value={d.draft.supportWhatsapp} onChange={e => d.setDraft({ ...d.draft, supportWhatsapp: e.target.value })} />
+        <TextInput label="Support email" value={d.draft.supportEmail} onChange={e => d.setDraft({ ...d.draft, supportEmail: e.target.value })} />
+        <Select label="Default language for new shops" value={d.draft.defaultLang} onChange={v => d.setDraft({ ...d.draft, defaultLang: v as "en" | "bn" })} options={[{ value: "bn", label: "বাংলা" }, { value: "en", label: "English" }]} />
+      </div>
+      <Save k="general" d={d} />
+    </Card>
+  );
+}
+
+function Lifecycle() {
+  const d = useDraft("lifecycle");
+  const f = (k: keyof PlatformSettings["lifecycle"], label: string, hint: string) => <TextInput label={label} inputMode="numeric" value={String(d.draft[k])} onChange={e => d.setDraft({ ...d.draft, [k]: num(e.target.value) })} hint={hint} />;
+  return (
+    <Card title="Lifecycle" subtitle="Drives the hourly billing job" className="max-w-2xl">
+      <div className="grid gap-4 sm:grid-cols-2">
+        {f("graceDays", "Grace days", "Past due → restricted after this many days")}
+        {f("restrictionDays", "Restriction days", "Restricted → suspended after this many more days")}
+        {f("retentionDays", "Retention days", "Closed shops' data is kept this long")}
+        {f("trialDays", "Default trial days", "Used when approving a new shop")}
+      </div>
+      <div className="mt-4 rounded-xl bg-neutral-50 p-3 text-[12.5px] text-neutral-600">
+        Timeline: due date → <b>past due</b> → +{d.draft.graceDays}d <b>restricted</b> → +{d.draft.restrictionDays}d <b>suspended</b> → owner closes or +{d.draft.retentionDays}d data deleted.
+      </div>
+      <Save k="lifecycle" d={d} />
+    </Card>
+  );
+}
+
+function Tax() {
+  const d = useDraft("tax");
+  return (
+    <Card title="Tax on SaaS invoices" className="max-w-2xl">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <TextInput label="VAT %" inputMode="numeric" value={String(d.draft.vatPct)} onChange={e => d.setDraft({ ...d.draft, vatPct: Math.min(100, num(e.target.value)) })} />
+        <TextInput label="Platform BIN" value={d.draft.bin} onChange={e => d.setDraft({ ...d.draft, bin: e.target.value })} />
+        <TextInput label="Invoice prefix" value={d.draft.invoicePrefix} onChange={e => d.setDraft({ ...d.draft, invoicePrefix: e.target.value })} />
+      </div>
+      <Save k="tax" d={d} />
+    </Card>
+  );
+}
+
+function Gateways() {
+  const d = useDraft("gateways");
+  const toast = useToast();
+  const set = (i: number, patch: Partial<PlatformSettings["gateways"][number]>) => d.setDraft(d.draft.map((g, j) => (j === i ? { ...g, ...patch } : g)));
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[12.5px] text-amber-900">Keys are stored as Worker secrets in phase H. This screen only shows the last 4 characters and never sends a key to the browser.</div>
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {d.draft.map((g, i) => (
+          <Card key={g.id} title={g.name} actions={<StatusBadge tone={g.enabled ? (g.mode === "live" ? "success" : "warning") : "neutral"}>{g.enabled ? g.mode : "off"}</StatusBadge>}>
+            <Toggle checked={g.enabled} onChange={v => set(i, { enabled: v })} label="Enabled" description="Shops can pay their subscription with it" />
+            <Toggle checked={g.mode === "live"} onChange={v => set(i, { mode: v ? "live" : "sandbox" })} label="Live mode" description="Off = sandbox, no real money" />
+            <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-neutral-50 px-3 py-2 font-mono text-[12px]">
+              <span className="truncate">{g.key || "No key set"}</span>
+              <Button size="sm" variant="secondary" onClick={() => { set(i, { key: `${g.id}_••••••${Math.random().toString(16).slice(2, 6)}` }); toast("Key rotated (simulated)"); }}>{g.key ? "Rotate" : "Add"}</Button>
+            </div>
+          </Card>
+        ))}
+      </div>
+      <Save k="gateways" d={d} />
+    </div>
+  );
+}
+
+function Sms() {
+  const d = useDraft("sms");
+  return (
+    <Card title="SMS providers" className="max-w-2xl">
+      {d.draft.providers.map((p, i) => <Toggle key={p.id} checked={p.enabled} onChange={v => d.setDraft({ ...d.draft, providers: d.draft.providers.map((x, j) => (j === i ? { ...x, enabled: v } : x)) })} label={p.name} description={i === 0 ? "Primary · others are fall-backs in order" : "Fall-back"} />)}
+      <div className="mt-3 grid gap-4 sm:grid-cols-2">
+        <TextInput label="Default sender ID" value={d.draft.sender} onChange={e => d.setDraft({ ...d.draft, sender: e.target.value.toUpperCase().slice(0, 11) })} hint="Up to 11 characters, needs BTRC approval" />
+        <MoneyInput label="Resale price per SMS" paisa={d.draft.resalePrice} onChange={v => d.setDraft({ ...d.draft, resalePrice: v })} />
+      </div>
+      <Save k="sms" d={d} />
+    </Card>
+  );
+}
+
+function Couriers() {
+  const d = useDraft("couriers");
+  const toast = useToast();
+  return (
+    <Card title="Couriers" subtitle="Which courier APIs shops can connect" className="max-w-2xl">
+      {d.draft.map((c, i) => <Toggle key={c.id} checked={c.enabled} onChange={v => d.setDraft(d.draft.map((x, j) => (j === i ? { ...x, enabled: v } : x)))} label={c.name} />)}
+      <Button className="mt-3" variant="secondary" icon="arrowUp" onClick={() => toast("Area mapping upload arrives with phase F (simulated)", "info")}>Upload area mapping CSV</Button>
+      <Save k="couriers" d={d} />
+    </Card>
+  );
+}
+
+function Templates() {
+  const d = useDraft("templates");
+  const [sel, setSel] = useState(0);
+  const t = d.draft[sel];
+  const set = (patch: Partial<typeof t>) => d.setDraft(d.draft.map((x, j) => (j === sel ? { ...x, ...patch } : x)));
+  return (
+    <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
+      <Card pad={false}>
+        <ul className="p-2">{d.draft.map((x, i) => (
+          <li key={x.id}><button onClick={() => setSel(i)} className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-[13px] ${i === sel ? "bg-black text-white" : "hover:bg-neutral-100"}`}><span className="font-semibold">{x.name}</span><span className="text-[11px] uppercase opacity-70">{x.channel}</span></button></li>
+        ))}</ul>
+      </Card>
+      {t && (
+        <Card title={t.name} subtitle="Variables: {shop} {owner} {amount} {date} {link}">
+          <div className="space-y-4">
+            <Textarea label="English" value={t.en} onChange={v => set({ en: v })} />
+            <Textarea label="বাংলা" value={t.bn} onChange={v => set({ bn: v })} />
+            {t.channel === "sms" && <p className="text-[12px] text-neutral-500">Bangla SMS is billed per 70 characters: about {Math.ceil(t.bn.length / 70)} part(s).</p>}
+          </div>
+          <Save k="templates" d={d} />
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function Security() {
+  const d = useDraft("security");
+  return (
+    <Card title="Security" className="max-w-2xl">
+      <Toggle checked={d.draft.require2fa} onChange={v => d.setDraft({ ...d.draft, require2fa: v })} label="Require 2FA for platform staff" description="Authenticator app code at every sign-in" />
+      <div className="mt-3 grid gap-4 sm:grid-cols-2">
+        <TextInput label="Session length (hours)" inputMode="numeric" value={String(d.draft.sessionHours)} onChange={e => d.setDraft({ ...d.draft, sessionHours: Math.max(1, num(e.target.value)) })} />
+      </div>
+      <div className="mt-4"><Textarea label="IP allowlist" value={d.draft.ipAllowlist} onChange={v => d.setDraft({ ...d.draft, ipAllowlist: v })} placeholder="One IP or CIDR per line. Empty = allow all." /></div>
+      <Save k="security" d={d} />
+    </Card>
+  );
+}
+
+function Reserved() {
+  const d = useDraft("reservedSlugs");
+  const [add, setAdd] = useState("");
+  const clean = add.trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
+  return (
+    <Card title="Reserved slugs" subtitle="Shops can't use these as their link" className="max-w-2xl">
+      <div className="flex flex-wrap gap-2">{d.draft.map(s => (
+        <span key={s} className="inline-flex items-center gap-1 rounded-full bg-neutral-100 py-1 pl-3 pr-1 text-[12.5px] font-medium">/{s}<button aria-label={`Remove ${s}`} onClick={() => d.setDraft(d.draft.filter(x => x !== s))} className="h-6 w-6 rounded-full text-neutral-500 hover:bg-neutral-200 hover:text-black">×</button></span>
+      ))}</div>
+      <form className="mt-4 flex gap-2" onSubmit={e => { e.preventDefault(); if (clean && !d.draft.includes(clean)) d.setDraft([...d.draft, clean]); setAdd(""); }}>
+        <input value={add} onChange={e => setAdd(e.target.value)} placeholder="new-slug" className="h-10 flex-1 rounded-xl border border-neutral-200 px-3 text-[13.5px] focus:border-black focus:outline-none" />
+        <Button type="submit" variant="secondary" disabled={!clean}>Add</Button>
+      </form>
+      <Save k="reservedSlugs" d={d} />
+    </Card>
+  );
+}
+
+function DemoData() {
+  const clock = useMockDb(d => d.settings.clockOffsetDays);
+  const toast = useToast();
+  return (
+    <Card title="Demo data" subtitle="Only in the UI build. Phase H removes this tab." className="max-w-2xl">
+      <p className="text-[13px] text-neutral-600">Move the mock clock to test trials, grace periods and override expiry. Current offset: <b>{clock} days</b>.</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {[-1, 1, 7, 15].map(n => <Button key={n} variant="secondary" onClick={() => mockStore.update(d => ({ ...d, settings: { ...d.settings, clockOffsetDays: d.settings.clockOffsetDays + n } }))}>{n > 0 ? `+${n}` : n} day{Math.abs(n) > 1 ? "s" : ""}</Button>)}
+        <Button variant="ghost" onClick={() => mockStore.update(d => ({ ...d, settings: { ...d.settings, clockOffsetDays: 0 } }))}>Reset clock</Button>
+      </div>
+      <div className="mt-6 border-t border-neutral-100 pt-4">
+        <Button variant="danger" onClick={() => { if (window.confirm("Reset all demo data? Every change you made is lost.")) { mockStore.reset(); toast("Demo data reset"); } }}>Reset all demo data</Button>
+      </div>
+    </Card>
+  );
+}

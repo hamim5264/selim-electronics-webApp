@@ -1,4 +1,5 @@
 import { Icon, icons } from "./icons";
+import { useToast } from "../Toast";
 
 export interface BtnProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "primary" | "secondary" | "tertiary" | "ghost" | "destructive";
@@ -7,7 +8,10 @@ export interface BtnProps extends React.ButtonHTMLAttributes<HTMLButtonElement> 
   iconLeft?: React.ReactNode;
   iconRight?: React.ReactNode;
 }
-export function Btn({ variant = "primary", size = "md", loading, iconLeft, iconRight, children, className = "", disabled, ...props }: BtnProps) {
+export function Btn({ variant = "primary", size = "md", loading, iconLeft, iconRight, children, className = "", disabled, onClick, type, ...props }: BtnProps) {
+  const toast = useToast();
+  // Legacy screens have buttons whose action arrives in a later phase; say so instead of doing nothing.
+  const handle = onClick ?? (type === "submit" ? undefined : () => toast(`${typeof children === "string" ? children : "This action"} — demo only, arrives with this module's phase`, "info"));
   const base = "inline-flex items-center justify-center gap-2 font-medium tracking-tight select-none transition-all duration-150 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed";
   const sizes: Record<string, string> = { sm: "h-[34px] px-3 text-[13px]", md: "h-[40px] px-4 text-[14px]", lg: "h-[46px] px-5 text-[15px]" };
   const variants: Record<string, string> = {
@@ -18,7 +22,7 @@ export function Btn({ variant = "primary", size = "md", loading, iconLeft, iconR
     destructive: "bg-[var(--error)] text-white hover:opacity-80",
   };
   return (
-    <button className={`${base} ${sizes[size]} ${variants[variant]} ${className}`} disabled={disabled || loading} {...props}>
+    <button type={type} className={`${base} ${sizes[size]} ${variants[variant]} ${className}`} disabled={disabled || loading} onClick={handle} {...props}>
       {loading ? <Spinner size={14} /> : iconLeft}
       {children}
       {!loading && iconRight}

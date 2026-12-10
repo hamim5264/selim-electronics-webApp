@@ -1,62 +1,132 @@
 # DevEngine POS
 
-**Live Web App:** https://hamim5264.github.io/selim-electronics-webApp/
+**Live web app:** https://hamim5264.github.io/selim-electronics-webApp/
 
-DevEngine POS is a multi-tenant SaaS retail platform owned by DevEngine. Selim Electronics is one tenant example, not the platform identity. It consists of:
+DevEngine POS is a multi-tenant SaaS retail platform for Bangladesh, owned by DevEngine. Selim Electronics is one example shop (tenant), not the platform's identity. The platform has three parts:
 
-- A completed **React + Vite + Tailwind CSS POS and business-management UI** in this repository.
-- A future **Flutter customer application** for Android and iOS.
-- One secure shared backend, database, storage layer, notification service, and payment workflow.
+- A **React + Vite + Tailwind CSS web app** in this repository: marketing site, shop admin with POS, Super Admin console and per-shop storefronts.
+- A future **Flutter customer app** for Android and iOS.
+- One secure shared backend (Cloudflare Workers + Supabase), planned for phase H.
 
-This document is the project contract for review before feature implementation starts. It is based on the supplied [Infrastructure & Implementation Plan](requirements/Selim_Electronics_Infrastructure_Implementation_Plan.pdf), the existing Figma Make UI specifications in `src/imports/pasted_text/`, and the multi-tenant platform specification.
+> **This is a UI prototype.** Every screen runs in the browser with demo data saved in `localStorage`. There is no backend, real login or payment yet, so any email and password work on the sign-in pages.
 
-The completed Phase 1 audit, canonical route map, proposed ERD, permission model, security boundaries, and gated delivery plan are in [docs/phase-1-foundation.md](docs/phase-1-foundation.md).
+The engineering handbook (architecture plus one document per phase) is in [docs/README.md](docs/README.md).
 
-## Current status
+## Important URLs
 
-The existing visual POS application is intentionally preserved in `src/App.tsx`. It already represents the Figma design system and business screens; it is **not yet connected to production data or services**. Its current signup, tenant, Super Admin, billing, storefront, and verification controls remain UI demonstrations until their Worker, Supabase, RLS, payment, and test foundations are implemented.
+Add a path to either base URL:
 
-No backend, database schema, Cloudflare deployment, mobile application, authentication provider, payment integration, or secrets are being added in this review stage.
+- Live: `https://hamim5264.github.io/selim-electronics-webApp`
+- Local: `http://localhost:8443` (after `npm run dev`)
 
-## UI route reference
+For example, the Selim Electronics POS is https://hamim5264.github.io/selim-electronics-webApp/selim-electronics/admin/pos
 
-These routes are fully navigable UI prototypes using dummy data. They are not protected by a production backend yet.
+### Landing page and public site
 
-| Purpose | URL |
-| --- | --- |
-| DevEngine POS home | `/` |
-| Legacy home alias | `/branding` |
-| Product and pricing | `/product`, `/pricing` |
-| Public content | `/about`, `/blog`, `/contact`, `/support` |
-| Legal and accessibility | `/privacy`, `/terms`, `/cookies`, `/accessibility` |
-| Business registration | `/signup` |
-| Generic business sign-in | `/signin` |
-| Super Admin sign-in | `/workspace` |
-| Super Admin sections | `/workspace/dashboard`, `/workspace/organizations`, `/workspace/verification`, `/workspace/subscriptions`, `/workspace/plans`, `/workspace/features`, `/workspace/content`, `/workspace/support`, `/workspace/audit`, `/workspace/profile`, `/workspace/settings` |
-| Buyer storefront | `/:tenantSlug` (for example, `/selim-electronics`) |
-| Buyer storefront pages | `/:tenantSlug/products`, `/:tenantSlug/cart`, `/:tenantSlug/checkout`, `/:tenantSlug/wishlist`, `/:tenantSlug/orders`, `/:tenantSlug/contact`, `/:tenantSlug/policies` |
-| Buyer business sign-in | `/:tenantSlug/login` (for example, `/selim-electronics/login`) |
-| Buyer admin workspace | `/:tenantSlug/admin/dashboard` and `/:tenantSlug/admin/:module` |
-| Legacy buyer workspace alias | `/:tenantSlug/workspace/:module` |
+| Page | Path |
+|---|---|
+| Landing page (product tour) | `/` |
+| Product, pricing | `/product`, `/pricing` |
+| About, blog, contact, support | `/about`, `/blog`, `/contact`, `/support` |
+| Legal | `/privacy`, `/terms`, `/cookies`, `/accessibility` |
+| Register a new business | `/signup` |
+| Business sign-in (any shop) | `/signin` |
 
-`tenantSlug` is the buyer's unique workspace URL created during registration. Production URL reservation, authentication, access checks, and tenant data isolation are planned backend work.
+### Shop admin (merchant)
 
-## Run the existing UI
+`:shop` is the shop's slug, for example `selim-electronics`.
 
-Prerequisite: Node.js 26+ is installed.
+| Page | Path |
+|---|---|
+| Shop sign-in | `/:shop/login` |
+| Home (dashboard and setup checklist) | `/:shop/admin/dashboard` |
+| POS | `/:shop/admin/pos` |
+| Sales and invoice detail | `/:shop/admin/sales`, `/:shop/admin/sales/:saleId` |
+| Products | `/:shop/admin/products`, `/products/new`, `/products/:id` |
+| Categories, brands, units, price lists | `/:shop/admin/products/categories`, `/products/brands`, `/products/units`, `/products/price-lists` |
+| Product import | `/:shop/admin/products/import` |
+| Barcode labels | `/:shop/admin/labels` |
+| Inventory | `/:shop/admin/inventory`, `/inventory/adjustments`, `/inventory/counts`, `/inventory/serials`, `/inventory/batches` |
+| Stock transfers | `/:shop/admin/transfers` |
+| Purchases (PO and goods receiving) | `/:shop/admin/purchases`, `/purchases/new` |
+| Suppliers | `/:shop/admin/suppliers` |
+| Customers, khata (dues) | `/:shop/admin/customers`, `/:shop/admin/customer-dues` |
+| Orders, delivery, online store | `/:shop/admin/orders`, `/delivery`, `/online-store` |
+| Reports, expenses, finance | `/:shop/admin/reports`, `/expenses`, `/finance` |
+| Staff, branches, registers | `/:shop/admin/employees`, `/branches`, `/registers` |
+| Plan and subscription, settings | `/:shop/admin/subscription`, `/settings` |
+| Setup wizard | `/:shop/admin/onboarding` |
+
+### Demo shops
+
+| Shop | Business type | Plan | Admin URL |
+|---|---|---|---|
+| Selim Electronics | Electronics (IMEI, warranty, 2 branches) | Growth | `/selim-electronics/admin/dashboard` |
+| Rang Fashion | Fashion (sizes and colours) | Starter (trial) | `/rang-fashion/admin/dashboard` |
+| Shifa Pharmacy | Pharmacy (batches and expiry) | Business | `/shifa-pharmacy/admin/dashboard` |
+| Sylhet Bazaar | Grocery (weighed items) | Lite (100 products) | `/sylhet-bazaar/admin/dashboard` |
+| Any new slug, for example `nobin-store` | New shop | – | `/nobin-store/admin` opens the setup wizard |
+
+Demo tips:
+- Manager PIN: `1234`.
+- POS shortcuts: F1 search, F2 customer, F3 discount, F4 hold, F6 held sales, F8 pay, F9 return.
+- The **Demo** panel in the shop admin switches plan and status, verifies stock, restarts the setup wizard and resets the shop data.
+
+### Super Admin (DevEngine platform)
+
+| Page | Path |
+|---|---|
+| Super Admin sign-in (any email, any 6+ character password, TOTP code `123456`) | `/workspace` |
+| Overview | `/workspace/dashboard` |
+| Applications (new-shop verification) | `/workspace/applications` |
+| Shops and Shop 360 | `/workspace/shops`, `/workspace/shops/:shopId` |
+| Plans and plan builder | `/workspace/plans` |
+| Feature catalogue, flags, add-ons | `/workspace/catalogue`, `/workspace/flags`, `/workspace/addons` |
+| Billing (invoices, payments, coupons, dunning, revenue, reports) | `/workspace/billing` |
+| Announcements | `/workspace/announcements` |
+| Website content | `/workspace/content` |
+| Support desk | `/workspace/support` |
+| Audit log | `/workspace/audit` |
+| Platform team | `/workspace/team` |
+| Platform settings | `/workspace/settings` |
+
+### Storefront (customer website per shop)
+
+| Page | Path |
+|---|---|
+| Shop home | `/:shop` (for example `/selim-electronics`) |
+| Products, cart, checkout | `/:shop/products`, `/:shop/cart`, `/:shop/checkout` |
+| Wishlist, orders, contact, policies | `/:shop/wishlist`, `/:shop/orders`, `/:shop/contact`, `/:shop/policies` |
+
+## Work progress
+
+**3 of 8 phases are done (about 40% of the whole project, 3 of 7 UI phases).** Phases A to G build the UI with demo data; phase H adds the real backend.
+
+| Phase | What it covers | Status |
+|---|---|---|
+| A. Foundation | Code split, responsive shell (phone, tablet, laptop, desktop), UI kit, Bangla/English, plan entitlement engine, mock data layer | ✅ Done |
+| B. Super Admin | Plans and plan builder, feature catalogue, add-ons, Shop 360, overrides, lifecycle, billing with PDF/CSV reports, coupons, announcements, support, audit | ✅ Done |
+| C. POS and catalogue | Setup wizard, Home checklist, POS (scanner, IMEI, split payment with TrxID, hold, returns, receipts), sales, products (variants, units, price lists, batches, bundles, import, labels), inventory (transfers, counts), purchases and suppliers | ✅ Done |
+| D. Money and customers | Khata, supplier ledger, promotions, loyalty, gift cards, expenses, register sessions, reports, VAT (Mushak) | ⏳ Next |
+| E. Orders and delivery | Order inbox, courier booking, COD risk, COD reconciliation, delivery zones | Planned |
+| F. Storefront | Public shop website, theme builder, checkout, tracking, customer accounts, SEO, domains | Planned |
+| G. Settings and polish | Tax, payments, SMS, printers, staff roles, merchant billing, responsive QA | Planned |
+| H. Backend and go-live | Infrastructure, database, APIs, jobs, integrations, testing, launch | Planned |
+
+Each phase's status section (§10 of its document in [docs/](docs/README.md)) lists what was built and how it was checked. Quality checks so far: TypeScript has no errors, 73 unit tests pass, the production build passes, and a browser sweep of 408 page loads at 390, 768, 1280 and 1600 px wide showed no layout or page errors.
+
+## Run locally
+
+Requires Node.js 22 or newer.
 
 ```bash
 npm install
-npm run dev
+npm run dev      # http://localhost:8443 (or $PORT)
+npm test         # unit tests (vitest)
+npm run build    # production bundle
 ```
 
-The Vite app uses the `PORT` environment variable when it is provided; otherwise it runs on port `8443`.
-
-To verify the production bundle:
-
-```bash
-npm run build
-```
+Pushing to `main` deploys to GitHub Pages through `.github/workflows/deploy.yml`.
 
 ## Approved product scope
 
