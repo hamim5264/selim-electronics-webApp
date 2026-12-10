@@ -31,7 +31,7 @@ export type SuperAdminViewProps = {
 function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
     <section
-      className={`rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_6px_18px_-8px_rgba(15,23,42,0.08)] ${className}`}
+      className={`rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(0, 0, 0,0.04),0_6px_18px_-8px_rgba(0, 0, 0,0.08)] ${className}`}
     >
       {children}
     </section>
@@ -464,7 +464,7 @@ export function OverviewView(props: SuperAdminViewProps) {
                     <div
                       className={`w-full rounded-t-md transition-all ${
                         isSelected
-                          ? "bg-slate-950 shadow-[0_6px_14px_-4px_rgba(15,23,42,0.38)]"
+                          ? "bg-slate-950 shadow-[0_6px_14px_-4px_rgba(0, 0, 0,0.38)]"
                           : "bg-slate-200/90 group-hover:bg-slate-400"
                       }`}
                       style={{ height: bar.height }}

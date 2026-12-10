@@ -162,7 +162,7 @@ export default function LogoStorytellingSection() {
       id="brand-architecture"
       ref={sectionRef}
       aria-labelledby="logo-story-heading"
-      className="logo-story-section relative my-12 overflow-hidden rounded-[36px] bg-[#050B1C] py-20 text-white shadow-2xl shadow-slate-950/20 sm:my-16 lg:my-20 lg:py-24"
+      className="logo-story-section relative my-12 overflow-hidden rounded-[36px] bg-[#050505] py-20 text-white shadow-2xl shadow-slate-950/20 sm:my-16 lg:my-20 lg:py-24"
     >
       <div className="logo-story-backdrop pointer-events-none absolute inset-0" aria-hidden="true" />
 
@@ -186,7 +186,7 @@ export default function LogoStorytellingSection() {
 
         <div className={`logo-story-stage relative mx-auto mt-12 w-full max-w-[1200px] ${hasEntered ? "is-revealed" : ""}`}>
           {/* Desktop Auto-Playing Interactive Blueprint Diagram */}
-          <div className="relative hidden aspect-[1200/680] w-full overflow-hidden rounded-[32px] border border-white/10 bg-[#060D21]/90 shadow-[0_32px_90px_-30px_rgba(0,0,0,0.9)] lg:block">
+          <div className="relative hidden aspect-[1200/680] w-full overflow-hidden rounded-[32px] border border-white/10 bg-[#050505]/90 shadow-[0_32px_90px_-30px_rgba(0,0,0,0.9)] lg:block">
             <div className="logo-story-grid pointer-events-none absolute inset-0" aria-hidden="true" />
             <div className="logo-story-ambient-glow pointer-events-none absolute left-1/2 top-1/2 h-[360px] w-[360px] -translate-x-1/2 -translate-y-1/2 rounded-full" aria-hidden="true" />
 
@@ -286,7 +286,7 @@ export default function LogoStorytellingSection() {
                         cx={item.dot.x}
                         cy={item.dot.y}
                         r={5.5}
-                        fill="#050B1C"
+                        fill="#050505"
                         stroke={isHighlighted ? "#7AF5FF" : "#00D4F0"}
                         strokeWidth={isHighlighted ? 2.2 : 1.5}
                         filter="url(#logoStoryCyanGlow)"
@@ -335,8 +335,8 @@ export default function LogoStorytellingSection() {
                     isHighlighted
                       ? "border-cyan-300/80 bg-[#0A1838]/95 opacity-100 shadow-[0_0_30px_-6px_rgba(0,212,240,0.48)]"
                       : isVisibleInSequence
-                        ? "border-white/15 bg-[#081228]/88 opacity-75 hover:border-cyan-400/50 hover:opacity-100"
-                        : "border-white/10 bg-[#081228]/70 opacity-45 hover:border-cyan-400/45 hover:opacity-95",
+                        ? "border-white/15 bg-[#050505]/88 opacity-75 hover:border-cyan-400/50 hover:opacity-100"
+                        : "border-white/10 bg-[#050505]/70 opacity-45 hover:border-cyan-400/45 hover:opacity-95",
                   ].join(" ")}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -360,7 +360,7 @@ export default function LogoStorytellingSection() {
             })}
 
             {/* Subtle Autoplay Sequence Bar */}
-            <div className="pointer-events-none absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/10 bg-[#050B1C]/85 px-4 py-1.5 backdrop-blur-md">
+            <div className="pointer-events-none absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/10 bg-[#050505]/85 px-4 py-1.5 backdrop-blur-md">
               <div className="flex items-center gap-1.5">
                 {LOGO_STORY_ITEMS.map((item, idx) => {
                   const isCurrent =
@@ -380,8 +380,8 @@ export default function LogoStorytellingSection() {
           </div>
 
           {/* Mobile & Tablet Auto-Playing Blueprint Sequence */}
-          <div className="rounded-[28px] border border-white/10 bg-[#060D21]/95 p-5 sm:p-7 lg:hidden">
-            <div className="logo-story-mobile-stage relative mx-auto flex aspect-square max-w-[260px] items-center justify-center rounded-3xl border border-cyan-400/15 bg-[#050B1C] p-6">
+          <div className="rounded-[28px] border border-white/10 bg-[#050505]/95 p-5 sm:p-7 lg:hidden">
+            <div className="logo-story-mobile-stage relative mx-auto flex aspect-square max-w-[260px] items-center justify-center rounded-3xl border border-cyan-400/15 bg-[#050505] p-6">
               <div className="logo-story-ambient-glow pointer-events-none absolute inset-3 rounded-full" aria-hidden="true" />
               <img
                 src={devEngineFaviconImg}
@@ -406,7 +406,7 @@ export default function LogoStorytellingSection() {
                         cx={item.dot.x}
                         cy={item.dot.y}
                         r={isHighlighted ? 7.5 : 5}
-                        fill="#050B1C"
+                        fill="#050505"
                         stroke="#00D4F0"
                         strokeWidth={isHighlighted ? 2.4 : 1.5}
                       />

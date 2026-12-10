@@ -8,7 +8,7 @@ import logoLandscapeWhiteImg from "../../asstes/images/logo_landscape_white.png"
 export type AuthScreen = "login" | "forgot" | "loading" | "error" | "network" | "pending" | "disabled" | "unauthorized" | "setup";
 
 export function AuthCard({ children }: { children: React.ReactNode }) {
-  return <div className="w-full max-w-[460px] bg-[var(--background)] border border-[var(--border)] rounded-[28px] shadow-[0_24px_70px_rgba(15,23,42,0.12)] px-7 py-8 sm:px-10 sm:py-10">{children}</div>;
+  return <div className="w-full max-w-[460px] bg-[var(--background)] border border-[var(--border)] rounded-[28px] shadow-[0_24px_70px_rgba(0, 0, 0,0.12)] px-7 py-8 sm:px-10 sm:py-10">{children}</div>;
 }
 export function AuthBrand() {
   return (

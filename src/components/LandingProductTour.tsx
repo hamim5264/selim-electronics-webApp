@@ -327,7 +327,7 @@ function SceneLive({ t }: { t: number }) {
   const p = prog(t, 200, 2700);
   return (
     <div className="relative flex h-full items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_0%,#e0f2fe_0%,#f8fafc_55%)]">
-      <div className="w-[620px] rounded-[28px] border border-slate-200 bg-white p-10 shadow-[0_40px_90px_rgba(15,23,42,0.14)]">
+      <div className="w-[620px] rounded-[28px] border border-slate-200 bg-white p-10 shadow-[0_40px_90px_rgba(0, 0, 0,0.14)]">
         {!live ? (
           <div key="setup" className="tour-in">
             <div className="text-[13px] font-bold uppercase tracking-[0.16em] text-slate-400">Setting up</div>
@@ -347,7 +347,7 @@ function SceneLive({ t }: { t: number }) {
           </div>
         ) : (
           <div key="live" className="tour-pop text-center">
-            <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-emerald-500 text-white shadow-[0_0_0_12px_rgba(16,185,129,0.12)]"><Glyph d={G.check} size={38} /></span>
+            <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-emerald-500 text-white shadow-[0_0_0_12px_rgba(0,212,240,0.12)]"><Glyph d={G.check} size={38} /></span>
             <div className="mt-7 text-[36px] font-black tracking-tight">Your workspace is live</div>
             <div className="mt-3 text-[16px] text-slate-500">Invite your team, add products and start selling today.</div>
             <div className="mx-auto mt-6 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-4 py-2 font-mono text-[14px] text-slate-700"><Glyph d={G.lock} size={14} />devenginepos.com/<b className="text-slate-950">selim-electronics</b></div>
@@ -356,7 +356,7 @@ function SceneLive({ t }: { t: number }) {
         )}
       </div>
       {live && Array.from({ length: 14 }).map((_, i) => (
-        <span key={i} className="tour-confetti absolute top-[38%] h-2.5 w-1.5 rounded-sm" style={{ left: `${30 + i * 3}%`, background: ["#06b6d4", "#0f172a", "#10b981", "#94a3b8"][i % 4], animationDelay: `${(i % 5) * 60}ms`, ["--dx" as string]: `${(i - 7) * 26}px` }} />
+        <span key={i} className="tour-confetti absolute top-[38%] h-2.5 w-1.5 rounded-sm" style={{ left: `${30 + i * 3}%`, background: ["#00A9CC", "#0a0a0a", "#10b981", "#a3a3a3"][i % 4], animationDelay: `${(i % 5) * 60}ms`, ["--dx" as string]: `${(i - 7) * 26}px` }} />
       ))}
     </div>
   );
@@ -403,11 +403,11 @@ function SceneDashboard({ t }: { t: number }) {
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between"><div className="text-[15px] font-bold">Sales this month</div><div className="rounded-lg bg-slate-100 px-2.5 py-1 text-[12px] font-semibold text-slate-600">All branches</div></div>
           <svg viewBox={`-6 -10 ${cw + 12} ${ch + 20}`} className="mt-3 h-[300px] w-full overflow-visible">
-            <defs><linearGradient id="tour-area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#0f172a" stopOpacity="0.16" /><stop offset="100%" stopColor="#0f172a" stopOpacity="0" /></linearGradient></defs>
-            {[0, 1, 2, 3].map(i => <line key={i} x1="0" x2={cw} y1={(ch / 3) * i} y2={(ch / 3) * i} stroke="#e2e8f0" />)}
+            <defs><linearGradient id="tour-area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#0a0a0a" stopOpacity="0.16" /><stop offset="100%" stopColor="#0a0a0a" stopOpacity="0" /></linearGradient></defs>
+            {[0, 1, 2, 3].map(i => <line key={i} x1="0" x2={cw} y1={(ch / 3) * i} y2={(ch / 3) * i} stroke="#e5e5e5" />)}
             <path d={`${path} L${cw},${ch} L0,${ch} Z`} fill="url(#tour-area)" style={{ opacity: lineP }} />
-            <path d={path} fill="none" stroke="#0f172a" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" pathLength={1} strokeDasharray={1} strokeDashoffset={1 - lineP} />
-            {lineP >= 1 && <circle cx={pts[pts.length - 1][0]} cy={pts[pts.length - 1][1]} r={6} fill="#06b6d4" stroke="#fff" strokeWidth={3} className="tour-in" />}
+            <path d={path} fill="none" stroke="#0a0a0a" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" pathLength={1} strokeDasharray={1} strokeDashoffset={1 - lineP} />
+            {lineP >= 1 && <circle cx={pts[pts.length - 1][0]} cy={pts[pts.length - 1][1]} r={6} fill="#00A9CC" stroke="#fff" strokeWidth={3} className="tour-in" />}
           </svg>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -655,7 +655,7 @@ function SceneReports({ t }: { t: number }) {
       </AppShell>
       {closing && (
         <div className="tour-fade absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950 text-center text-white">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(6,182,212,0.22),transparent_55%)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(0,212,240,0.22),transparent_55%)]" />
           <img src={devEngineLogoWhite} alt="" className="tour-pop relative w-[260px]" />
           <div className="tour-in relative mt-8 text-[56px] font-black leading-none tracking-[-0.025em]" style={{ animationDelay: "200ms" }}>Your business, in motion.</div>
           <div className="tour-in relative mt-5 text-[18px] text-slate-400" style={{ animationDelay: "380ms" }}>Register · Sell · Track stock · Grow — all in one workspace.</div>
@@ -676,8 +676,8 @@ function Cursor({ chapterId, t }: { chapterId: string; t: number }) {
   return (
     <div className="pointer-events-none absolute left-0 top-0 z-40" style={{ transform: `translate(${current.x}px, ${current.y}px)`, transition: "transform 650ms cubic-bezier(.45,.05,.2,1)" }}>
       {ripple && <span key={`${chapterId}-${current.at}`} className="tour-ripple absolute -left-5 -top-5 h-10 w-10 rounded-full border-2 border-cyan-400" />}
-      <svg width="26" height="26" viewBox="0 0 24 24" className="relative drop-shadow-[0_3px_6px_rgba(15,23,42,0.35)] transition-transform duration-150" style={{ transform: clicking ? "scale(0.86)" : "scale(1)" }} aria-hidden="true">
-        <path d="M4 2.5l15.5 9-7 1.6-3.2 6.6z" fill="#0f172a" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
+      <svg width="26" height="26" viewBox="0 0 24 24" className="relative drop-shadow-[0_3px_6px_rgba(0, 0, 0,0.35)] transition-transform duration-150" style={{ transform: clicking ? "scale(0.86)" : "scale(1)" }} aria-hidden="true">
+        <path d="M4 2.5l15.5 9-7 1.6-3.2 6.6z" fill="#0a0a0a" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
       </svg>
     </div>
   );
@@ -740,11 +740,11 @@ export default function LandingProductTour({ onStartTrial }: { onStartTrial: () 
 
   return (
     <section id="tour" ref={rootRef} aria-label="DevEngine POS product walkthrough" className="relative pb-20 sm:pb-24">
-      <div className="pointer-events-none absolute inset-x-[6%] top-[8%] h-[70%] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(6,182,212,0.20),rgba(59,130,246,0.10)_45%,transparent_70%)] blur-3xl" />
+      <div className="pointer-events-none absolute inset-x-[6%] top-[8%] h-[70%] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(0,212,240,0.20),rgba(0,169,204,0.10)_45%,transparent_70%)] blur-3xl" />
 
       {/* Desktop monitor */}
       <div className="landing-reveal-delayed relative mx-auto max-w-[1240px]">
-        <div className="rounded-[18px] bg-gradient-to-b from-slate-700 to-slate-900 p-[6px] shadow-[0_50px_120px_-20px_rgba(15,23,42,0.45),0_0_0_1px_rgba(15,23,42,0.08)] sm:rounded-[30px] sm:p-[12px]">
+        <div className="rounded-[18px] bg-gradient-to-b from-slate-700 to-slate-900 p-[6px] shadow-[0_50px_120px_-20px_rgba(0, 0, 0,0.45),0_0_0_1px_rgba(0, 0, 0,0.08)] sm:rounded-[30px] sm:p-[12px]">
           <div className="overflow-hidden rounded-[12px] bg-white sm:rounded-[20px]">
             {/* Browser chrome */}
             <div className="flex h-8 items-center gap-2 border-b border-slate-200 bg-slate-100 px-3 sm:h-11 sm:gap-4 sm:px-4">
@@ -777,7 +777,7 @@ export default function LandingProductTour({ onStartTrial }: { onStartTrial: () 
         </div>
         {/* Stand */}
         <div className="mx-auto h-6 w-[22%] bg-gradient-to-b from-slate-400 to-slate-300 [clip-path:polygon(12%_0,88%_0,100%_100%,0_100%)] sm:h-12" />
-        <div className="mx-auto h-2 w-[34%] rounded-t-sm rounded-b-[10px] bg-gradient-to-b from-slate-300 to-slate-400 shadow-[0_18px_30px_-12px_rgba(15,23,42,0.45)] sm:h-3" />
+        <div className="mx-auto h-2 w-[34%] rounded-t-sm rounded-b-[10px] bg-gradient-to-b from-slate-300 to-slate-400 shadow-[0_18px_30px_-12px_rgba(0, 0, 0,0.45)] sm:h-3" />
       </div>
 
       {/* Chapter controls */}

@@ -400,7 +400,7 @@ function SceneWorkspaceCreation({ step }: { step: number }) {
   const done = step >= 2;
 
   return (
-    <div className="flex h-full flex-col justify-between bg-gradient-to-br from-[#020617] via-[#09132a] to-[#0f172a] p-4 text-white">
+    <div className="flex h-full flex-col justify-between bg-gradient-to-br from-[#000000] via-[#09132a] to-[#0a0a0a] p-4 text-white">
       <div className="flex items-center justify-between">
         <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 text-[8px] font-bold text-emerald-300">
           <span>✓</span> Registration confirmed · Growth Plan
@@ -497,7 +497,7 @@ function ScenePosDashboard({
   const areaPoints = `10,74 ${chartPoints} 262,74`;
 
   return (
-    <div className="flex h-full bg-[#f8fafc] text-slate-900">
+    <div className="flex h-full bg-[#fafafa] text-slate-900">
       <ShowcaseNav activeNav="Dashboard" />
       <div className="flex min-w-0 flex-1 flex-col justify-between p-3">
         <div className="flex items-center justify-between">
@@ -550,8 +550,8 @@ function ScenePosDashboard({
             <svg viewBox="0 0 272 78" className="my-1 h-[74px] w-full overflow-visible">
               <defs>
                 <linearGradient id="dashChartGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#06b6d4" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#06b6d4" stopOpacity="0" />
+                  <stop offset="0%" stopColor="#00A9CC" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="#00A9CC" stopOpacity="0" />
                 </linearGradient>
               </defs>
               {[20, 42, 64].map((y) => (
@@ -561,7 +561,7 @@ function ScenePosDashboard({
                   y1={y}
                   x2="266"
                   y2={y}
-                  stroke="#e2e8f0"
+                  stroke="#e5e5e5"
                   strokeDasharray="3 3"
                   strokeWidth="0.8"
                 />
@@ -574,13 +574,13 @@ function ScenePosDashboard({
               <polyline
                 points={chartPoints}
                 fill="none"
-                stroke="#0891b2"
+                stroke="#00A9CC"
                 strokeWidth="2.2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 className="auth-line-draw"
               />
-              <circle cx="262" cy="12" r="3.5" fill="#020617" stroke="#22d3ee" strokeWidth="1.5" />
+              <circle cx="262" cy="12" r="3.5" fill="#000000" stroke="#22d3ee" strokeWidth="1.5" />
             </svg>
             <div className="flex justify-between text-[6.5px] font-semibold text-slate-400">
               {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
@@ -640,7 +640,7 @@ function SceneInventory({ step }: { step: number }) {
   ];
 
   return (
-    <div className="flex h-full bg-[#f8fafc] text-slate-900">
+    <div className="flex h-full bg-[#fafafa] text-slate-900">
       <ShowcaseNav activeNav="Products" />
       <div className="relative flex min-w-0 flex-1 flex-col justify-between p-3">
         <div className="flex items-center justify-between gap-2">
@@ -777,7 +777,7 @@ function ScenePosCheckout({ step }: { step: number }) {
   const subtotal = (hasTv ? 54000 : 0) + (hasBlender ? 6450 * blenderQty : 0);
 
   return (
-    <div className="flex h-full bg-[#f8fafc] text-slate-900">
+    <div className="flex h-full bg-[#fafafa] text-slate-900">
       <ShowcaseNav activeNav="POS" />
       <div className="grid min-w-0 flex-1 grid-cols-[1.2fr_0.95fr] gap-2.5 p-3">
         <div className="flex flex-col justify-between">
@@ -909,7 +909,7 @@ function SceneCustomerStorefront({ step }: { step: number }) {
   const orderPlaced = step >= 3;
 
   return (
-    <div className="relative flex h-full flex-col justify-between bg-[#f8fafc] p-3 text-slate-900">
+    <div className="relative flex h-full flex-col justify-between bg-[#fafafa] p-3 text-slate-900">
       <div className="flex items-center justify-between rounded-lg bg-slate-950 px-3 py-2 text-white">
         <div className="flex items-center gap-2">
           <span className="flex h-5 w-5 items-center justify-center rounded-md bg-cyan-400 text-[8px] font-black text-slate-950">
@@ -1051,7 +1051,7 @@ function SceneAnalytics({
   const invVal = useAnimatedNumber(2490000, true, 900, reducedMotion);
 
   return (
-    <div className="flex h-full bg-[#f8fafc] text-slate-900">
+    <div className="flex h-full bg-[#fafafa] text-slate-900">
       <ShowcaseNav activeNav="Reports" />
       <div className="flex min-w-0 flex-1 flex-col justify-between p-3">
         <div className="flex items-center justify-between">
@@ -1095,7 +1095,7 @@ function SceneAnalytics({
               <polyline
                 points="8,54 46,44 84,47 122,30 160,34 198,18 232,10"
                 fill="none"
-                stroke="#0891b2"
+                stroke="#00A9CC"
                 strokeWidth="2.2"
                 strokeLinecap="round"
                 className="auth-line-draw"
@@ -1103,7 +1103,7 @@ function SceneAnalytics({
               <polyline
                 points="8,60 46,57 84,59 122,52 160,55 198,49 232,47"
                 fill="none"
-                stroke="#94a3b8"
+                stroke="#a3a3a3"
                 strokeWidth="1.5"
                 strokeDasharray="3 3"
               />
@@ -1156,9 +1156,9 @@ function SceneAnalytics({
 /* ─── SCENE 08: RETURN TO DASHBOARD FINALE (3s) ───────────────────────────── */
 function SceneDashboardFinale({ step }: { step: number }) {
   return (
-    <div className="flex h-full bg-[#020617] text-white">
+    <div className="flex h-full bg-[#000000] text-white">
       <ShowcaseNav activeNav="Dashboard" />
-      <div className="flex min-w-0 flex-1 flex-col justify-between bg-gradient-to-br from-[#020617] via-[#09152b] to-[#0f172a] p-3.5">
+      <div className="flex min-w-0 flex-1 flex-col justify-between bg-gradient-to-br from-[#000000] via-[#09152b] to-[#0a0a0a] p-3.5">
         <div className="flex items-center justify-between">
           <div>
             <div className="text-[7.5px] font-bold uppercase tracking-[0.16em] text-cyan-400">

@@ -225,7 +225,7 @@ export function OnboardingFlow({ onFinish }: { onFinish: () => void }) {
         <div className="text-[18px] font-bold tracking-[0.05em] text-[var(--foreground)]">SELIM ELECTRONICS</div>
         <div className="text-[14px] text-[var(--muted-foreground)] mt-1">Let&apos;s set up your retail workspace</div>
       </div>
-      <div className="bg-[var(--background)] border border-[var(--border)] rounded-[28px] shadow-[0_24px_70px_rgba(15,23,42,0.12)] px-6 py-7 sm:px-9 sm:py-9">
+      <div className="bg-[var(--background)] border border-[var(--border)] rounded-[28px] shadow-[0_24px_70px_rgba(0, 0, 0,0.12)] px-6 py-7 sm:px-9 sm:py-9">
         {renderStep()}
       </div>
     </div>
