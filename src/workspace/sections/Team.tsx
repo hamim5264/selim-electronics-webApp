@@ -1,6 +1,6 @@
 // /workspace/team: DevEngine staff, roles (doc §5.9), 2FA and last login.
 import { useState } from "react";
-import { mockNow, useMockDb } from "../../data/mock/store";
+import { mockNow } from "../../data/mock/store";
 import type { PlatformRole } from "../../data/types";
 import Avatar from "../../ui/Avatar";
 import Button from "../../ui/Button";
@@ -9,7 +9,7 @@ import { Select, TextInput } from "../../ui/Form";
 import Icon from "../../ui/Icon";
 import { Dialog } from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
-import { inviteMember, updateMember } from "../actions";
+import { W, connected, errorText, useWsDb } from "../wsData";
 import { ROLE_LABEL, roleCan, type Permission } from "../logic";
 import { Card, NoPermission, relTime, useCan, useMember } from "../kit";
 
@@ -21,7 +21,7 @@ const PERMS: { key: Permission; label: string }[] = [
 ];
 
 export default function Team() {
-  const members = useMockDb(d => d.platform.members);
+  const members = useWsDb(d => d.platform.members);
   const me = useMember();
   const can = useCan();
   const toast = useToast();
@@ -29,6 +29,11 @@ export default function Team() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<PlatformRole>("support");
+  /** API mode: the setup link to send to the new member (shown once) */
+  const [link, setLink] = useState<{ name: string; url: string } | null>(null);
+  const fail = (e: unknown) => toast(errorText(e), "error");
+  const setRoleOf = (id: string, name: string, r: PlatformRole) => W.updateMember(id, { role: r }).then(() => toast(`${name} is now ${ROLE_LABEL[r]}`), fail);
+  const setAccess = (id: string, disabled: boolean) => W.updateMember(id, { status: disabled ? "active" : "disabled" }).then(() => toast(disabled ? "Access restored" : "Access disabled"), fail);
   const now = mockNow();
   const manage = can("team.manage");
   const validEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
@@ -50,10 +55,12 @@ export default function Team() {
               <StatusBadge tone={m.status === "active" ? "success" : m.status === "invited" ? "warning" : "neutral"}>{m.status}</StatusBadge>
               {manage && m.id !== me.id ? (
                 <div className="flex items-center gap-2">
-                  <select aria-label={`Role for ${m.name}`} value={m.role} onChange={e => { updateMember(m.id, { role: e.target.value as PlatformRole }); toast(`${m.name} is now ${ROLE_LABEL[e.target.value as PlatformRole]}`); }} className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-[13px]">
+                  <select aria-label={`Role for ${m.name}`} value={m.role} onChange={e => { void setRoleOf(m.id, m.name, e.target.value as PlatformRole); }} className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-[13px]">
                     {ROLES.map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
                   </select>
-                  <Button size="sm" variant="ghost" onClick={() => { updateMember(m.id, { status: m.status === "disabled" ? "active" : "disabled" }); toast(m.status === "disabled" ? "Access restored" : "Access disabled"); }}>{m.status === "disabled" ? "Enable" : "Disable"}</Button>
+                  {connected && m.status === "invited"
+                    ? <Button size="sm" variant="ghost" onClick={() => { W.reinviteMember(m.id).then(url => setLink({ name: m.name, url }), fail); }}>New link</Button>
+                    : <Button size="sm" variant="ghost" onClick={() => { void setAccess(m.id, m.status === "disabled"); }}>{m.status === "disabled" ? "Enable" : "Disable"}</Button>}
                 </div>
               ) : <span className="rounded-lg bg-neutral-100 px-2.5 py-1 text-[12px] font-semibold">{ROLE_LABEL[m.role]}</span>}
             </li>
@@ -77,13 +84,28 @@ export default function Team() {
 
       <Dialog open={open} onClose={() => setOpen(false)} title="Invite a team member" footer={<>
         <Button variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
-        <Button disabled={name.trim().length < 2 || !validEmail} onClick={() => { inviteMember(name.trim(), email.trim(), role); setOpen(false); setName(""); setEmail(""); toast(`Invite sent to ${email} (simulated)`); }}>Send invite</Button>
+        <Button disabled={name.trim().length < 2 || !validEmail} onClick={() => {
+          const who = name.trim();
+          W.inviteMember(who, email.trim(), role).then(url => {
+            setOpen(false); setName(""); setEmail("");
+            if (url) setLink({ name: who, url });
+            else toast(`Invite sent to ${email} (simulated)`);
+          }, fail);
+        }}>{connected ? "Create invite" : "Send invite"}</Button>
       </>}>
         <div className="space-y-4">
           <TextInput label="Name" value={name} onChange={e => setName(e.target.value)} />
           <TextInput label="Work email" type="email" value={email} onChange={e => setEmail(e.target.value)} error={email && !validEmail ? "Enter a valid email" : undefined} />
           <Select label="Role" value={role} onChange={v => setRole(v as PlatformRole)} options={ROLES.map(r => ({ value: r, label: ROLE_LABEL[r] }))} hint="They must turn on 2FA at first sign-in." />
         </div>
+      </Dialog>
+
+      <Dialog open={!!link} onClose={() => setLink(null)} title="Send this setup link" footer={<>
+        <Button variant="secondary" onClick={() => { void navigator.clipboard?.writeText(link?.url ?? "").then(() => toast("Link copied")); }}>Copy link</Button>
+        <Button onClick={() => setLink(null)}>Done</Button>
+      </>}>
+        <p className="text-[13px] text-neutral-600">Send it to <b>{link?.name}</b> privately (WhatsApp or email). It works once, for 7 days. They choose a password, then set up 2-step sign-in. This link isn't shown again.</p>
+        <div className="mt-3 break-all rounded-xl bg-neutral-50 p-3 font-mono text-[12px]">{link?.url}</div>
       </Dialog>
     </div>
   );

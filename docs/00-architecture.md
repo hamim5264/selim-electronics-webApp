@@ -64,8 +64,8 @@ src/
   components/              legacy shared pieces (move into ui/ over time)
   platform/platformState.ts  legacy; merged into data/mock in phase A
 docs/                      this handbook
-apps/api/                  (phase H) NestJS API + worker, prisma/ schema and migrations
-apps/storefront/           (phase H) Next.js storefront
+backend/                   (phase H) NestJS API + worker, prisma/ schema and migrations; handbook in backend/README.md
+storefront/                (phase H) Next.js storefront
 packages/core, contracts/  (phase H) shared business rules and API schemas
 infra/                     (phase H) Docker Compose, Caddy, backups
 ```
@@ -264,4 +264,4 @@ Record any architectural change as `docs/adr/NNN-title.md` with these sections: 
 - **ADR-002:** money in paisa (bigint).
 - **ADR-003:** entitlements are data-driven, using plan versions + add-ons + overrides.
 - **ADR-004:** hand-written router (no react-router).
-- **ADR-005 (11 Dec 2026):** backend is NestJS + PostgreSQL 17 + Prisma + Redis/BullMQ, run with Docker Compose on a Hostinger VPS behind Caddy and Cloudflare, files in R2, errors in Sentry. The admin stays a React + Vite SPA; the public storefront moves to Next.js; the first Flutter app is for shops. Tenant isolation: RLS forced on every tenant table, set per transaction. Reason: one TypeScript code base, predictable cost, full control of the database. See [phase-H](phase-H-backend-go-live.md).
+- **ADR-005 (11 Dec 2026):** backend is NestJS + PostgreSQL 18 + Prisma + Redis/BullMQ, run with Docker Compose on a Hostinger VPS behind Caddy and Cloudflare, files in R2, errors in Sentry. The admin stays a React + Vite SPA; the public storefront moves to Next.js; the first Flutter app is for shops. Tenant isolation: RLS forced on every tenant table, set per transaction. Reason: one TypeScript code base, predictable cost, full control of the database. See [phase-H](phase-H-backend-go-live.md).

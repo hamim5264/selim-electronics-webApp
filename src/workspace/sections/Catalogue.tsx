@@ -11,17 +11,18 @@ import Icon from "../../ui/Icon";
 import Sheet from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
 import { useConfirm, usePrompt } from "../../ui/Confirm";
-import { editCatalogue, pauseFeature, resumeFeature, saveAddon, saveFlag } from "../actions";
+import { saveFlag } from "../actions";
+import { W, connected, errorText, useWsDb } from "../wsData";
 import { effectiveFor } from "./Shop360";
 import { Card, NoPermission, SearchBox, Textarea, useCan } from "../kit";
 
 // ── catalogue ───────────────────────────────────────────────────────────────────
 export default function Catalogue() {
-  const edits = useMockDb(d => d.platform.catalogue);
-  const versions = useMockDb(d => d.planVersions);
-  const plans = useMockDb(d => d.plans);
-  const tenants = useMockDb(d => d.tenants);
-  const addons = useMockDb(d => d.addons);
+  const edits = useWsDb(d => d.platform.catalogue);
+  const versions = useWsDb(d => d.planVersions);
+  const plans = useWsDb(d => d.plans);
+  const tenants = useWsDb(d => d.tenants);
+  const addons = useWsDb(d => d.addons);
   const can = useCan();
   const toast = useToast();
   const confirm = useConfirm();
@@ -36,12 +37,12 @@ export default function Catalogue() {
     const reason = await prompt({ title: `Pause ${label(k)} for every shop?`, body: `It turns off right away for ${n} shop${n === 1 ? "" : "s"}, whatever their plan, add-ons or overrides say. Their data is kept. Shops see "Temporarily unavailable" with your reason.`, label: "Reason shops will see", placeholder: "e.g. bKash is down; we're fixing it", confirmLabel: "Pause feature", maxLength: 140 });
     if (reason === null) return;
     if (reason.trim().length < 5) { toast("Write a reason of at least 5 characters", "error"); return; }
-    pauseFeature(k, reason);
+    try { await W.pauseFeature(k, reason); } catch (e) { toast(errorText(e), "error"); return; }
     toast(`${label(k)} paused for all shops`);
   };
   const resume = async (k: FeatureKey) => {
     if (!(await confirm({ title: `Resume ${label(k)}?`, body: "Shops that have it in their plan, add-ons or overrides get it back right away.", confirmLabel: "Resume feature" }))) return;
-    resumeFeature(k);
+    try { await W.resumeFeature(k); } catch (e) { toast(errorText(e), "error"); return; }
     toast(`${label(k)} resumed`);
   };
   const [open, setOpen] = useState<FeatureKey | null>(null);
@@ -97,7 +98,7 @@ export default function Catalogue() {
           {LIMIT_KEYS.map((k: LimitKey) => <li key={k} className="flex items-center gap-3 px-4 py-3 text-[13.5px] sm:px-5"><span className="flex-1 font-semibold">{LIMITS[k].label}</span><code className="rounded bg-neutral-100 px-1.5 text-[11px] text-neutral-500">{k}</code></li>)}
         </ul>
       </Card>
-      <Sheet open={!!sel} onClose={() => setOpen(null)} title="Edit catalogue entry" footer={can("catalogue.edit") ? <Button block onClick={() => { if (open) { editCatalogue(open, form); toast("Catalogue updated"); setOpen(null); } }}>Save</Button> : <NoPermission what="edit the catalogue" />}>
+      <Sheet open={!!sel} onClose={() => setOpen(null)} title="Edit catalogue entry" footer={can("catalogue.edit") ? <Button block onClick={() => { if (open) W.editCatalogue(open, form).then(() => { toast("Catalogue updated"); setOpen(null); }, e => toast(errorText(e), "error")); }}>Save</Button> : <NoPermission what="edit the catalogue" />}>
         {sel && (
           <div className="space-y-4">
             <div className="flex items-center gap-2 rounded-xl bg-neutral-50 p-3 text-[12.5px]"><Icon name="lock" size={13} /> Code key <code className="font-semibold">{sel.k}</code> · group {FEATURES[sel.k].group}</div>
@@ -180,15 +181,15 @@ export function Flags() {
 
 // ── add-ons ─────────────────────────────────────────────────────────────────────
 export function Addons() {
-  const addons = useMockDb(d => d.addons);
-  const plans = useMockDb(d => d.plans);
-  const tenants = useMockDb(d => d.tenants);
+  const addons = useWsDb(d => d.addons);
+  const plans = useWsDb(d => d.plans);
+  const tenants = useWsDb(d => d.tenants);
   const { money } = useLocale();
   const can = useCan();
   const toast = useToast();
   const [edit, setEdit] = useState<Addon | null>(null);
   const blank: Addon = { id: `ad_${Date.now().toString(36)}`, key: "addon.new", nameEn: "", nameBn: "", billing: "month", price: 0, grantsFeatures: [], limitIncrements: {}, maxQty: 1, allowedPlanIds: [] };
-  const valid = !!edit && edit.nameEn.trim().length > 1 && /^addon\.[a-z0-9_]+$/.test(edit.key);
+  const valid = !!edit && edit.nameEn.trim().length > 1 && /^addon\.[a-z0-9_]+$/.test(edit.key) && (!connected || edit.nameBn.trim().length > 0);
   return (
     <div className="space-y-4">
       <PageHeader eyebrow="Sell" title="Add-ons & packs" subtitle="Extras shops buy on top of their plan." actions={can("catalogue.edit") && <Button icon="plus" onClick={() => setEdit(blank)}>New add-on</Button>} />
@@ -213,7 +214,7 @@ export function Addons() {
           );
         })}
       </div>
-      <Sheet open={!!edit} onClose={() => setEdit(null)} title={edit?.nameEn || "New add-on"} width={480} footer={<Button block disabled={!valid} onClick={() => { if (edit) { saveAddon(edit); toast("Add-on saved"); setEdit(null); } }}>Save add-on</Button>}>
+      <Sheet open={!!edit} onClose={() => setEdit(null)} title={edit?.nameEn || "New add-on"} width={480} footer={<Button block disabled={!valid} onClick={() => { if (edit) W.saveAddon(edit).then(() => { toast("Add-on saved"); setEdit(null); }, e => toast(errorText(e), "error")); }}>Save add-on</Button>}>
         {edit && (
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">

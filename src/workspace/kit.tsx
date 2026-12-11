@@ -1,6 +1,8 @@
 // Shared building blocks for the Super Admin workspace (phase B).
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useMockDb } from "../data/mock/store";
+import { apiOn } from "../api/config";
+import { usePlatformSession } from "../api/platformSession";
 import type { PlatformMember } from "../data/types";
 import Button from "../ui/Button";
 import Icon from "../ui/Icon";
@@ -16,7 +18,15 @@ export const WsNav = createContext<WsCtx>({ route: { section: "overview" }, go: 
 export const useWs = () => useContext(WsNav);
 
 export function useMember(): PlatformMember {
+  return apiOn("platform") ? useServerMember() : useMockMember(); // the flag is fixed per build
+}
+function useMockMember(): PlatformMember {
   return useMockDb(db => currentMember(db));
+}
+/** API mode: the signed-in DevEngine staff member, from the server. */
+function useServerMember(): PlatformMember {
+  const user = usePlatformSession().user;
+  return { id: user?.id ?? "", name: user?.name ?? "", email: user?.email ?? "", role: (user?.role ?? "viewer") as PlatformMember["role"], totp: true, status: "active" };
 }
 /** Permission check for the signed-in platform member. */
 export function useCan(): (p: Permission) => boolean {

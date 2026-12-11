@@ -102,6 +102,8 @@ export type Tenant = {
   trialEndsAt?: ISODate | null;
   currentPeriodEnd?: ISODate | null;
   createdAt: ISODate;
+  /** API mode: number of branches (the list itself isn't loaded for every shop) */
+  branchCount?: number;
   /** demo-only: lightweight tenants exist only to fill Super Admin lists */
   demo?: "full" | "light";
   // phase B: subscription + health inputs

@@ -2,6 +2,9 @@
 // Sign-in, black sidebar shell (drawer below 1024px), role-aware sections over the mock store.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useMockDb } from "../data/mock/store";
+import { apiOn } from "../api/config";
+import { usePlatformSession } from "../api/platformSession";
+import { loadPlatformState, usePlatformStatus } from "./connected/platformState";
 import type { AuditCategory, PlatformState } from "../platform/platformState";
 import { DevEngineLogo } from "../marketing/brand";
 import devEngineFaviconImg from "../../asstes/images/devengine_favicons.png";
@@ -59,6 +62,13 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 const ALL = NAV.flatMap(g => g.items);
 const SESSION_KEY = "devengine_ws_session";
+const ConnectedSignIn = lazy(() => import("./ConnectedSignIn"));
+const NotConnected = lazy(() => import("./ConnectedSignIn").then(m => ({ default: m.NotConnected })));
+const InviteAccept = lazy(() => import("./ConnectedSignIn").then(m => ({ default: m.InviteAccept })));
+/** API mode: the only Super Admin sections that run on the server so far. */
+const CONNECTED_SECTIONS = new Set(["applications", "shops", "plans", "addons", "catalogue", "audit", "team", "settings"]);
+/** Sections that read GET /platform/state (reloaded each time one opens). */
+const STATE_SECTIONS = new Set(["shops", "plans", "addons", "catalogue", "audit", "team", "settings"]);
 
 export type LegacyBridge = {
   state: PlatformState;
@@ -75,9 +85,52 @@ export default function WorkspaceApp({ segments, navigate, onExit, onOpenShopAdm
   onOpenStorefront: (slug: string) => void;
   legacy: LegacyBridge;
 }) {
-  const [signedIn, setSignedIn] = useState(() => sessionStorage.getItem(SESSION_KEY) === "1");
-  const route: WsRoute = { section: segments[0] && segments[0] !== "dashboard" ? segments[0] : "overview", id: segments[1], tab: segments[2] };
+  const route: WsRoute = { section: segments[0] && segments[0] !== "dashboard" ? segments[0] : apiOn("platform") ? "applications" : "overview", id: segments[1], tab: segments[2] };
   const go = (path: string) => navigate(`/workspace${path.startsWith("/") ? path : `/${path}`}`);
+  if (apiOn("platform")) return <ConnectedWorkspace route={route} go={go} onExit={onExit} onOpenShopAdmin={onOpenShopAdmin} onOpenStorefront={onOpenStorefront} legacy={legacy} />;
+  return <MockWorkspace route={route} go={go} segments={segments} onExit={onExit} onOpenShopAdmin={onOpenShopAdmin} onOpenStorefront={onOpenStorefront} legacy={legacy} />;
+}
+
+type WsProps = { route: WsRoute; go: (path: string) => void; onExit: () => void; onOpenShopAdmin: (slug: string) => void; onOpenStorefront: (slug: string) => void; legacy: LegacyBridge };
+
+/** API mode: real Super Admin sign-in; unconnected sections say so instead of showing demo data. */
+function ConnectedWorkspace({ route, go, onExit, onOpenShopAdmin, onOpenStorefront, legacy }: WsProps) {
+  const session = usePlatformSession();
+  const spinner = <div className="flex min-h-dvh items-center justify-center"><span className="h-7 w-7 animate-spin rounded-full border-2 border-black border-t-brand" /></div>;
+  if (route.section === "invite") return <Suspense fallback={spinner}><InviteAccept onDone={() => go("/applications")} /></Suspense>;
+  if (session.status === "loading") return spinner;
+  if (session.status === "signedOut") return <Suspense fallback={spinner}><ConnectedSignIn onBack={onExit} /></Suspense>;
+  const item = ALL.find(i => i.id === route.section);
+  return (
+    <WsNav.Provider value={{ route, go, openShopAdmin: onOpenShopAdmin, openStorefront: onOpenStorefront }}>
+      <Shell route={route} go={go} onExit={onExit} onSignOut={() => { void session.logout().then(onExit); }}>
+        <Suspense fallback={<div className="flex h-64 items-center justify-center"><span className="h-7 w-7 animate-spin rounded-full border-2 border-black border-t-brand" /></div>}>
+          {!CONNECTED_SECTIONS.has(route.section) ? <NotConnected title={item?.label ?? "This section"} /> : STATE_SECTIONS.has(route.section) ? <ServerData section={route.section}><Section route={route} legacy={legacy} /></ServerData> : <Section route={route} legacy={legacy} />}
+        </Suspense>
+      </Shell>
+    </WsNav.Provider>
+  );
+}
+
+/** Loads the server snapshot for the section; shows loading and error states instead of stale or empty screens. */
+function ServerData({ section, children }: { section: string; children: React.ReactNode }) {
+  const status = usePlatformStatus();
+  useEffect(() => { void loadPlatformState(); }, [section]);
+  if (status.error && !status.loadedAt) {
+    return (
+      <div className="mx-auto max-w-md rounded-2xl border border-neutral-200 bg-white p-6 text-center">
+        <p className="text-[15px] font-semibold text-black">Couldn't load this page</p>
+        <p className="mt-1 text-[13px] text-neutral-500">{status.error}</p>
+        <Button className="mt-4" onClick={() => void loadPlatformState()}>Try again</Button>
+      </div>
+    );
+  }
+  if (!status.loadedAt) return <div className="flex h-64 items-center justify-center"><span className="h-7 w-7 animate-spin rounded-full border-2 border-black border-t-brand" /></div>;
+  return <>{children}</>;
+}
+
+function MockWorkspace({ route, go, segments, onExit, onOpenShopAdmin, onOpenStorefront, legacy }: WsProps & { segments: string[] }) {
+  const [signedIn, setSignedIn] = useState(() => sessionStorage.getItem(SESSION_KEY) === "1");
 
   if (!signedIn) return <SignIn onDone={() => { sessionStorage.setItem(SESSION_KEY, "1"); setSignedIn(true); if (!segments.length) go("/overview"); }} onBack={onExit} />;
 
@@ -203,7 +256,12 @@ function SignIn({ onDone, onBack }: { onDone: () => void; onBack: () => void }) 
 }
 
 // ── shell: floating "control dock" + floating header (the look of the original Super Admin) ──
+/** API mode: no demo counts in the sidebar (the server's counts arrive with those sections). */
+const NO_COUNTS: Counts = { apps: 0, tickets: 0, pastDue: 0 };
 function useCounts(): Counts {
+  return apiOn("platform") ? NO_COUNTS : useMockCounts(); // the flag is fixed per build
+}
+function useMockCounts(): Counts {
   const apps = useMockDb(d => d.platform.applications.filter(a => a.status === "pending").length);
   const tickets = useMockDb(d => d.platform.tickets.filter(t => t.status === "open").length);
   const pastDue = useMockDb(d => d.tenants.filter(t => t.status === "past_due" || t.status === "restricted").length);
@@ -290,7 +348,7 @@ function useSearchHits(q: string) {
   return useMemo(() => {
     const s = q.trim().toLowerCase();
     const pages = ALL.filter(i => !s || i.label.toLowerCase().includes(s));
-    const shops = s ? tenants.filter(t => `${t.name} ${t.slug} ${t.ownerName} ${t.ownerPhone}`.toLowerCase().includes(s)).slice(0, 5) : [];
+    const shops = s && !apiOn("platform") ? tenants.filter(t => `${t.name} ${t.slug} ${t.ownerName} ${t.ownerPhone}`.toLowerCase().includes(s)).slice(0, 5) : [];
     return { pages, shops };
   }, [q, tenants]);
 }
@@ -341,6 +399,7 @@ function useNotifications() {
   const items = useMemo(() => {
     const now = Date.now() + db.settings.clockOffsetDays * 86400000;
     const out: { id: string; title: string; detail: string; path: string }[] = [];
+    if (apiOn("platform")) return out; // server notifications arrive with their sections
     db.platform.applications.filter(a => a.status === "pending").forEach(a => out.push({ id: `app:${a.id}`, title: `${a.businessName} is waiting for verification`, detail: `${a.ownerName} · ${a.district}`, path: `/applications/${a.id}` }));
     db.platform.tickets.filter(t => t.status !== "solved" && new Date(t.slaDueAt).getTime() < now).forEach(t => out.push({ id: `sla:${t.id}`, title: `${t.id} breached its SLA`, detail: t.subject, path: `/support/${t.id}` }));
     db.tenants.filter(t => t.status === "past_due" || t.status === "restricted").forEach(t => out.push({ id: `due:${t.id}:${t.status}`, title: `${t.name} is ${t.status === "restricted" ? "restricted" : "past due"}`, detail: "Open invoice needs a payment or follow-up", path: `/shops/${t.id}/billing` }));
@@ -490,8 +549,8 @@ function Shell({ route, go, onSignOut, onExit, children }: { route: WsRoute; go:
                       {[["settings", "Platform settings", "/settings"], ["activity", "Audit log", "/audit"], ["employees", "Team & roles", "/team"]].map(([i, l, p]) => (
                         <button key={p} type="button" onClick={() => { setProfileOpen(false); go(p); }} className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[12.5px] font-semibold hover:bg-neutral-50"><Icon name={i} size={14} className="text-neutral-500" />{l}</button>
                       ))}
-                      <p className="px-3 pb-1 pt-2.5 text-[10px] font-black uppercase tracking-[0.15em] text-neutral-400">Demo: switch role</p>
-                      {members.map(m => (
+                      {!apiOn("platform") && <p className="px-3 pb-1 pt-2.5 text-[10px] font-black uppercase tracking-[0.15em] text-neutral-400">Demo: switch role</p>}
+                      {!apiOn("platform") && members.map(m => (
                         <button key={m.id} type="button" onClick={() => { switchMember(m.id); setProfileOpen(false); toast(`Now signed in as ${m.name} (${ROLE_LABEL[m.role]})`, "info"); }} className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-left text-[12.5px] hover:bg-neutral-50 ${m.id === me.id ? "font-semibold" : ""}`}>
                           <Avatar src={m.avatar} name={m.name} size={22} /><span className="flex-1">{m.name}</span><span className="text-[11px] text-neutral-500">{ROLE_LABEL[m.role]}</span>{m.id === me.id && <Icon name="check" size={13} />}
                         </button>
@@ -531,7 +590,7 @@ function Shell({ route, go, onSignOut, onExit, children }: { route: WsRoute; go:
               })}
             </div>
             <span className="hidden text-[11.5px] font-medium text-neutral-500 sm:inline">
-              {shopCount} shops · {c.apps} KYC pending · SSLCommerz {gateway?.mode ?? "sandbox"}{me.role !== "owner" && <b className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-amber-900">{ROLE_LABEL[me.role]} view</b>}
+              {apiOn("platform") ? "Connected to the server" : <>{shopCount} shops · {c.apps} KYC pending · SSLCommerz {gateway?.mode ?? "sandbox"}</>}{me.role !== "owner" && <b className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-amber-900">{ROLE_LABEL[me.role]} view</b>}
             </span>
           </div>
         </div>

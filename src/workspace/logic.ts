@@ -2,6 +2,8 @@
 // phase H copies these into the Worker so the API and the UI agree.
 import { LIMIT_KEYS, UNLIMITED, type LimitKey } from "../entitlements/catalogue";
 import type { LifecycleStatus } from "../entitlements/resolver";
+import { allowedTransitions, downgradeBlockers, platformRoleCan, type Blocker, type PlatformPermission } from "@devengine/core/platform/rules";
+export { allowedTransitions, downgradeBlockers, type Blocker };
 import type { Announcement, Coupon, MockDb, Paisa, PlanVersion, PlatformRole, Tenant } from "../data/types";
 
 // ── 5.4 lifecycle state machine (architecture §7.3) + manual moves ─────────────
@@ -15,26 +17,6 @@ export const LIFECYCLE: Record<LifecycleStatus, { label: string; tone: "neutral"
   closed: { label: "Closed", tone: "neutral" },
   rejected: { label: "Rejected", tone: "neutral" },
 };
-
-const MACHINE: Record<LifecycleStatus, LifecycleStatus[]> = {
-  pending_review: ["trialing", "rejected"],
-  trialing: ["active", "restricted"],
-  active: ["past_due"],
-  past_due: ["active", "restricted"],
-  restricted: ["active", "suspended"],
-  suspended: ["closed"],
-  closed: [],
-  rejected: [],
-};
-
-/** Allowed targets: the state machine, plus `any → suspended` and `suspended → active`. */
-export function allowedTransitions(from: LifecycleStatus): LifecycleStatus[] {
-  const set = new Set(MACHINE[from]);
-  if (from !== "suspended" && from !== "closed" && from !== "rejected") set.add("suspended");
-  if (from === "suspended") set.add("active");
-  set.delete(from);
-  return [...set];
-}
 
 export const TRANSITION_VERB: Partial<Record<LifecycleStatus, string>> = {
   trialing: "Approve & start trial", active: "Reactivate", past_due: "Mark past due", restricted: "Restrict (read-only)",
@@ -52,17 +34,6 @@ export function prorate(oldPrice: Paisa, newPrice: Paisa, daysLeft: number, days
 }
 
 // ── 5.1 downgrade check ─────────────────────────────────────────────────────────
-export type Blocker = { key: LimitKey; used: number; limit: number };
-export function downgradeBlockers(usage: Tenant["usage"], target: PlanVersion["limits"]): Blocker[] {
-  const out: Blocker[] = [];
-  for (const key of LIMIT_KEYS) {
-    const limit = target[key] ?? 0;
-    const used = usage[key] ?? 0;
-    if (limit !== UNLIMITED && used > limit) out.push({ key, used, limit });
-  }
-  return out;
-}
-
 // ── 5.7 health score ────────────────────────────────────────────────────────────
 export function healthScore(input: { activeDays14: number; sales7d: number; setupDone: number; setupTotal: number; paymentOk: boolean; openTickets: number }): number {
   const s =
@@ -78,16 +49,9 @@ export function healthBand(score: number): "healthy" | "at_risk" | "critical" {
 }
 
 // ── 5.9 platform roles ──────────────────────────────────────────────────────────
-export type Permission = "catalogue.edit" | "applications.decide" | "billing.manage" | "tenants.control" | "support.access" | "support.emergency" | "team.manage" | "settings.edit" | "content.edit";
-const ROLE_PERMS: Record<PlatformRole, Permission[]> = {
-  owner: ["catalogue.edit", "applications.decide", "billing.manage", "tenants.control", "support.access", "support.emergency", "team.manage", "settings.edit", "content.edit"],
-  finance: ["billing.manage"],
-  support: ["support.access"],
-  reviewer: ["applications.decide"],
-  viewer: [],
-};
+export type Permission = PlatformPermission;
 export function roleCan(role: PlatformRole, perm: Permission): boolean {
-  return ROLE_PERMS[role].includes(perm);
+  return platformRoleCan(role, perm);
 }
 export const ROLE_LABEL: Record<PlatformRole, string> = { owner: "Owner", finance: "Finance", support: "Support", reviewer: "Reviewer", viewer: "Viewer" };
 

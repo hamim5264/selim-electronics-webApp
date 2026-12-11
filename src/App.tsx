@@ -4,10 +4,15 @@ import { ToastProvider } from "./ui/Toast";
 import { AuditCategory, AuditEntry, PlatformState, clearPlatformState, loadPlatformState, savePlatformState } from "./platform/platformState";
 import { BASE_PATH, DEFAULT_TENANT, RouteState, getAppPath, readRoute, setPageMetadata } from "./router/legacyRoute";
 import { GuestAppConfig } from "./marketing/brand";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Fragment, Suspense, lazy, useEffect, useState } from "react";
+import { apiOn } from "./api/config";
+import { ShopSessionProvider } from "./api/shopSession";
+import { PlatformSessionProvider } from "./api/platformSession";
+import { ConnectedSignInRoute, ConnectedSignupRoute, WithShopSignOut } from "./api/routes";
 
 // Code-split the three big surfaces so the marketing site stays light.
 const MerchantShell = lazy(() => import("./merchant/shell/MerchantShell"));
+const ConnectedShop = lazy(() => import("./merchant/shell/ConnectedShop"));
 const WorkspaceApp = lazy(() => import("./workspace/WorkspaceApp"));
 const StatementPage = lazy(() => import("./storefront/StatementPage"));
 const StorefrontApp = lazy(() => import("./storefront/StorefrontApp"));
@@ -25,6 +30,10 @@ function ScreenLoader() {
     </div>
   );
 }
+
+// API mode (VITE_API_MODULES): sessions restored from the refresh cookie; otherwise plain fragments.
+const ShopSession = apiOn("auth") ? ShopSessionProvider : Fragment;
+const PlatformSession = apiOn("platform") ? PlatformSessionProvider : Fragment;
 
 export default function App() {
   const [route, setRoute] = useState<RouteState>(() => readRoute());
@@ -114,6 +123,8 @@ export default function App() {
 
   return (
     <LocaleProvider>
+    <ShopSession>
+    <PlatformSession>
     <ToastProvider>
     <ConfirmProvider>
     <Suspense fallback={<ScreenLoader />}>
@@ -131,8 +142,10 @@ export default function App() {
         />
       )}
       {route.view === "public" && <PublicInfoPage page={route.publicPage} onBack={() => navigateTo("/")} onContinue={() => navigateTo("/signin")} />}
-      {route.view === "auth" && <TenantWorkspaceSignInV2 tenant={route.tenant} onSuccess={() => navigateTo(`/${route.tenant}/admin/dashboard`)} onBack={() => navigateTo("/")} onRegister={() => navigateTo("/signup")} />}
-      {route.view === "signup" && (
+      {route.view === "auth" && apiOn("auth") && <ConnectedSignInRoute tenant={route.tenant} navigate={navigateTo} />}
+      {route.view === "auth" && !apiOn("auth") && <TenantWorkspaceSignInV2 tenant={route.tenant} onSuccess={() => navigateTo(`/${route.tenant}/admin/dashboard`)} onBack={() => navigateTo("/")} onRegister={() => navigateTo("/signup")} />}
+      {route.view === "signup" && apiOn("auth") && <ConnectedSignupRoute navigate={navigateTo} />}
+      {route.view === "signup" && !apiOn("auth") && (
         <StartTrialPage
           onBack={() => navigateTo("/")}
           onContinue={(slug) => navigateTo(`/${slug}/login?pending=true`)}
@@ -152,7 +165,28 @@ export default function App() {
           }}
         />
       )}
-      {route.view === "app" && (
+      {route.view === "app" && apiOn("auth") && (
+        <ConnectedShop slug={route.tenant} onSignIn={() => navigateTo(`/${route.tenant}/login`)} onHome={() => navigateTo("/")} onOpen={slug => navigateTo(`/${slug}/admin/dashboard`)}>
+          {ctx => (
+            <WithShopSignOut>
+              {signOut => (
+                <MerchantShell
+                  key={ctx.tenant.id}
+                  remote={ctx}
+                  onSignOut={() => { void signOut().then(() => navigateTo(`/${route.tenant}/login`)); }}
+                  guestApp={guestApp}
+                  onGuestAppChange={setGuestApp}
+                  activeRoute={route.workspacePage}
+                  onNavigate={(id) => navigateTo(`/${route.tenant}/admin/${id}`)}
+                  tenant={route.tenant}
+                  platformContent={platformState.content}
+                />
+              )}
+            </WithShopSignOut>
+          )}
+        </ConnectedShop>
+      )}
+      {route.view === "app" && !apiOn("auth") && (
         <MerchantShell
           onSignOut={() => { setImpersonatingTenant(null); navigateTo("/"); }}
           guestApp={guestApp}
@@ -188,6 +222,8 @@ export default function App() {
     </Suspense>
     </ConfirmProvider>
     </ToastProvider>
+    </PlatformSession>
+    </ShopSession>
     </LocaleProvider>
   );
 }

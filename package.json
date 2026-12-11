@@ -3,13 +3,30 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "workspaces": [
+    "packages/*",
+    "backend"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "format": "oxfmt",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "dev:connected": "PORT=8444 VITE_API_MODULES=auth,platform vite --bypass-lock",
+    "dev:api": "npm run dev -w @devengine/backend",
+    "dev:worker": "npm run dev:worker -w @devengine/backend",
+    "test:api": "npm test -w @devengine/backend",
+    "typecheck:api": "npm run typecheck -w @devengine/backend",
+    "db:up": "docker compose -f infra/compose.dev.yaml up -d --wait",
+    "db:down": "docker compose -f infra/compose.dev.yaml down",
+    "db:migrate": "npm run db:migrate -w @devengine/backend",
+    "db:seed": "npm run db:seed -w @devengine/backend",
+    "db:reset": "npm run db:reset -w @devengine/backend",
+    "db:studio": "npm run db:studio -w @devengine/backend",
+    "db:check-rls": "npm run db:check-rls -w @devengine/backend",
+    "admin:create": "npm run admin:create -w @devengine/backend --"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",

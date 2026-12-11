@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { GuestAppConfig } from "../../marketing/brand";
 import type { PlatformContentState, PlatformTenant } from "../../platform/platformState";
+import type { ContextResponse } from "@devengine/contracts/context";
 import { EntitlementProvider, useEntitlement } from "../../entitlements";
 import { LifecycleBanner, UpgradeCard } from "../../entitlements/ui";
 import { useLocale } from "../../i18n";
@@ -55,11 +56,13 @@ type ShellProps = {
   platformContent?: PlatformContentState;
   impersonating?: boolean;
   onExitImpersonation?: () => void;
+  /** API mode: the shop's context from the server (plan, features, role). */
+  remote?: ContextResponse;
 };
 
 export default function MerchantShell(props: ShellProps) {
   return (
-    <EntitlementProvider tenantSlug={props.tenant}>
+    <EntitlementProvider tenantSlug={props.tenant} remote={props.remote}>
       <WithShop>
         <ShellInner {...props} />
       </WithShop>
@@ -89,7 +92,8 @@ function ComingSoon({ title, phase }: { title: string; phase: string }) {
   );
 }
 
-function ShellInner({ onSignOut, activeRoute, onNavigate, tenant, tenantRecord, platformContent, impersonating = false, onExitImpersonation }: ShellProps) {
+function ShellInner({ onSignOut, activeRoute, onNavigate, tenant, tenantRecord, platformContent, impersonating = false, onExitImpersonation, remote }: ShellProps) {
+  const connected = !!remote;
   const { t } = useLocale();
   const ent = useEntitlement();
   const roleCan = useRoleCan();
@@ -193,7 +197,12 @@ function ShellInner({ onSignOut, activeRoute, onNavigate, tenant, tenantRecord, 
           {onExitImpersonation && <button onClick={onExitImpersonation} className="rounded-lg bg-white px-3 py-1 text-[11px] font-bold text-black">← {t("shell.returnToAdmin")}</button>}
         </div>
       )}
-      <PlatformBanners />
+      {connected ? (
+        <div role="status" className="flex items-start gap-2 bg-neutral-100 px-4 py-2 text-[12px] text-neutral-700 sm:px-5">
+          <Icon name="globe" size={14} className="mt-0.5 shrink-0" />
+          <span><strong className="text-black">Connected to the server:</strong> sign-in, your plan and its features. Products, sales and other shop data are still saved only in this browser until the next backend steps connect them.</span>
+        </div>
+      ) : <PlatformBanners />}
       {offline && (
         <div role="status" className="flex items-center gap-2 bg-neutral-900 px-4 py-2 text-[12.5px] font-medium text-white sm:px-5">
           <Icon name="wifiOff" size={14} /> {t("shell.offline")}
@@ -234,7 +243,7 @@ function ShellInner({ onSignOut, activeRoute, onNavigate, tenant, tenantRecord, 
         onOpenDrawer={() => setDrawer(true)}
       />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white sm:rounded-l-[20px]">
-        <TopBar active={active} branchId={branchId} onBranch={setBranchId} onNavigate={navigate} onSignOut={onSignOut} onDemo={() => setDemo(true)} onSearch={openSearch} />
+        <TopBar active={active} branchId={branchId} onBranch={setBranchId} onNavigate={navigate} onSignOut={onSignOut} onDemo={connected ? undefined : () => setDemo(true)} onSearch={openSearch} />
         {banners}
         <main className="merchant-main flex min-h-0 flex-1 flex-col overflow-x-hidden bg-white">{renderPage()}</main>
         <BottomTabs isHidden={isHidden} active={active} onNavigate={navigate} onMore={() => setMore(true)} />

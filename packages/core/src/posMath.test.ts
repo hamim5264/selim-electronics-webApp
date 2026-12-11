@@ -1,6 +1,6 @@
 // docs/phase-C §8: posMath covers VAT-inclusive and exclusive prices, cart discount spread, rounding and SD.
 import { describe, expect, it } from "vitest";
-import { computeCart, landedPerUnit, parseScaleBarcode, quickCash, settle, spreadLargestRemainder, taxLine, weightedAvgCost } from "./posMath";
+import { computeCart, landedPerUnit, parseScaleBarcode, quickCash, settle, spreadLargestRemainder, taxLine, weightedAvgCost } from "./posMath.ts";
 
 describe("posMath", () => {
   it("VAT-inclusive: backs VAT out of the price", () => {

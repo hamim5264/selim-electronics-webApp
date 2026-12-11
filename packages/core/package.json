@@ -1,0 +1,10 @@
+{
+  "name": "@devengine/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Business rules shared by the web app, the backend and the storefront. Pure TypeScript: no React, no I/O.",
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  }
+}

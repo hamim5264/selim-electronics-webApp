@@ -8,15 +8,18 @@ import { PageHeader, StatusBadge } from "../../ui/Display";
 import { MoneyInput, Select, StickySaveBar, TextInput, Toggle } from "../../ui/Form";
 import { useConfirm } from "../../ui/Confirm";
 import { useToast } from "../../ui/Toast";
-import { saveSettings } from "../actions";
+import { W, connected, errorText, useWsDb } from "../wsData";
 import { Card, NoPermission, Tabs, Textarea, useCan, useWs } from "../kit";
 
 const TABS = [["general", "General"], ["lifecycle", "Lifecycle"], ["tax", "Tax"], ["gateways", "Payment gateways"], ["sms", "SMS"], ["couriers", "Couriers"], ["templates", "Templates"], ["security", "Security"], ["reservedSlugs", "Reserved slugs"], ["demo", "Demo data"]] as const;
 type Tab = (typeof TABS)[number][0];
+/** API mode: sections the server keeps. Gateways, SMS, couriers and templates arrive with H5/H8; demo data doesn't exist there. */
+const CONNECTED_TABS: Tab[] = ["general", "lifecycle", "tax", "security", "reservedSlugs"];
+const tabsShown = TABS.filter(([k]) => !connected || CONNECTED_TABS.includes(k));
 
 /** Local draft of one settings section with a sticky save bar. */
 function useDraft<K extends keyof PlatformSettings>(key: K) {
-  const saved = useMockDb(d => d.platform.settings[key]);
+  const saved = useWsDb(d => d.platform.settings[key]);
   const [draft, setDraft] = useState(saved);
   useEffect(() => setDraft(saved), [saved]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
@@ -28,11 +31,11 @@ const num = (v: string) => Math.max(0, Number(v.replace(/\D/g, "")) || 0);
 export default function Settings() {
   const { route, go } = useWs();
   const can = useCan();
-  const tab = (TABS.some(([k]) => k === route.id) ? route.id : "general") as Tab;
+  const tab = (tabsShown.some(([k]) => k === route.id) ? route.id : "general") as Tab;
   return (
     <div className="space-y-4 pb-20">
       <PageHeader eyebrow="Admin" title="Platform settings" />
-      <Tabs value={tab} onChange={v => go(`/settings/${v}`)} tabs={TABS.map(([value, label]) => ({ value, label }))} />
+      <Tabs value={tab} onChange={v => go(`/settings/${v}`)} tabs={tabsShown.map(([value, label]) => ({ value, label }))} />
       {!can("settings.edit") && <NoPermission what="change platform settings" />}
       <div className={can("settings.edit") ? "" : "pointer-events-none opacity-70"}>
         {tab === "demo" ? <DemoData /> : <Section tab={tab} />}
@@ -60,7 +63,7 @@ function Section({ tab }: { tab: Exclude<Tab, "demo"> }) {
 
 function Save<K extends keyof PlatformSettings>({ k, d }: { k: K; d: ReturnType<typeof useDraft<K>> }) {
   const toast = useToast();
-  return <StickySaveBar dirty={d.dirty} onDiscard={d.reset} onSave={() => { saveSettings(k, d.draft); toast("Settings saved"); }} />;
+  return <StickySaveBar dirty={d.dirty} onDiscard={d.reset} onSave={() => { W.saveSettings(k, d.draft).then(() => toast("Settings saved"), e => toast(errorText(e), "error")); }} />;
 }
 
 function General() {
@@ -191,7 +194,7 @@ function Security() {
   const d = useDraft("security");
   return (
     <Card title="Security" className="max-w-2xl">
-      <Toggle checked={d.draft.require2fa} onChange={v => d.setDraft({ ...d.draft, require2fa: v })} label="Require 2FA for platform staff" description="Authenticator app code at every sign-in" />
+      <Toggle checked={connected || d.draft.require2fa} disabled={connected} onChange={v => d.setDraft({ ...d.draft, require2fa: v })} label="Require 2FA for platform staff" description={connected ? "Always on: an authenticator app code at every sign-in" : "Authenticator app code at every sign-in"} />
       <div className="mt-3 grid gap-4 sm:grid-cols-2">
         <TextInput label="Session length (hours)" inputMode="numeric" value={String(d.draft.sessionHours)} onChange={e => d.setDraft({ ...d.draft, sessionHours: Math.max(1, num(e.target.value)) })} />
       </div>

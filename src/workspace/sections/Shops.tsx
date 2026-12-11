@@ -1,6 +1,7 @@
 // /workspace/shops: every shop with filters, selection and bulk actions.
 import { useMemo, useState } from "react";
-import { mockNow, useMockDb } from "../../data/mock/store";
+import { mockNow } from "../../data/mock/store";
+import { connected, useWsDb } from "../wsData";
 import type { LifecycleStatus } from "../../data/types";
 import { useLocale } from "../../i18n";
 import Avatar from "../../ui/Avatar";
@@ -15,7 +16,7 @@ import { ExportMenu, FilterSelect, HealthPill, SearchBox, relTime, useWs, VERTIC
 import { exportTables, tk, type ExportFormat } from "../export";
 
 export default function Shops() {
-  const db = useMockDb(d => d);
+  const db = useWsDb(d => d);
   const { money, date } = useLocale();
   const { go } = useWs();
   const toast = useToast();
@@ -51,10 +52,10 @@ export default function Shops() {
     return exportTables(format, `devengine-shops-${now.toISOString().slice(0, 10)}`, [{
       title: ids ? `Shops (${list.length} selected)` : "Shops",
       subtitle: filters ? `Filtered by ${filters}` : `All ${db.tenants.length} shops`,
-      summary: [["Shops", String(list.length)], ["MRR", tk(mrr, 0)], ["Paying", String(list.filter(r => r.mrr > 0).length)], ["Avg health", list.length ? String(Math.round(list.reduce((s, r) => s + r.health, 0) / list.length)) : "-"]],
+      summary: [["Shops", String(list.length)], ["MRR", tk(mrr, 0)], ["Paying", String(list.filter(r => r.mrr > 0).length)], ["Avg health", !connected && list.length ? String(Math.round(list.reduce((s, r) => s + r.health, 0) / list.length)) : "-"]],
       columns: [{ header: "Shop" }, { header: "Slug" }, { header: "Vertical" }, { header: "Plan" }, { header: "Status" }, { header: "MRR", money: true }, { header: "Health", align: "right" }, { header: "Branches", align: "right" }, { header: "District" }, { header: "Owner" }, { header: "Phone" }, { header: "Created" }],
-      rows: list.map(r => [r.t.name, r.t.slug, VERTICAL_LABEL[r.t.vertical] ?? r.t.vertical, r.plan?.nameEn, LIFECYCLE[r.t.status]?.label ?? r.t.status, r.mrr, r.health, r.t.branches.length, r.t.district, r.t.ownerName, r.t.ownerPhone, r.t.createdAt.slice(0, 10)]),
-      totals: ["Total", `${list.length} shops`, "", "", "", mrr, "", list.reduce((s, r) => s + r.t.branches.length, 0), "", "", "", ""],
+      rows: list.map(r => [r.t.name, r.t.slug, VERTICAL_LABEL[r.t.vertical] ?? r.t.vertical, r.plan?.nameEn, LIFECYCLE[r.t.status]?.label ?? r.t.status, r.mrr, connected ? "" : r.health, (r.t.branchCount ?? r.t.branches.length), r.t.district, r.t.ownerName, r.t.ownerPhone, r.t.createdAt.slice(0, 10)]),
+      totals: ["Total", `${list.length} shops`, "", "", "", mrr, "", list.reduce((s, r) => s + (r.t.branchCount ?? r.t.branches.length), 0), "", "", "", ""],
     }], { kicker: "Shops", now, landscape: true });
   };
 
@@ -68,14 +69,14 @@ export default function Shops() {
         <FilterSelect label="Plan" value={plan} onChange={setPlan} options={[{ value: "all", label: "All plans" }, ...db.plans.map(p => ({ value: p.id, label: p.nameEn }))]} />
         <FilterSelect label="Vertical" value={vertical} onChange={setVertical} options={[{ value: "all", label: "All verticals" }, ...Object.entries(VERTICAL_LABEL).map(([v, l]) => ({ value: v, label: l }))]} />
         <FilterSelect label="District" value={district} onChange={setDistrict} options={[{ value: "all", label: "All districts" }, ...districts.map(d => ({ value: d, label: d }))]} />
-        <FilterSelect label="Health" value={health} onChange={setHealth} options={[{ value: "all", label: "Any health" }, { value: "healthy", label: "Healthy (70+)" }, { value: "at_risk", label: "At risk (40–69)" }, { value: "critical", label: "Critical (<40)" }]} />
+        {!connected && <FilterSelect label="Health" value={health} onChange={setHealth} options={[{ value: "all", label: "Any health" }, { value: "healthy", label: "Healthy (70+)" }, { value: "at_risk", label: "At risk (40–69)" }, { value: "critical", label: "Critical (<40)" }]} />}
       </div>
 
       {selected.length > 0 && (
         <div className="sticky top-[84px] z-10 flex flex-wrap items-center gap-2 rounded-2xl bg-black px-4 py-2.5 text-white shadow-lg">
           <span className="text-[13px] font-semibold">{selected.length} selected</span>
           <span className="flex-1" />
-          <Button size="sm" variant="brand" icon="send" onClick={() => { sessionStorage.setItem("ws_announce_targets", JSON.stringify(selected)); go("/announcements/new"); }}>Send announcement</Button>
+          {!connected && <Button size="sm" variant="brand" icon="send" onClick={() => { sessionStorage.setItem("ws_announce_targets", JSON.stringify(selected)); go("/announcements/new"); }}>Send announcement</Button>}
           <ExportMenu size="sm" onExport={async f => { await exportRows(f, selected); toast(`Exported ${selected.length} shops (${f.toUpperCase()})`); }} />
           <button onClick={() => setSelected([])} className="px-2 text-[12.5px] font-semibold text-neutral-300 hover:text-white">Clear</button>
         </div>
@@ -85,7 +86,7 @@ export default function Shops() {
         rows={rows}
         rowKey={r => r.t.id}
         onRowClick={r => go(`/shops/${r.t.id}`)}
-        empty={<EmptyState icon="store" title="No shops match" body="Try clearing a filter." />}
+        empty={<EmptyState icon="store" title={db.tenants.length ? "No shops match" : "No shops yet"} body={db.tenants.length ? "Try clearing a filter." : "Approved applications appear here."} />}
         columns={[
           { key: "sel", header: "", width: "40px", render: r => <input type="checkbox" aria-label={`Select ${r.t.name}`} className="h-4 w-4 accent-black" checked={selected.includes(r.t.id)} onClick={e => e.stopPropagation()} onChange={() => toggle(r.t.id)} /> },
           { key: "shop", header: "Shop", render: r => (
@@ -98,8 +99,8 @@ export default function Shops() {
           { key: "p", header: "Plan", render: r => <span>{r.plan?.nameEn ?? "—"} <span className="text-neutral-400">v{r.pv?.version}</span>{r.t.pendingPlanVersionId && <span className="ml-1 text-[11px] text-cyan-700">→ change</span>}</span> },
           { key: "s", header: "Status", render: r => <StatusBadge tone={LIFECYCLE[r.t.status].tone}>{LIFECYCLE[r.t.status].label}</StatusBadge> },
           { key: "m", header: "MRR", align: "right", render: r => money(r.mrr, { decimals: 0 }) },
-          { key: "h", header: "Health", render: r => <HealthPill score={r.health} /> },
-          { key: "b", header: "Branches", hideMd: true, align: "right", render: r => r.t.branches.length },
+          ...(connected ? [] : [{ key: "h", header: "Health", render: (r: (typeof rows)[number]) => <HealthPill score={r.health} /> }]),
+          { key: "b", header: "Branches", hideMd: true, align: "right", render: r => (r.t.branchCount ?? r.t.branches.length) },
           { key: "a", header: "Last active", hideMd: true, render: r => r.t.lastActiveAt ? relTime(r.t.lastActiveAt, now) : "—" },
           { key: "c", header: "Created", hideMd: true, render: r => date(r.t.createdAt) },
         ]}
@@ -110,7 +111,7 @@ export default function Shops() {
             <div className="min-w-0 flex-1">
               <div className="flex items-start justify-between gap-2">
                 <div className="truncate font-semibold text-black">{r.t.name}</div>
-                <HealthPill score={r.health} />
+                {!connected && <HealthPill score={r.health} />}
               </div>
               <div className="text-[12.5px] text-neutral-500">{r.plan?.nameEn} · {money(r.mrr, { decimals: 0 })}/mo · {r.t.district}</div>
               <div className="mt-1.5"><StatusBadge tone={LIFECYCLE[r.t.status].tone}>{LIFECYCLE[r.t.status].label}</StatusBadge></div>

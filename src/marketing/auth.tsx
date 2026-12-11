@@ -114,7 +114,18 @@ export function RegistrationJourneyPreview() {
   return <div className="registration-journey" aria-label="Registration to POS workspace animation"><div className="registration-journey-top"><span>DEVENGINE POS</span><span>4× SETUP FLOW</span></div><div className="registration-journey-body" key={stage}>{stage === 0 && <><div className="registration-journey-kicker">STEP 01 · REGISTER</div><strong>Create your business</strong><div className="registration-journey-field"><span>Business name</span><b>Urban Mart</b></div><div className="registration-journey-field delay"><span>Workspace URL</span><b>/urban-mart</b></div></>}{stage === 1 && <><div className="registration-journey-kicker">STEP 02 · VERIFY</div><strong>Profile submitted</strong><div className="registration-journey-check"><span>Business profile</span><b>✓</b></div><div className="registration-journey-check"><span>Compliance review</span><b>✓</b></div><div className="registration-journey-check"><span>Account activation</span><b>Ready</b></div></>}{stage === 2 && <><div className="registration-journey-kicker">STEP 03 · OPERATE</div><strong>Welcome to your POS</strong><div className="registration-journey-stats"><span><b>৳ 42,700</b>Sales today</span><span><b>126</b>Items in stock</span></div><div className="registration-journey-ready">Workspace live <b>→</b></div></>}</div><div className="registration-journey-footer"><span>{stages[stage]}</span><div>{stages.map((item, index) => <i key={item} className={index === stage ? "active" : ""} />)}</div></div></div>;
 }
 
-export function TenantWorkspaceSignInV2({ tenant, onSuccess, onBack, onRegister }: { tenant: string; onSuccess: () => void; onBack: () => void; onRegister: () => void }) {
+export function TenantWorkspaceSignInV2({ tenant, onSuccess, onBack, onRegister, onSignIn, onForgot }: {
+  tenant: string;
+  onSuccess: () => void;
+  onBack: () => void;
+  onRegister: () => void;
+  /** API mode: real sign-in with phone or email; throws an Error with a message to show. */
+  onSignIn?: (identifier: string, password: string) => Promise<void>;
+  /** API mode: opens the SMS password reset. */
+  onForgot?: () => void;
+}) {
+  const connected = !!onSignIn;
+  const [busy, setBusy] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -126,8 +137,10 @@ export function TenantWorkspaceSignInV2({ tenant, onSuccess, onBack, onRegister 
   const initials = generic ? "DE" : businessName.split(" ").map(word => word[0]).join("").slice(0, 2).toUpperCase();
   const signIn = (event?: React.FormEvent) => {
     event?.preventDefault();
-    if (!email || !password) { setError("Enter your work email and password to continue."); return; }
-    onSuccess();
+    if (!email || !password) { setError(connected ? "Enter your phone number or email and your password." : "Enter your work email and password to continue."); return; }
+    if (!onSignIn) { onSuccess(); return; }
+    setBusy(true);
+    onSignIn(email, password).catch((e: unknown) => setError(e instanceof Error ? e.message : "Sign-in failed. Try again.")).finally(() => setBusy(false));
   };
   const fieldClass = "h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 text-[14px] text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-slate-950 focus:ring-4 focus:ring-slate-950/5";
   return (
@@ -156,14 +169,14 @@ export function TenantWorkspaceSignInV2({ tenant, onSuccess, onBack, onRegister 
                 {pending && <div className="mt-6 flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-[12.5px] leading-relaxed text-amber-900"><span className="mt-0.5 shrink-0"><Icon d={icons.clock} size={16} /></span><span><span className="font-bold">Registration under review.</span> Your business profile and verification documents are waiting for DevEngine POS Super Admin approval.</span></div>}
                 <form onSubmit={signIn} className="mt-7 space-y-4" noValidate>
                   <div>
-                    <label htmlFor="signin-email" className="mb-2 block text-[12.5px] font-semibold text-slate-700">Work email</label>
+                    <label htmlFor="signin-email" className="mb-2 block text-[12.5px] font-semibold text-slate-700">{connected ? "Phone number or email" : "Work email"}</label>
                     <div className="relative">
                       <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"><Icon d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M22 6l-10 7L2 6" size={17} /></span>
-                      <input id="signin-email" value={email} onChange={event => { setEmail(event.target.value); setError(""); }} type="email" autoComplete="email" placeholder="you@business.com" className={`${fieldClass} pr-4`} />
+                      <input id="signin-email" value={email} onChange={event => { setEmail(event.target.value); setError(""); }} type={connected ? "text" : "email"} autoComplete={connected ? "username" : "email"} placeholder={connected ? "01XXXXXXXXX or you@business.com" : "you@business.com"} className={`${fieldClass} pr-4`} />
                     </div>
                   </div>
                   <div>
-                    <div className="mb-2 flex items-center justify-between"><label htmlFor="signin-password" className="text-[12.5px] font-semibold text-slate-700">Password</label><button type="button" className="text-[12.5px] font-semibold text-slate-950 hover:underline">Forgot password?</button></div>
+                    <div className="mb-2 flex items-center justify-between"><label htmlFor="signin-password" className="text-[12.5px] font-semibold text-slate-700">Password</label><button type="button" onClick={onForgot ? event => { event.stopPropagation(); onForgot(); } : undefined} className="text-[12.5px] font-semibold text-slate-950 hover:underline">{onForgot ? "Forgot your password?" : "Forgot password?"}</button></div>
                     <div className="relative">
                       <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"><Icon d={icons.lock} size={17} /></span>
                       <input id="signin-password" value={password} onChange={event => { setPassword(event.target.value); setError(""); }} type={showPassword ? "text" : "password"} autoComplete="current-password" placeholder="••••••••" className={`${fieldClass} pr-12`} />
@@ -172,13 +185,15 @@ export function TenantWorkspaceSignInV2({ tenant, onSuccess, onBack, onRegister 
                   </div>
                   <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-slate-600"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} className="h-4 w-4 rounded border-slate-300 accent-slate-950" />Keep me signed in on this device</label>
                   {error && <div role="alert" className="flex items-center gap-2 rounded-xl bg-slate-100 px-3.5 py-2.5 text-[12.5px] font-medium text-slate-800"><Icon d={icons.alertCircle} size={15} />{error}</div>}
-                  <button type="submit" className="group flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 text-[14.5px] font-bold text-white shadow-lg shadow-slate-950/15 transition hover:bg-slate-800">Sign in to workspace <span className="transition-transform group-hover:translate-x-0.5" aria-hidden="true">→</span></button>
+                  <button type="submit" disabled={busy} className="group flex h-12 w-full disabled:opacity-60 items-center justify-center gap-2 rounded-xl bg-slate-950 text-[14.5px] font-bold text-white shadow-lg shadow-slate-950/15 transition hover:bg-slate-800">{busy ? "Signing in…" : <>Sign in to workspace <span className="transition-transform group-hover:translate-x-0.5" aria-hidden="true">→</span></>}</button>
                 </form>
+                {!connected && <>
                 <div className="my-6 flex items-center gap-3 text-[11.5px] font-medium text-slate-400 before:h-px before:flex-1 before:bg-slate-200 after:h-px after:flex-1 after:bg-slate-200">or</div>
                 <button type="button" onClick={onSuccess} className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white text-[14px] font-bold text-slate-800 transition hover:border-slate-950 hover:bg-slate-50">
                   <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" /><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" /><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z" /><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" /></svg>
                   Continue with Google
                 </button>
+                </>}
               </div>
               <div className="mt-6 flex items-start justify-center gap-2 px-4 text-center text-[12px] leading-relaxed text-slate-500"><span className="mt-0.5 shrink-0 text-slate-400"><Icon d={icons.shield} size={14} /></span>Workspace owners approve team access. Your data stays private to your business.</div>
             </div>

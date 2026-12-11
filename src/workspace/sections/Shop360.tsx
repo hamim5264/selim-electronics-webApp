@@ -20,12 +20,17 @@ import { Card, ExportMenu, HealthPill, KV, NoPermission, ReasonDialog, Tabs, Tex
 import { downloadInvoicePdf, exportTables, tk } from "../export";
 import { invoiceDoc, invoiceRegister, paymentsReport, periodRange } from "../reports";
 import { AuditList } from "./Audit";
+import { W, connected, errorText, useWsDb } from "../wsData";
+import { loadPlatformState } from "../connected/platformState";
 
 const TABS = [
   ["summary", "Summary"], ["plan", "Plan & add-ons"], ["overrides", "Overrides"], ["usage", "Usage"], ["billing", "Billing"],
   ["lifecycle", "Lifecycle"], ["staff", "Staff"], ["support", "Support access"], ["activity", "Activity"], ["notes", "Notes"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
+/** API mode: only the tabs whose data the server serves today (billing, staff, support, notes come later). */
+const CONNECTED_TABS: Tab[] = ["summary", "plan", "overrides", "usage", "lifecycle", "support", "activity"];
+const tabsFor = () => TABS.filter(([k]) => !connected || CONNECTED_TABS.includes(k));
 
 export function effectiveFor(t: Tenant, db: Pick<MockDb, "planVersions" | "addons"> & Partial<Pick<MockDb, "platform">>, now = mockNow()) {
   const pv = db.planVersions.find(v => v.id === t.planVersionId);
@@ -47,9 +52,9 @@ export function useTick(ms = 1000) {
 
 export default function Shop360() {
   const { route, go } = useWs();
-  const db = useMockDb(d => d);
+  const db = useWsDb(d => d);
   const t = db.tenants.find(x => x.id === route.id);
-  const tab = (TABS.some(([k]) => k === route.tab) ? route.tab : "summary") as Tab;
+  const tab = (tabsFor().some(([k]) => k === route.tab) ? route.tab : "summary") as Tab;
   if (!t) return <EmptyState icon="store" title="Shop not found" body="It may have been removed." action={<Button onClick={() => go("/shops")}>Back to shops</Button>} />;
   const pv = db.planVersions.find(v => v.id === t.planVersionId);
   const plan = db.plans.find(p => p.id === pv?.planId);
@@ -68,10 +73,10 @@ export default function Shop360() {
             </div>
           </div>
         </div>
-        <ShopQuickActions t={t} />
+        {!connected && <ShopQuickActions t={t} />}
       </div>
-      <Tabs value={tab} onChange={v => go(`/shops/${t.id}/${v}`)} tabs={TABS.map(([value, label]) => ({ value, label }))} />
-      {tab === "summary" && <Summary t={t} db={db} />}
+      <Tabs value={tab} onChange={v => go(`/shops/${t.id}/${v}`)} tabs={tabsFor().map(([value, label]) => ({ value, label }))} />
+      {tab === "summary" && (connected ? <ConnectedSummary t={t} db={db} /> : <Summary t={t} db={db} />)}
       {tab === "plan" && <PlanTab t={t} db={db} />}
       {tab === "overrides" && <Overrides t={t} />}
       {tab === "usage" && <Usage t={t} db={db} />}
@@ -148,6 +153,41 @@ function Summary({ t, db }: { t: Tenant; db: MockDb }) {
   );
 }
 
+/** API mode: only what the server knows today (no health score, billing or activity yet). */
+function ConnectedSummary({ t, db }: { t: Tenant; db: MockDb }) {
+  const { money, date } = useLocale();
+  const eff = effectiveFor(t, db);
+  const pv = db.planVersions.find(v => v.id === t.planVersionId);
+  return (
+    <div className="grid gap-4 lg:grid-cols-3">
+      <Card title="Subscription">
+        <KV k="Plan" v={`${db.plans.find(p => p.id === pv?.planId)?.nameEn ?? "—"} v${pv?.version ?? "?"}`} />
+        <KV k="List price" v={`${money(pv?.priceMonth ?? 0, { decimals: 0 })}/mo`} />
+        {t.trialEndsAt && t.status === "trialing" && <KV k="Trial ends" v={date(t.trialEndsAt)} />}
+        {t.currentPeriodEnd && <KV k="Renews" v={date(t.currentPeriodEnd)} />}
+        <KV k="Member since" v={date(t.createdAt)} />
+      </Card>
+      <Card title="Owner">
+        <KV k="Name" v={t.ownerName || "—"} />
+        <KV k="Phone" v={t.ownerPhone ? <a className="underline" href={`tel:${t.ownerPhone}`}>{t.ownerPhone}</a> : "—"} />
+        <KV k="District" v={t.district || "—"} />
+        <KV k="Branches" v={String(t.branchCount ?? 0)} />
+      </Card>
+      <Card title="Access">
+        <KV k="Features on" v={String(eff.features.size)} />
+        <KV k="Mode" v={eff.mode === "full" ? "Full" : eff.mode === "read_only" ? "Read-only" : "Locked"} />
+        <KV k="Live overrides" v={String(t.overrides.filter(o => !o.revokedAt && (!o.expiresAt || new Date(o.expiresAt) > new Date())).length)} />
+        <KV k="Add-ons" v={String(t.addons.length)} />
+      </Card>
+      <Card title="Key usage" className="lg:col-span-3">
+        <div className="grid gap-4 sm:grid-cols-2">
+          {(["limit.products", "limit.staff", "limit.branches", "limit.registers"] as LimitKey[]).map(k => <UsageRow key={k} k={k} used={t.usage[k] ?? 0} max={eff.limits[k]} />)}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
 function UsageRow({ k, used, max }: { k: LimitKey; used: number; max: number }) {
   const { num } = useLocale();
   return (
@@ -190,7 +230,7 @@ function PlanTab({ t, db }: { t: Tenant; db: MockDb }) {
                 </button>
               ))}
             </div>
-            {pr && timing === "now" && (
+            {pr && timing === "now" && !connected && (
               <div className="rounded-xl bg-neutral-50 p-3 text-[13px]">
                 <KV k={`Credit for ${pr.daysLeft} unused days`} v={`− ${money(pr.credit)}`} />
                 <KV k={`New plan for ${pr.daysLeft} days`} v={money(pr.charge)} />
@@ -203,9 +243,10 @@ function PlanTab({ t, db }: { t: Tenant; db: MockDb }) {
                 <ul className="mt-1 list-disc pl-5">{blockers.map(b => <li key={b.key}>{LIMITS[b.key].label}: {b.used} used, plan allows {b.limit}</li>)}</ul>
               </div>
             )}
-            <Button block disabled={!tv || blockers.length > 0} onClick={() => {
-              const err = A.changePlan(t.id, target, timing);
-              toast(err ?? (timing === "now" ? "Plan changed · owner notified (simulated)" : "Plan change scheduled for renewal"), err ? "error" : "success");
+            <Button block disabled={!tv || blockers.length > 0} onClick={async () => {
+              let err: string | null;
+              try { err = await W.changePlan(t.id, target, timing); } catch (e) { err = errorText(e); }
+              toast(err ?? (timing === "now" ? (connected ? "Plan changed" : "Plan changed · owner notified (simulated)") : "Plan change scheduled for renewal"), err ? "error" : "success");
             }}>{timing === "now" ? "Change plan now" : "Schedule change"}</Button>
           </div>
         )}
@@ -223,9 +264,9 @@ function PlanTab({ t, db }: { t: Tenant; db: MockDb }) {
                 </div>
                 {editable && allowed ? (
                   <div className="flex items-center rounded-xl border border-neutral-200">
-                    <button aria-label={`Fewer ${a.nameEn}`} disabled={qty === 0} onClick={() => A.setTenantAddon(t.id, a.id, qty - 1)} className="flex h-8 w-8 items-center justify-center disabled:opacity-30"><Icon name="minus" size={14} /></button>
+                    <button aria-label={`Fewer ${a.nameEn}`} disabled={qty === 0} onClick={() => W.setTenantAddon(t.id, a.id, qty - 1).catch(e => toast(errorText(e), "error"))} className="flex h-8 w-8 items-center justify-center disabled:opacity-30"><Icon name="minus" size={14} /></button>
                     <span className="w-7 text-center text-[13px] font-bold tabular-nums">{qty}</span>
-                    <button aria-label={`More ${a.nameEn}`} disabled={qty >= a.maxQty} onClick={() => A.setTenantAddon(t.id, a.id, qty + 1)} className="flex h-8 w-8 items-center justify-center disabled:opacity-30"><Icon name="plus" size={14} /></button>
+                    <button aria-label={`More ${a.nameEn}`} disabled={qty >= a.maxQty} onClick={() => W.setTenantAddon(t.id, a.id, qty + 1).catch(e => toast(errorText(e), "error"))} className="flex h-8 w-8 items-center justify-center disabled:opacity-30"><Icon name="plus" size={14} /></button>
                   </div>
                 ) : <span className="text-[13px] font-bold tabular-nums">{qty || "—"}</span>}
               </li>
@@ -280,9 +321,11 @@ function Overrides({ t }: { t: Tenant }) {
             )}
             <Select label="Expires" value={exp} onChange={setExp} options={EXPIRY.map(e => ({ value: e.value, label: e.label }))} />
             <Textarea label="Reason" value={reason} onChange={setReason} placeholder="e.g. Eid campaign trial agreed on call with owner" hint={`${reason.trim().length}/10 characters minimum`} />
-            <Button block disabled={!ok} onClick={() => {
+            <Button block disabled={!ok} onClick={async () => {
               const ms = EXPIRY.find(e => e.value === exp)!.ms;
-              A.addOverride(t.id, { kind, key: kind === "feature" ? fkey : lkey, value: kind === "feature" ? fval : Number(lval), reason: reason.trim(), expiresAt: ms ? new Date(mockNow().getTime() + ms).toISOString() : null });
+              try {
+                await W.addOverride(t.id, { kind, key: kind === "feature" ? fkey : lkey, value: kind === "feature" ? fval : Number(lval), reason: reason.trim(), expiresAt: ms ? new Date((connected ? Date.now() : mockNow().getTime()) + ms).toISOString() : null });
+              } catch (e) { toast(errorText(e), "error"); return; }
               setReason("");
               toast("Override added · applies immediately");
             }}>Add override</Button>
@@ -308,7 +351,7 @@ function Overrides({ t }: { t: Tenant }) {
                       {o.createdBy} · {date(o.createdAt)} · {o.revokedAt ? "revoked" : o.expiresAt ? (isLive ? `expires in ${duration((new Date(o.expiresAt).getTime() - now.getTime()) / 60000)}` : "expired") : "no expiry"}
                     </div>
                   </div>
-                  {isLive && can("tenants.control") && <Button size="sm" variant="ghost" onClick={() => { A.revokeOverride(t.id, o.id); toast("Override revoked"); }}>Revoke</Button>}
+                  {isLive && can("tenants.control") && <Button size="sm" variant="ghost" onClick={() => W.revokeOverride(t.id, o.id).then(() => toast("Override revoked"), e => toast(errorText(e), "error"))}>Revoke</Button>}
                 </li>
               );
             })}
@@ -328,12 +371,12 @@ function Spark({ seed, end }: { seed: number; end: number }) {
 function Usage({ t, db }: { t: Tenant; db: MockDb }) {
   const eff = effectiveFor(t, db);
   return (
-    <Card title="Usage against limits" subtitle="Effective limits = plan + add-ons + overrides · 30-day trend">
+    <Card title="Usage against limits" subtitle={`Effective limits = plan + add-ons + overrides${connected ? "" : " · 30-day trend"}`}>
       <div className="grid gap-x-8 gap-y-5 md:grid-cols-2">
         {LIMIT_KEYS.map((k, i) => (
           <div key={k} className="flex items-end gap-4">
             <div className="flex-1"><UsageRow k={k} used={t.usage[k] ?? 0} max={eff.limits[k]} /></div>
-            <Spark seed={i + t.name.length} end={t.usage[k] ?? 0} />
+            {!connected && <Spark seed={i + t.name.length} end={t.usage[k] ?? 0} />}
           </div>
         ))}
       </div>
@@ -483,8 +526,8 @@ function Lifecycle({ t, db }: { t: Tenant; db: MockDb }) {
         danger={to === "suspended" || to === "closed"}
         title={to ? `${TRANSITION_VERB[to] ?? to}: ${t.name}` : ""}
         confirmLabel={to ? TRANSITION_VERB[to] ?? "Confirm" : ""}
-        body={to ? `${LIFECYCLE[t.status].label} → ${LIFECYCLE[to].label}. The owner is told by SMS (simulated).` : ""}
-        onConfirm={r => { if (to) { A.transitionTenant(t.id, to, r); toast(`${t.name} is now ${LIFECYCLE[to].label.toLowerCase()}`); } }}
+        body={to ? `${LIFECYCLE[t.status].label} → ${LIFECYCLE[to].label}.${connected ? "" : " The owner is told by SMS (simulated)."}` : ""}
+        onConfirm={r => { if (to) { const next = to; W.transitionTenant(t.id, next, r).then(() => toast(`${t.name} is now ${LIFECYCLE[next].label.toLowerCase()}`), e => toast(errorText(e), "error")); } }}
       />
     </div>
   );
@@ -525,7 +568,15 @@ function SupportAccess({ t, db }: { t: Tenant; db: MockDb }) {
   const waiting = sessions.find(s => s.status === "requested");
   const now = mockNow();
   const left = active?.endsAt ? (new Date(active.endsAt).getTime() - now.getTime()) / 60000 : 0;
+  // API mode: staffId carries the staff member's name (the server stores it with the session)
   const member = (id: string) => db.platform.members.find(m => m.id === id)?.name ?? id;
+  // API mode: while the owner hasn't answered, look again every 10 seconds
+  useEffect(() => {
+    if (!connected || !waiting) return;
+    const t = window.setInterval(() => { void loadPlatformState(); }, 10_000);
+    return () => window.clearInterval(t);
+  }, [waiting]);
+  const run = (p: Promise<void>, ok: string, tone?: "error") => p.then(() => toast(ok, tone), e => toast(errorText(e), "error"));
   const leftLabel = useMemo(() => `${Math.floor(left)}:${String(Math.floor((left % 1) * 60)).padStart(2, "0")}`, [left]);
 
   return (
@@ -539,14 +590,16 @@ function SupportAccess({ t, db }: { t: Tenant; db: MockDb }) {
               <div className="text-[12.5px]">left · opened by {member(active.staffId)}</div>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button variant="brand" icon="eye" onClick={() => openShopAdmin(t.slug)}>Open shop admin</Button>
-              <Button variant="secondary" onClick={() => { A.endSupportSession(active.id); toast("Session ended"); }}>End session</Button>
+              {!connected && <Button variant="brand" icon="eye" onClick={() => openShopAdmin(t.slug)}>Open shop admin</Button>}
+              <Button variant="secondary" onClick={() => run(W.endSupport(active.id), "Session ended")}>End session</Button>
             </div>
+            {connected && <p className="text-[12px] text-neutral-500">Every screen you open in the shop is written to its activity log. Opening the shop's screens from here arrives with the shop modules (H2).</p>}
           </div>
         ) : waiting ? (
           <div className="flex items-center gap-3 rounded-xl bg-amber-50 p-4 text-[13px] text-amber-900">
             <span className="h-5 w-5 animate-spin rounded-full border-2 border-amber-600 border-t-transparent" />
-            Waiting for {t.ownerName} to approve in the app…
+            <span className="flex-1">Waiting for {t.ownerName} to approve in the app…</span>
+            {connected && <Button size="sm" variant="secondary" onClick={() => run(W.endSupport(waiting.id), "Request withdrawn")}>Withdraw</Button>}
           </div>
         ) : can("support.access") ? (
           <div className="space-y-2">
@@ -567,12 +620,13 @@ function SupportAccess({ t, db }: { t: Tenant; db: MockDb }) {
           ))}
         </ul>
       </Card>
-      <ReasonDialog open={ask} onClose={() => setAsk(false)} title="Request support access" confirmLabel="Send request" body={`${t.ownerName} gets an approval prompt in the app and by SMS. (Demo: the owner approves after 3 seconds.)`} onConfirm={r => {
+      <ReasonDialog open={ask} onClose={() => setAsk(false)} title="Request support access" confirmLabel="Send request" body={connected ? `${t.ownerName} sees the request when they open their shop, and decides.` : `${t.ownerName} gets an approval prompt in the app and by SMS. (Demo: the owner approves after 3 seconds.)`} onConfirm={r => {
+        if (connected) { void run(W.requestSupport(t.id, r), "Request sent to owner"); return; }
         const id = A.requestSupportAccess(t.id, r);
         toast("Request sent to owner");
         setTimeout(() => { A.respondSupportAccess(id, true, `${t.ownerName} (owner)`); toast(`${t.ownerName} approved access for 60 minutes`); }, 3000);
       }} />
-      <ReasonDialog open={emergency} onClose={() => setEmergency(false)} danger minLength={20} title="Emergency access" confirmLabel="Open without consent" body={<>Use only when the owner cannot respond and the shop is at risk. <b>{me.name}</b> is recorded, the owner is told immediately, and the entry is flagged in the audit log.</>} onConfirm={r => { A.emergencyAccess(t.id, r); toast("Emergency session opened · owner notified", "error"); }} />
+      <ReasonDialog open={emergency} onClose={() => setEmergency(false)} danger minLength={20} title="Emergency access" confirmLabel="Open without consent" body={<>Use only when the owner cannot respond and the shop is at risk. <b>{me.name}</b> is recorded, the owner is told immediately, and the entry is flagged in the audit log.</>} onConfirm={r => { void run(W.requestSupport(t.id, r, true), "Emergency session opened · owner notified", "error"); }} />
     </div>
   );
 }

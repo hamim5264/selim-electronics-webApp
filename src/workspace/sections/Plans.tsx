@@ -1,6 +1,5 @@
 // /workspace/plans, /plans/:id (builder) and /plans/compare (doc §3.2, rules §5.1).
 import { useEffect, useMemo, useState } from "react";
-import { useMockDb } from "../../data/mock/store";
 import type { Plan, PlanVersion } from "../../data/types";
 import { FEATURES, FEATURE_GROUPS, FEATURE_KEYS, LIMITS, LIMIT_KEYS, UNLIMITED, type FeatureKey, type LimitKey } from "../../entitlements";
 import { useLocale } from "../../i18n";
@@ -10,7 +9,8 @@ import { MoneyInput, Select, TextInput, Toggle } from "../../ui/Form";
 import Icon from "../../ui/Icon";
 import { Dialog } from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
-import { archivePlan, createPlan, savePlan, type MigrationMode, type PlanDraft } from "../actions";
+import type { MigrationMode, PlanDraft } from "../actions";
+import { W, errorText, useWsDb } from "../wsData";
 import { latestVersion, overLimitShops, tenantMrr } from "../logic";
 import { Card, NoPermission, useCan, useWs } from "../kit";
 
@@ -24,7 +24,7 @@ export default function Plans() {
 }
 
 function PlansList() {
-  const db = useMockDb(d => d);
+  const db = useWsDb(d => d);
   const { money } = useLocale();
   const { go } = useWs();
   const can = useCan();
@@ -35,7 +35,7 @@ function PlansList() {
     <div className="space-y-4">
       <PageHeader eyebrow="Sell" title="Plans" subtitle="Each save creates a new version. Shops stay on their version until migrated." actions={<>
         <Button variant="secondary" icon="layers" onClick={() => go("/plans/compare")}>Compare</Button>
-        {can("catalogue.edit") && <Button icon="plus" onClick={() => { const id = createPlan(); go(`/plans/${id}`); }}>New plan</Button>}
+        {can("catalogue.edit") && <Button icon="plus" onClick={() => W.createPlan().then(id => go(`/plans/${id}`), e => toast(errorText(e), "error"))}>New plan</Button>}
       </>} />
       <label className="inline-flex items-center gap-2 text-[13px] text-neutral-600"><input type="checkbox" className="accent-black" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} /> Show archived</label>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -66,8 +66,8 @@ function PlansList() {
               <div className="mt-4 flex flex-wrap gap-2 pt-1">
                 <Button size="sm" className="flex-1" onClick={() => go(`/plans/${p.id}`)}>{can("catalogue.edit") ? "Edit" : "View"}</Button>
                 {can("catalogue.edit") && <>
-                  <Button size="sm" variant="secondary" onClick={() => { const id = createPlan(p.id); toast(`Duplicated ${p.nameEn}`); go(`/plans/${id}`); }}>Duplicate</Button>
-                  <Button size="sm" variant="ghost" onClick={() => { archivePlan(p.id, !p.archivedAt); toast(p.archivedAt ? "Plan restored" : `${p.nameEn} archived · ${subs.length} shops keep it`); }}>{p.archivedAt ? "Restore" : "Archive"}</Button>
+                  <Button size="sm" variant="secondary" onClick={() => W.createPlan(p.id).then(id => { toast(`Duplicated ${p.nameEn}`); go(`/plans/${id}`); }, e => toast(errorText(e), "error"))}>Duplicate</Button>
+                  <Button size="sm" variant="ghost" onClick={() => W.archivePlan(p.id, !p.archivedAt).then(() => toast(p.archivedAt ? "Plan restored" : `${p.nameEn} archived · ${subs.length} shops keep it`), e => toast(errorText(e), "error"))}>{p.archivedAt ? "Restore" : "Archive"}</Button>
                 </>}
               </div>
             </article>
@@ -80,7 +80,7 @@ function PlansList() {
 
 // ── builder ─────────────────────────────────────────────────────────────────────
 function PlanBuilder({ planId }: { planId: string }) {
-  const db = useMockDb(d => d);
+  const db = useWsDb(d => d);
   const { money } = useLocale();
   const { go } = useWs();
   const can = useCan();
@@ -201,8 +201,9 @@ function PlanBuilder({ planId }: { planId: string }) {
         <div className="min-w-0 flex-1 text-[12.5px]"><b className="text-[15px]">{draft.priceMonth ? money(draft.priceMonth, { decimals: 0 }) : "Free"}</b> · {draft.features.length} features · {subscribers.length} shops</div>
         {editable && <Button disabled={!dirty} onClick={() => setSaveOpen(true)}>Save</Button>}
       </div>
-      <SaveDialog open={saveOpen} onClose={() => setSaveOpen(false)} subscribers={subscribers.length} over={over.length} onSave={mode => {
-        const r = savePlan(planId, meta, draft, mode, rules);
+      <SaveDialog open={saveOpen} onClose={() => setSaveOpen(false)} subscribers={subscribers.length} over={over.length} onSave={async mode => {
+        let r: Awaited<ReturnType<typeof W.savePlan>>;
+        try { r = await W.savePlan(planId, meta, draft, mode, rules); } catch (e) { toast(errorText(e), "error"); return; }
         setSaveOpen(false);
         toast(`Saved v${r.version}${mode === "grandfather" ? " · existing shops kept their version" : ` · ${r.moved} shops ${mode === "migrate_now" ? "moved" : "move at renewal"}`}${r.skipped ? ` · ${r.skipped} skipped (over limits)` : ""}`);
       }} />
@@ -233,7 +234,7 @@ function SaveDialog({ open, onClose, subscribers, over, onSave }: { open: boolea
 
 // ── compare ─────────────────────────────────────────────────────────────────────
 function PlanCompare() {
-  const db = useMockDb(d => d);
+  const db = useWsDb(d => d);
   const { money } = useLocale();
   const { go } = useWs();
   const [view, setView] = useState<"table" | "cards">("table");

@@ -2,6 +2,7 @@
 
 > Depends on: phases A to G (a feature-complete UI on the mock data layer).
 > Read first: [00-architecture.md](00-architecture.md), plus the "Backend design" section (§6) of every phase file. Those sections list the tables, endpoints and jobs each module needs. This file says **which stack builds them, how the pieces fit, in what order to connect them, and how to launch**.
+> **Progress and the working handbook live in [`backend/`](../backend/README.md)** (rules, memory/handoff log, plan with pinned versions, one file per step H0–H10). This file stays the design reference.
 > Decision: [ADR-005](00-architecture.md#14-decision-records) (11 Dec 2026) replaces the earlier Cloudflare Workers + Supabase plan with NestJS + PostgreSQL + Prisma on a VPS. Where an older phase document mentions Supabase Auth, RPCs, pgTAP or the "Worker", read it through the mapping in §16.
 
 ---
@@ -24,12 +25,12 @@ The GitHub Pages demo keeps running on mock data (`VITE_DATA_SOURCE=mock`) for s
 
 | Layer | Choice | Why |
 |---|---|---|
-| Runtime | **Node.js 24 LTS**, TypeScript (strict) everywhere | One language across admin, API and storefront; shared types and business rules |
-| API | **NestJS 11** (Express adapter), REST under `/api/v1` | Modules map one-to-one onto our ~20 business areas; guards and interceptors fit our auth → tenant → entitlement → permission pipeline; easy to hire for |
+| Runtime | **Node.js 26 LTS**, TypeScript (strict) everywhere | One language across admin, API and storefront; shared types and business rules |
+| API | **NestJS 12** (Express adapter), REST under `/api/v1` | Modules map one-to-one onto our ~20 business areas; guards and interceptors fit our auth → tenant → entitlement → permission pipeline; easy to hire for |
 | Validation and contracts | **Zod** schemas in `packages/contracts`, used by NestJS (`nestjs-zod`) and the web app; OpenAPI generated from them | One schema checks input on both sides; OpenAPI gives the Flutter app a generated Dart client |
-| Database | **PostgreSQL 17** | Transactions for money, exact `bigint` sums, RLS for tenant isolation, built-in full-text search |
-| ORM and migrations | **Prisma** (current major) | Fast to learn for a mixed team, typed client, migration history, Prisma Studio. RLS is handled once in a shared wrapper (§5). Raw SQL (`$queryRaw` with typed results) is allowed for reports and locking |
-| Cache, queues, rate limits | **Redis 7** + **BullMQ** | Background jobs with retries and schedules; throttling counters; pub/sub for live updates |
+| Database | **PostgreSQL 18** | Transactions for money, exact `bigint` sums, RLS for tenant isolation, built-in full-text search |
+| ORM and migrations | **Prisma 7** | Fast to learn for a mixed team, typed client, migration history, Prisma Studio. RLS is handled once in a shared wrapper (§5). Raw SQL (`$queryRaw` with typed results) is allowed for reports and locking |
+| Cache, queues, rate limits | **Redis 8** + **BullMQ** | Background jobs with retries and schedules; throttling counters; pub/sub for live updates |
 | Live updates | **Server-Sent Events** (SSE) from NestJS, fanned out through Redis pub/sub | Order inbox, notifications and POS sync status are one-way pushes; SSE is simpler than WebSockets and works in Flutter |
 | Admin and Super Admin app | **Existing React 19 + Vite SPA** (this repo), plus **TanStack Query** for server data and **Dexie** (IndexedDB) for the offline POS | Already built and tested; no SEO needed behind a login; a SPA suits offline POS |
 | Public storefront | **Next.js** (App Router), reusing the existing storefront React components | Server-rendered pages give Google ranking and Facebook/WhatsApp link previews, which matter most for F-commerce sellers |
@@ -69,8 +70,8 @@ The GitHub Pages demo keeps running on mock data (`VITE_DATA_SOURCE=mock`) for s
                         │ api ×2      NestJS HTTP + SSE
                         │ worker      NestJS + BullMQ processors and schedules
                         │ storefront  Next.js server
-                        │ postgres    17, private network only, WAL archived to R2
-                        │ redis       7, private network only, AOF on
+                        │ postgres    18, private network only, WAL archived to R2
+                        │ redis       8, private network only, AOF on
                         └──────────────────────────┘
    Outside: SSLCommerz · bKash · Nagad · couriers (Steadfast, Pathao, RedX, eCourier, Paperfly)
             · SMS aggregator · FCM · email · Sentry · uptime monitor
@@ -85,31 +86,30 @@ The GitHub Pages demo keeps running on mock data (`VITE_DATA_SOURCE=mock`) for s
 
 ## 4. Repository layout (npm workspaces monorepo)
 
-The current app moves into `apps/web` in step H0. `npm run dev` at the root keeps starting it.
+**Updated 11 Dec 2026:** the web app **stays at the repository root** (Figma Make expects `src/` there, and the Pages deploy keeps working); the backend lives in a separate top-level **`backend/`** folder. Where this document says `apps/api`, read `backend/`; `apps/storefront` is `storefront/`. Exact versions and the full tree: [backend/PLAN.md](../backend/PLAN.md).
 
 ```
-apps/
-  web/                 the existing React + Vite app (admin, Super Admin, marketing, prototype storefront)
-  api/                 NestJS
-    src/main.ts
-    src/app.module.ts
-    src/common/        guards, interceptors, filters, decorators, CLS (request context), pagination, errors
-    src/db/            PrismaService, TenantDb (§5.3), PlatformDb, raw-SQL helpers, locking helpers
-    src/modules/       one folder per area: auth, platform, tenants, billing, catalogue, stock, purchases,
-                       sales, cash, khata, suppliers, promotions, giftcards, loyalty, expenses, orders,
-                       delivery, storefront, settings, team, hr, notifications, sms, files, reports, vat,
-                       search, exports, webhooks, realtime
-                       (each: *.module.ts, *.controller.ts, *.service.ts, *.repo.ts, dto via contracts, *.spec.ts)
-    src/adapters/      payments/{sslcommerz,bkash,nagad}  couriers/{steadfast,pathao,redx,ecourier,paperfly}
-                       sms/{provider}  email/  push/fcm  storage/r2
-    src/jobs/          BullMQ processors and schedules (run by the worker entry point)
-    src/worker.ts      worker entry point (same code base, no HTTP routes)
-    prisma/
-      schema.prisma
-      migrations/      Prisma migrations + hand-written SQL for RLS, grants, triggers, functions
-      seed.ts          demo tenants (same as the mock seed) for dev and staging
-    test/              integration, isolation and concurrency suites (Testcontainers)
-  storefront/          Next.js (added in step H6)
+(root)                 the existing React + Vite app (admin, Super Admin, marketing, prototype storefront)
+backend/               NestJS (handbook: README, AGENTS, MEMORY, PLAN, docs/phases/)
+  src/main.ts
+  src/app.module.ts
+  src/common/        guards, interceptors, filters, decorators, CLS (request context), pagination, errors
+  src/db/            PrismaService, TenantDb (§5.3), PlatformDb, raw-SQL helpers, locking helpers
+  src/modules/       one folder per area: auth, platform, tenants, billing, catalogue, stock, purchases,
+                     sales, cash, khata, suppliers, promotions, giftcards, loyalty, expenses, orders,
+                     delivery, storefront, settings, team, hr, notifications, sms, files, reports, vat,
+                     search, exports, webhooks, realtime
+                     (each: *.module.ts, *.controller.ts, *.service.ts, *.repo.ts, dto via contracts, *.spec.ts)
+  src/adapters/      payments/{sslcommerz,bkash,nagad}  couriers/{steadfast,pathao,redx,ecourier,paperfly}
+                     sms/{provider}  email/  push/fcm  storage/r2
+  src/jobs/          BullMQ processors and schedules (run by the worker entry point)
+  src/worker.ts      worker entry point (same code base, no HTTP routes)
+  prisma/
+    schema.prisma
+    migrations/      Prisma migrations + hand-written SQL for RLS, grants, triggers, functions
+    seed.ts          demo tenants (same as the mock seed) for dev and staging
+  test/              integration, isolation and concurrency suites (Testcontainers)
+storefront/            Next.js (added in step H6)
 packages/
   core/                pure business rules shared by web, storefront and api (no React, no I/O)
   contracts/           Zod request/response schemas, error codes, permission and feature keys
@@ -119,7 +119,7 @@ infra/
   caddy/Caddyfile
   backup/              WAL-G config, nightly dump script, restore script
   scripts/             deploy.sh, migrate.sh, healthcheck.sh
-docs/runbooks/         one file per incident type (§14.5)
+backend/docs/runbooks/ one file per incident type (§14.5)
 .github/workflows/     ci.yml, deploy-staging.yml, deploy-prod.yml
 ```
 
@@ -171,7 +171,7 @@ Postgres skips RLS for table owners and superusers. That is why the app **never*
 2. Services never import `PrismaClient`. They call `TenantDb`:
 
    ```ts
-   // apps/api/src/db/tenant-db.ts
+   // backend/src/db/tenant-db.ts
    async run<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>, opts?: { isolation?: Prisma.TransactionIsolationLevel }) {
      const { tenantId, userId } = this.cls.get();          // throws if missing
      return this.prisma.$transaction(async tx => {
@@ -200,7 +200,7 @@ Postgres skips RLS for table owners and superusers. That is why the app **never*
 
 ### 5.4 Guard rails
 
-- ESLint rule: `PrismaClient` and `prisma.` may be imported only inside `apps/api/src/db/`.
+- ESLint rule: `PrismaClient` and `prisma.` may be imported only inside `backend/src/db/`.
 - A CI check fails the build if any table with a `tenant_id` column lacks `relrowsecurity` **and** `relforcerowsecurity`, or lacks the policy.
 - **Isolation test suite:** it seeds two shops, then for **every** table tries to read, insert, update and delete shop B's rows while acting as shop A, and expects zero rows or an error. It runs in CI on every pull request.
 - `$queryRawUnsafe` is banned. Use `$queryRaw` with tagged templates.
@@ -421,7 +421,7 @@ Each step follows the same pattern:
 
 | Step | Area | Main work | Exit criteria |
 |---|---|---|---|
-| **H0** | Foundation | Monorepo (`apps/web`, `apps/api`, `packages/core`, `packages/contracts`); move pure logic into `core` with its tests; NestJS skeleton (CLS, guards, error filter, health, Sentry, logging); Prisma + `TenantDb`; DB roles; Docker Compose for dev; CI; **staging VPS** with Caddy, Cloudflare, backups and monitoring | `npm run dev` still starts the web app; CI green; staging answers `/health` over HTTPS; a backup of the empty DB restores |
+| **H0** | Foundation | npm workspaces (web at the root, `backend/`, `packages/core`, `packages/contracts`); move pure logic into `core` with its tests; NestJS skeleton (CLS, guards, error filter, health, Sentry, logging); Prisma + `TenantDb`; DB roles; Docker Compose for dev; CI; **staging VPS** with Caddy, Cloudflare, backups and monitoring | `npm run dev` still starts the web app; CI green; staging answers `/health` over HTTPS; a backup of the empty DB restores |
 | **H1** | Identity and platform | users, auth (password, OTP, refresh, PIN, devices), platform users + 2FA, tenants, branches, registers, members, roles, plans, plan versions, add-ons, overrides, feature pause, applications → approval → trial, audit log, Super Admin screens on API | Sign-up → approve → owner signs in → `/t/:slug/context` returns entitlements; isolation suite passes; Super Admin works on real data |
 | **H2** | Catalogue and stock | categories, brands, units, products, variants, price lists, stock levels and movements, serials, batches, purchases (POs, GRN), transfers, counts, adjustments, labels, CSV import, R2 uploads | Stock always equals the sum of movements; product images upload and show through `cdn.` |
 | **H3** | Sales and POS | sales, returns, exchanges, voids, receipts, doc sequences, register sessions and cash, **offline outbox** | The last-unit concurrency test passes; an offline sale syncs once even after 3 retries; the Z-report matches fixtures |
@@ -479,7 +479,7 @@ GitHub Actions: tests → build images (`api`, `worker`, `storefront`, `web` sta
 
 Sentry (errors and slow transactions, tagged with tenant ID and request ID, no personal data); uptime checks on `app.`, `api.`, a storefront and `/health` every minute; alerts for disk over 75 %, memory over 85 %, a queue with more than 100 waiting jobs or any dead-letter job, payment validation failures, webhook failure rate over 5 %, backup age over 26 hours, and ledger drift. A public status page (a promise in the plans).
 
-### 14.5 Runbooks (`docs/runbooks/`)
+### 14.5 Runbooks (`backend/docs/runbooks/`)
 
 Gateway outage · courier outage · SMS outage · stuck queue · disk full · database restore · server lost (rebuild from scratch) · tenant data export and deletion · security incident · pausing a feature for every shop (Super Admin → Catalogue → Pause).
 
@@ -583,4 +583,4 @@ The `localStorage` demo data is not migrated. Real shops start fresh through sig
 
 ## 20. Status
 
-Planning only (11 Dec 2026). Nothing in this phase is built yet. The next step is **H0**, after the domain name and Hostinger region are chosen.
+Tracked in [backend/PLAN.md §5](../backend/PLAN.md#5-steps-and-status) and [backend/MEMORY.md](../backend/MEMORY.md). 11 Dec 2026: **H0 done locally** (workspaces, shared packages, NestJS API + worker, Prisma with forced RLS, isolation suite, CI workflow). Next: H1. Owner's decision: build and test everything locally first; staging, production, domain and backups move to H10.

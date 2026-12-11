@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { can, resolveEntitlements, usageState, within } from "./resolver";
+import { can, resolveEntitlements, usageState, within } from "./resolver.ts";
 
 const plan = {
   features: ["pos.core", "khata.core"] as const,

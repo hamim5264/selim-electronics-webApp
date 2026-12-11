@@ -6,7 +6,7 @@ DevEngine POS is a multi-tenant SaaS retail platform for Bangladesh, owned by De
 
 - A **React + Vite + Tailwind CSS web app** in this repository: marketing site, shop admin with POS, Super Admin console and per-shop storefronts.
 - A future **Flutter app**: for shops and cashiers first, for customers later.
-- One secure shared backend (NestJS + PostgreSQL + Prisma + Redis on a VPS), planned for phase H. See [docs/phase-H-backend-go-live.md](docs/phase-H-backend-go-live.md).
+- One secure shared backend (NestJS + PostgreSQL + Prisma + Redis on a VPS), planned for phase H. See [docs/phase-H-backend-go-live.md](docs/phase-H-backend-go-live.md) for the design and [backend/](backend/README.md) for the working handbook and progress.
 
 > **This is a UI prototype.** Every screen runs in the browser with demo data saved in `localStorage`. There is no backend, real login or payment yet, so any email and password work on the sign-in pages.
 
@@ -110,7 +110,7 @@ Demo tips:
 
 ## Work progress
 
-**7 of 8 phases are done: the UI is complete (phases A to G, including the accessibility, Bangla and plan checks of the finish pass).** Phase H adds the real backend.
+**7 of 8 phases are done: the UI is complete (phases A to G, including the accessibility, Bangla and plan checks of the finish pass).** Phase H adds the real backend: step H0 (foundation) is done locally, H1 is next. Progress lives in [backend/PLAN.md](backend/PLAN.md).
 
 | Phase | What it covers | Status |
 |---|---|---|

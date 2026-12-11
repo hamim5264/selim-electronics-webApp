@@ -115,7 +115,7 @@ function Bell({ onNavigate }: { onNavigate: (id: string) => void }) {
   );
 }
 
-function UserMenu({ onNavigate, onSignOut, onDemo }: { onNavigate: (id: string) => void; onSignOut: () => void; onDemo: () => void }) {
+function UserMenu({ onNavigate, onSignOut, onDemo }: { onNavigate: (id: string) => void; onSignOut: () => void; onDemo?: () => void }) {
   const { t, settings } = useLocale();
   const ent = useEntitlement();
   const { tenant } = ent;
@@ -130,7 +130,8 @@ function UserMenu({ onNavigate, onSignOut, onDemo }: { onNavigate: (id: string) 
     { icon: "user", label: t("shell.profile"), action: () => onNavigate("staff") },
     { icon: "settings", label: t("nav.settings"), action: () => onNavigate("settings") },
     { icon: "zap", label: t("nav.subscription"), action: () => onNavigate("billing") },
-    { icon: "sliders", label: t("shell.demoControls"), action: onDemo },
+    // demo controls change the prototype's browser data: not offered when connected to the server
+    ...(onDemo ? [{ icon: "sliders", label: t("shell.demoControls"), action: onDemo }] : []),
   ];
   return (
     <div ref={ref} className="relative">
@@ -174,7 +175,7 @@ export default function TopBar({
   active, branchId, onBranch, onNavigate, onSignOut, onDemo, onSearch,
 }: {
   active: string; branchId: string; onBranch: (id: string) => void;
-  onNavigate: (id: string) => void; onSignOut: () => void; onDemo: () => void; onSearch: () => void;
+  onNavigate: (id: string) => void; onSignOut: () => void; onDemo?: () => void; onSearch: () => void;
 }) {
   const { t, settings } = useLocale();
   const { tenant } = useEntitlement();

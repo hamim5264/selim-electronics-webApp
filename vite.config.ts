@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -12,6 +13,8 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: process.env.VITE_BASE_PATH || (process.env.FIGMA_PUBLIC_URL ? `${process.env.FIGMA_PUBLIC_URL}/` : '/'),
+    // The connected dev server (npm run dev:connected) can run next to the normal one: own cache.
+    cacheDir: process.env.VITE_API_MODULES ? 'node_modules/.vite-connected' : undefined,
     build: {
       sourcemap: emitSourcemaps ? 'inline' : false,
       minify: !emitSourcemaps,
@@ -34,10 +37,17 @@ export default defineConfig(({ mode }) => {
       port: parseInt(process.env.PORT || '8443'),
       strictPort: true,
       watch: { ignored: ['**/.figma/**'] },
+      // API mode (npm run dev:connected): the backend answers on the same origin, so its
+      // httpOnly refresh cookie works without CORS. Unused when VITE_API_MODULES is empty.
+      proxy: { '/api': { target: process.env.API_PROXY_TARGET || 'http://127.0.0.1:3000' } },
     },
     preview: {
       host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
       port: parseInt(process.env.PORT || '8443'),
+    },
+    // Root `npm test`: web tests + the shared packages. The backend has its own runner (npm run test:api).
+    test: {
+      include: ['src/**/*.test.{ts,tsx}', 'packages/*/src/**/*.test.ts'],
     },
   }
 })

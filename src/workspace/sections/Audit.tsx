@@ -1,6 +1,7 @@
 // /workspace/audit: every platform action with before/after, filters and CSV export.
 import { useState } from "react";
-import { mockNow, useMockDb } from "../../data/mock/store";
+import { mockNow } from "../../data/mock/store";
+import { useWsDb } from "../wsData";
 import type { AuditCategory, AuditEntry } from "../../data/types";
 import { useLocale } from "../../i18n";
 import Button from "../../ui/Button";
@@ -52,7 +53,7 @@ export function AuditList({ entries, onOpen }: { entries: AuditEntry[]; onOpen?:
 
 export function AuditDrawer({ entry, onClose }: { entry: AuditEntry | null; onClose: () => void }) {
   const { date } = useLocale();
-  const tenants = useMockDb(d => d.tenants);
+  const tenants = useWsDb(d => d.tenants);
   if (!entry) return null;
   return (
     <Sheet open onClose={onClose} title="Audit entry" width={520}>
@@ -79,8 +80,8 @@ export function AuditDrawer({ entry, onClose }: { entry: AuditEntry | null; onCl
 }
 
 export default function Audit() {
-  const audit = useMockDb(d => d.platform.audit);
-  const tenants = useMockDb(d => d.tenants);
+  const audit = useWsDb(d => d.platform.audit);
+  const tenants = useWsDb(d => d.tenants);
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("all");
   const [actor, setActor] = useState("all");

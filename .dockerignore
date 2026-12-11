@@ -1,0 +1,16 @@
+# Keep the backend image build context small and free of secrets.
+.git
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+!**/.env.example
+backend/src/generated
+src
+public
+asstes
+requirements
+docs
+.figma
+*.md
+!backend/**/*.md

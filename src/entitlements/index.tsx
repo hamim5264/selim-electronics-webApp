@@ -7,6 +7,8 @@ import { can as canFn, resolveEntitlements, usageState, within, type Effective, 
 import { mockNow, useMockDb } from "../data/mock/store";
 import { fallbackTenant } from "../data/mock/seed";
 import type { Addon, CatalogueEdit, FeaturePause, Plan, PlanVersion, Tenant } from "../data/types";
+import type { ContextResponse } from "@devengine/contracts/context";
+import { catalogFromContext, tenantFromContext } from "../api/adapters";
 
 export * from "./catalogue";
 export * from "./resolver";
@@ -32,20 +34,30 @@ export type EntitlementCtx = {
 
 const Ctx = createContext<EntitlementCtx | null>(null);
 
-export function EntitlementProvider({ tenantSlug, children }: { tenantSlug: string; children: React.ReactNode }) {
-  const tenantRow = useMockDb(db => db.tenants.find(t => t.slug === tenantSlug));
-  const plans = useMockDb(db => db.plans);
-  const versions = useMockDb(db => db.planVersions);
-  const addons = useMockDb(db => db.addons);
+/**
+ * `remote` (API mode): the shop's /t/:slug/context from the server. Then the tenant, plans,
+ * add-ons and pauses all come from it, never from the prototype's mock store.
+ */
+export function EntitlementProvider({ tenantSlug, remote, children }: { tenantSlug: string; remote?: ContextResponse; children: React.ReactNode }) {
+  const mockTenantRow = useMockDb(db => db.tenants.find(t => t.slug === tenantSlug));
+  const mockPlans = useMockDb(db => db.plans);
+  const mockVersions = useMockDb(db => db.planVersions);
+  const mockAddons = useMockDb(db => db.addons);
   const clock = useMockDb(db => db.settings.clockOffsetDays);
-  const catalogue = useMockDb(db => db.platform.catalogue) as Record<string, CatalogueEdit>;
+  const mockCatalogue = useMockDb(db => db.platform.catalogue) as Record<string, CatalogueEdit>;
+  const remoteData = useMemo(() => (remote ? { tenant: tenantFromContext(remote), ...catalogFromContext(remote) } : null), [remote]);
+  const tenantRow = remoteData ? remoteData.tenant : mockTenantRow;
+  const plans = remoteData?.plans ?? mockPlans;
+  const versions = remoteData?.versions ?? mockVersions;
+  const addons = remoteData?.addons ?? mockAddons;
+  const catalogue = remoteData?.catalogue ?? mockCatalogue;
   // Re-resolve every 15 s so overrides and add-ons expire without a reload (acceptance §8).
   const [tick, setTick] = useState(0);
   useEffect(() => { const id = setInterval(() => setTick(x => x + 1), 15000); return () => clearInterval(id); }, []);
 
   const value = useMemo<EntitlementCtx>(() => {
     const tenant = tenantRow ?? fallbackTenant(tenantSlug);
-    const now = mockNow();
+    const now = remoteData ? new Date() : mockNow();
     const planVersion = versions.find(v => v.id === tenant.planVersionId);
     const plan = plans.find(p => p.id === planVersion?.planId);
     const effective = resolveEntitlements({

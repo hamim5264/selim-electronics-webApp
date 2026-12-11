@@ -1,0 +1,14 @@
+{
+  "name": "@devengine/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "API contracts shared by the backend and its clients: Zod schemas, error codes, feature keys.",
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@devengine/core": "*",
+    "zod": "4.6.7"
+  }
+}
