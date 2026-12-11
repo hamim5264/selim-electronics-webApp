@@ -22,7 +22,7 @@ export function Serials() {
   const db = useShop(d => d);
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("in_stock");
-  if (!can("pack.electronics")) return <Page title={tr("Serials / IMEI", "সিরিয়াল / IMEI")} tabs={<InventoryTabs value="serials" />}><UpgradeCard feature="pack.electronics" onUpgrade={() => go("subscription")} /></Page>;
+  if (!can("pack.electronics")) return <Page title={tr("Serials / IMEI", "সিরিয়াল / IMEI")} tabs={<InventoryTabs value="serials" />}><UpgradeCard feature="pack.electronics" onUpgrade={() => go("billing")} /></Page>;
 
   const s = toAsciiDigits(q).trim().toLowerCase();
   const name = (pid: string) => productName(db, db.products.find(p => p.id === pid), bn);
@@ -73,7 +73,7 @@ export function Batches() {
   const now = mockNow();
   const all = useMemo<BRow[]>(() => db.batches.map(b => ({ b, qty: batchQty(db.movements, b.id), state: batchState(b, now), days: Math.ceil((new Date(b.expiryDate).getTime() - now.getTime()) / DAY) }))
     .sort((a, c) => a.b.expiryDate.localeCompare(c.b.expiryDate)), [db.batches, db.movements]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!can("pack.pharmacy")) return <Page title={tr("Batches & expiry", "ব্যাচ ও মেয়াদ")} tabs={<InventoryTabs value="batches" />}><UpgradeCard feature="pack.pharmacy" onUpgrade={() => go("subscription")} /></Page>;
+  if (!can("pack.pharmacy")) return <Page title={tr("Batches & expiry", "ব্যাচ ও মেয়াদ")} tabs={<InventoryTabs value="batches" />}><UpgradeCard feature="pack.pharmacy" onUpgrade={() => go("billing")} /></Page>;
 
   const s = toAsciiDigits(q).trim().toLowerCase();
   const name = (pid: string) => productName(db, db.products.find(p => p.id === pid), bn);

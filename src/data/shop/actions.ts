@@ -22,10 +22,15 @@ export function runShop<T extends Out>(t: Tenant, by: string, fn: (db: ShopDb, c
   return out;
 }
 
+// Demo: who is acting in each shop (set by <ActorProvider>); phase H takes it from the session.
+const actors = new Map<string, string>();
+export const setActorName = (tenantId: string, name: string) => { actors.set(tenantId, name); };
+export const actorName = (t: Tenant) => actors.get(t.id) ?? t.ownerName;
+
 /** Hook form: `const run = useShopRun(); run((db, ctx) => completeSaleTx(db, input, ctx))`. */
 export function useShopRun() {
   const t = useShopTenant();
-  return useCallback(<T extends Out>(fn: (db: ShopDb, ctx: Ctx) => T) => runShop(t, t.ownerName, fn), [t]);
+  return useCallback(<T extends Out>(fn: (db: ShopDb, ctx: Ctx) => T) => runShop(t, actorName(t), fn), [t]);
 }
 
 /** Message for a caught error (ShopError text, or a generic fallback). */

@@ -26,7 +26,7 @@ export default function ReportFrame({ def }: { def: ReportDef | undefined }) {
 
   if (!def) return <Page title={tr("Report not found", "রিপোর্ট পাওয়া যায়নি")} back={back}><EmptyState icon="reports" title={tr("This report does not exist", "এই রিপোর্টটি নেই")} /></Page>;
   const title = bn ? def.bn : def.en;
-  if (!can(def.feature)) return <Page title={title} back={back}><UpgradeCard feature={def.feature} onUpgrade={() => go("subscription")} /></Page>;
+  if (!can(def.feature)) return <Page title={title} back={back}><UpgradeCard feature={def.feature} onUpgrade={() => go("billing")} /></Page>;
 
   const branchLabel = branchId === "all" ? tr("All branches", "সব শাখা") : names.branch(branchId);
   const period = def.ranged ? `${date(range.from)} – ${date(range.to)}` : tr("As of now", "এখন পর্যন্ত");

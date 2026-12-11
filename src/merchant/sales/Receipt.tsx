@@ -6,6 +6,7 @@ import { useEntitlement } from "../../entitlements";
 import { useShop } from "../../data/shop/store";
 import type { Sale, SaleReturn, ShopDb, ShopSettings } from "../../data/shop/types";
 import { printNode } from "../kit";
+import { receiptTemplateFor } from "../../data/shop/config";
 
 const TENDER: Record<string, [string, string]> = {
   cash: ["Cash", "নগদ"], bkash: ["bKash", "বিকাশ"], nagad: ["Nagad", "নগদ (মোবাইল)"], rocket: ["Rocket", "রকেট"], upay: ["Upay", "উপায়"],
@@ -14,12 +15,17 @@ const TENDER: Record<string, [string, string]> = {
 };
 export const tenderLabel = (m: string, bn: boolean) => (TENDER[m] ? TENDER[m][bn ? 1 : 0] : m);
 
-type Props = { sale: Sale; db: Pick<ShopDb, "products" | "customers" | "serials" | "units">; settings: ShopSettings; branchName: string; cashier: string; width?: 58 | 80; copy?: boolean };
+type Props = { sale: Sale; db: Pick<ShopDb, "products" | "customers" | "serials" | "units">; settings: ShopSettings; branchName: string; cashier: string; width?: 58 | 80; copy?: boolean; branded?: boolean };
 
 /** Pure receipt body: no hooks, so it renders the same on screen and in the print root. */
-export function ReceiptView({ sale, db, settings, branchName, cashier, width = settings.receipt.width, copy }: Props) {
-  const lang = settings.receipt.lang;
-  const dg = lang === "bn" ? "bn" : "en";
+export function ReceiptView({ sale, db, settings, branchName, cashier, width: widthIn, copy, branded = true }: Props) {
+  // the template the sale was issued under: later template changes never alter an issued receipt (phase G §5.2)
+  const tpl = receiptTemplateFor(settings, sale.receiptVersion);
+  const R = tpl.receipt;
+  const X = tpl.extra;
+  const width = widthIn ?? R.width;
+  const lang = R.lang;
+  const dg = X?.digits ?? (lang === "bn" ? "bn" : "en");
   const L = (en: string, bn: string) => (lang === "bn" ? bn : lang === "both" ? `${en} / ${bn}` : en);
   const m = (p: number) => formatMoney(p, { digits: dg });
   const n = (x: number) => formatNumber(x, { digits: dg });
@@ -29,12 +35,14 @@ export function ReceiptView({ sale, db, settings, branchName, cashier, width = s
   return (
     <div className="receipt bg-white font-mono text-black" style={{ width: `${width}mm`, padding: small ? "3mm 2.5mm" : "4mm 4mm", fontSize: small ? "9.5px" : "11px", lineHeight: 1.35 }}>
       <div className="text-center">
+        {X?.showLogo && settings.logo && <img src={settings.logo} alt="" className="mx-auto mb-1 max-h-12 object-contain grayscale" />}
         <div style={{ fontSize: small ? "13px" : "15px" }} className="font-bold">{lang === "bn" ? settings.nameBn : settings.nameEn}</div>
         {lang === "both" && <div className="font-semibold">{settings.nameBn}</div>}
         <div>{[settings.address.area, settings.address.district].filter(Boolean).join(", ")}</div>
         <div>{branchName}{settings.phone ? ` · ${settings.phone}` : ""}</div>
-        {vatReg && <div>BIN: {settings.vat.bin}</div>}
-        {vatReg && <div className="mt-1 font-bold">{L("Tax invoice (Mushak-6.3)", "কর চালানপত্র (মূসক-৬.৩)")}</div>}
+        {(X?.header || X?.headerBn) && <div className="mt-1">{lang === "bn" ? X.headerBn || X.header : lang === "both" ? [X.header, X.headerBn].filter(Boolean).join(" / ") : X.header || X.headerBn}</div>}
+        {vatReg && (X?.showBin ?? true) && <div>BIN: {settings.vat.bin}</div>}
+        {vatReg && (X?.mushak63 ?? true) && <div className="mt-1 font-bold">{L("Tax invoice (Mushak-6.3)", "কর চালানপত্র (মূসক-৬.৩)")}</div>}
         {copy && <div className="mt-1 font-bold">*** {L("COPY", "কপি")} ***</div>}
         {sale.status === "void" && <div className="mt-1 font-bold">*** {L("VOID", "বাতিল")} ***</div>}
       </div>
@@ -63,8 +71,8 @@ export function ReceiptView({ sale, db, settings, branchName, cashier, width = s
       {sale.discountTotal > 0 && <Row a={L("Discount", "ছাড়")} b={`-${m(sale.discountTotal)}`} />}
       {(sale.promotions ?? []).map(p => <Row key={p.id} a={`  ${p.name}`} b={`-${m(p.amount)}`} />)}
       {sale.couponCode && <Row a={`  ${L("Coupon", "কুপন")}`} b={sale.couponCode} />}
-      {settings.receipt.showVatBreakdown && sale.sdTotal > 0 && <Row a={L("SD", "সম্পূরক শুল্ক")} b={m(sale.sdTotal)} />}
-      {settings.receipt.showVatBreakdown && sale.vatTotal > 0 && <Row a={`${L("VAT", "ভ্যাট")}${sale.lines.every(l => l.vatRate === sale.lines[0].vatRate) ? ` ${sale.lines[0].vatRate}%` : ""}${settings.vat.pricesIncludeVat ? ` (${L("incl.", "সহ")})` : ""}`} b={m(sale.vatTotal)} />}
+      {R.showVatBreakdown && sale.sdTotal > 0 && <Row a={L("SD", "সম্পূরক শুল্ক")} b={m(sale.sdTotal)} />}
+      {R.showVatBreakdown && sale.vatTotal > 0 && <Row a={`${L("VAT", "ভ্যাট")}${sale.lines.every(l => l.vatRate === sale.lines[0].vatRate) ? ` ${sale.lines[0].vatRate}%` : ""}${settings.vat.pricesIncludeVat ? ` (${L("incl.", "সহ")})` : ""}`} b={m(sale.vatTotal)} />}
       {sale.rounding !== 0 && <Row a={L("Rounding", "রাউন্ডিং")} b={m(sale.rounding)} />}
       <div style={{ fontSize: small ? "12px" : "14px" }}><Row a={L("TOTAL", "মোট")} b={m(sale.total)} bold /></div>
       <Rule />
@@ -83,8 +91,11 @@ export function ReceiptView({ sale, db, settings, branchName, cashier, width = s
       )}
       {customer && sale.payments.some(p => p.method === "khata") && <Row a={L("Khata balance now", "এখন খাতায় বাকি")} b={m(customer.due)} bold />}
       <Rule />
-      <div className="text-center">{settings.receipt.footer}</div>
-      <div className="mt-1 text-center" style={{ fontSize: "9px" }}>Powered by DevEngine POS</div>
+      <div className="text-center">{lang === "bn" ? X?.footerBn || R.footer : R.footer}</div>
+      {lang === "both" && X?.footerBn && <div className="text-center">{X.footerBn}</div>}
+      {X?.returnPolicy && <div className="mt-1 text-center">{X.returnPolicy}</div>}
+      {X?.qr && <div className="mt-1 text-center">{L("Invoice online", "অনলাইনে চালান")}: devengine.app/r/{sale.invoiceNo}</div>}
+      {branded && <div className="mt-1 text-center" style={{ fontSize: "9px" }}>Powered by DevEngine POS</div>}
     </div>
   );
 }
@@ -119,14 +130,14 @@ export function CreditNoteView({ ret, sale, settings, db }: { ret: SaleReturn; s
 /** Hook: print a sale's receipt with the shop's settings. */
 export function usePrintReceipt() {
   const db = useShop(d => d);
-  const { tenant } = useEntitlement();
+  const { tenant, can } = useEntitlement();
   const { bn } = useLocale();
   return (sale: Sale, opts: { copy?: boolean; width?: 58 | 80 } = {}) => {
     const br = tenant.branches.find(b => b.id === sale.branchId);
-    const width = opts.width ?? db.settings.receipt.width;
-    printNode(<ReceiptView sale={sale} db={db} settings={db.settings} branchName={(bn ? br?.nameBn : br?.nameEn) ?? ""} cashier={cashierName(sale.cashierId)} width={width} copy={opts.copy} />, `${width}mm auto`);
+    const width = opts.width ?? receiptTemplateFor(db.settings, sale.receiptVersion).receipt.width;
+    printNode(<ReceiptView sale={sale} db={db} settings={db.settings} branchName={(bn ? br?.nameBn : br?.nameEn) ?? ""} cashier={cashierName(sale.cashierId, db)} width={width} copy={opts.copy} branded={!can("branding.remove_devengine")} />, `${width}mm auto`);
   };
 }
 
-const CASHIERS: Record<string, string> = { s1: "Md. Selim", s2: "Arif Hasan", s3: "Shirin Sultana", owner: "Owner" };
-export const cashierName = (id: string) => CASHIERS[id] ?? id ?? "";
+/** Staff name for a sale's cashier id (members since phase G; "online" for storefront orders). */
+export const cashierName = (id: string, db?: Pick<ShopDb, "members">) => db?.members?.find(m => m.id === id)?.name ?? (id === "online" ? "Online store" : id ?? "");

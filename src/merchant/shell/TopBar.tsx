@@ -4,8 +4,11 @@ import { useLocale } from "../../i18n";
 import Icon from "../../ui/Icon";
 import Avatar from "../../ui/Avatar";
 import { IconButton } from "../../ui/Button";
-import { CURRENT_USER } from "../../data/mock/catalog";
-import { NotifDropdown, sampleNotifications } from "../notifications/NotificationsPage";
+import { useShopRun } from "../../data/shop/actions";
+import { markNoticesTx } from "../../data/shop/config";
+import { memberBranches } from "../../data/shop/team";
+import { useActor } from "../access";
+import { NoticeList, useVisibleNotices } from "../notifications";
 import { MERCHANT_NAV, navItem } from "./nav";
 import { ShopLogo } from "./ShellNav";
 
@@ -49,6 +52,10 @@ export function LanguageSwitch({ compact }: { compact?: boolean }) {
 export function BranchPicker({ branchId, onChange, compact }: { branchId: string; onChange: (id: string) => void; compact?: boolean }) {
   const { tenant } = useEntitlement();
   const { settings, t } = useLocale();
+  const { member } = useActor();
+  const allowed = memberBranches(member, tenant.branches.map(b => b.id));
+  const branches = tenant.branches.filter(b => allowed.includes(b.id));
+  const showAll = branches.length === tenant.branches.length;
   const [open, setOpen] = useState(false);
   const ref = useOutside(open, () => setOpen(false));
   const name = (b: (typeof tenant.branches)[number]) => (settings.lang === "bn" ? b.nameBn : b.nameEn);
@@ -68,7 +75,7 @@ export function BranchPicker({ branchId, onChange, compact }: { branchId: string
       {open && (
         <div className="ui-pop absolute right-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-2xl border border-neutral-200 bg-white py-1.5 shadow-xl">
           <div className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-neutral-500">{t("shell.branch")}</div>
-          {[{ id: "all", label: t("shell.allBranches") }, ...tenant.branches.map(b => ({ id: b.id, label: name(b) }))].map(o => (
+          {[...(showAll ? [{ id: "all", label: t("shell.allBranches") }] : []), ...branches.map(b => ({ id: b.id, label: name(b) }))].map(o => (
             <button key={o.id} onClick={() => { onChange(o.id); setOpen(false); }} className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-[13.5px] text-black hover:bg-neutral-50">
               <span className="truncate">{o.label}</span>
               {o.id === branchId && <Icon name="check" size={15} className="text-brand-deep" />}
@@ -81,52 +88,70 @@ export function BranchPicker({ branchId, onChange, compact }: { branchId: string
 }
 
 function Bell({ onNavigate }: { onNavigate: (id: string) => void }) {
-  const { t } = useLocale();
+  const { t, tr } = useLocale();
+  const run = useShopRun();
   const [open, setOpen] = useState(false);
   const ref = useOutside(open, () => setOpen(false));
-  const unread = sampleNotifications.filter(n => !n.read).length;
+  const notices = useVisibleNotices();
+  const unread = notices.filter(n => !n.readAt);
   return (
     <div ref={ref} className="relative">
-      <IconButton icon="bell" label={t("nav.notifications")} badge={unread > 0} onClick={() => setOpen(o => !o)} />
-      {open && <NotifDropdown onNavigate={id => { onNavigate(id); setOpen(false); }} onClose={() => setOpen(false)} />}
+      <IconButton icon="bell" label={`${t("nav.notifications")}${unread.length ? ` (${unread.length})` : ""}`} badge={unread.length > 0} onClick={() => setOpen(o => !o)} />
+      {open && (
+        <div className="ui-pop fixed inset-x-2 top-16 z-50 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96">
+          <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
+            <span className="text-[14px] font-semibold text-black">{t("nav.notifications")}{unread.length > 0 && <span className="ml-1.5 text-neutral-500">{unread.length}</span>}</span>
+            <button disabled={!unread.length} onClick={() => run((d, c) => markNoticesTx(d, unread.map(n => n.id), c))} className="text-[12.5px] font-semibold text-brand-deep disabled:text-neutral-400">{tr("Mark all read", "সব পড়া হয়েছে")}</button>
+          </div>
+          <div className="max-h-[60vh] overflow-y-auto">
+            {notices.length
+              ? <NoticeList compact items={notices.slice(0, 8)} onOpen={n => { run((d, c) => markNoticesTx(d, [n.id], c)); setOpen(false); if (n.link) onNavigate(n.link); }} />
+              : <div className="px-4 py-8 text-center text-[13px] text-neutral-500">{tr("No notifications yet", "এখনো কোনো নোটিফিকেশন নেই")}</div>}
+          </div>
+          <button onClick={() => { setOpen(false); onNavigate("notifications"); }} className="block w-full border-t border-neutral-100 py-2.5 text-center text-[13px] font-semibold text-black hover:bg-neutral-50">{tr("See all", "সব দেখুন")}</button>
+        </div>
+      )}
     </div>
   );
 }
 
 function UserMenu({ onNavigate, onSignOut, onDemo }: { onNavigate: (id: string) => void; onSignOut: () => void; onDemo: () => void }) {
   const { t, settings } = useLocale();
-  const { tenant } = useEntitlement();
+  const ent = useEntitlement();
+  const { tenant } = ent;
+  const { member, role } = useActor();
   const bn = settings.lang === "bn";
   const [open, setOpen] = useState(false);
   const ref = useOutside(open, () => setOpen(false));
-  const name = bn ? CURRENT_USER.nameBn : CURRENT_USER.nameEn;
-  const role = bn ? CURRENT_USER.tagBn : CURRENT_USER.tagEn;
+  const name = member.name;
+  const roleName = role ? (bn ? role.nameBn || role.name : role.name) : "";
   const items = [
-    { icon: "user", label: t("shell.profile"), action: () => onNavigate("employees") },
+    ...(ent.can("hr.attendance") && !member.owner ? [{ icon: "clock", label: t("shell.myWork"), action: () => onNavigate("me") }] : []),
+    { icon: "user", label: t("shell.profile"), action: () => onNavigate("staff") },
     { icon: "settings", label: t("nav.settings"), action: () => onNavigate("settings") },
-    { icon: "zap", label: t("nav.subscription"), action: () => onNavigate("subscription") },
+    { icon: "zap", label: t("nav.subscription"), action: () => onNavigate("billing") },
     { icon: "sliders", label: t("shell.demoControls"), action: onDemo },
   ];
   return (
     <div ref={ref} className="relative">
       <button onClick={() => setOpen(o => !o)} aria-expanded={open} aria-label={name} className="flex h-10 items-center gap-2.5 rounded-xl pl-1 pr-1 transition-colors hover:bg-neutral-100 xl:pr-2.5">
         <span className="relative">
-          <Avatar src={CURRENT_USER.avatar} name={name} size={32} />
+          <Avatar name={name} size={32} />
           <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-brand ring-2 ring-white" />
         </span>
         <span className="hidden text-left leading-tight xl:block">
-          <span className="block text-[13px] font-semibold text-black">{name}</span>
-          <span className="block text-[11.5px] text-neutral-600">{role}</span>
+          <span className="block max-w-[140px] truncate text-[13px] font-semibold text-black">{name}</span>
+          <span className="block text-[11.5px] text-neutral-600">{roleName}</span>
         </span>
         <Icon name="chevronDown" size={14} className="hidden text-neutral-500 xl:block" />
       </button>
       {open && (
         <div className="ui-pop absolute right-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-2xl border border-neutral-200 bg-white py-1.5 shadow-xl">
           <div className="flex items-center gap-3 border-b border-neutral-100 px-3.5 pb-3 pt-2">
-            <Avatar src={CURRENT_USER.avatar} name={name} size={40} />
+            <Avatar name={name} size={40} />
             <div className="min-w-0">
               <div className="truncate text-[14px] font-semibold text-black">{name}</div>
-              <div className="truncate text-[12px] text-neutral-600">{role} · {bn ? tenant.nameBn : tenant.name}</div>
+              <div className="truncate text-[12px] text-neutral-600">{roleName} · {bn ? tenant.nameBn : tenant.name}</div>
             </div>
           </div>
           {items.map(i => (
@@ -155,7 +180,7 @@ export default function TopBar({
   const { tenant } = useEntitlement();
   const item = navItem(active);
   const group = MERCHANT_NAV.find(g => g.items.some(i => i.id === active));
-  const title = item ? t(item.label) : active.replace(/-/g, " ");
+  const title = item ? t(item.label) : active === "me" ? t("shell.myWork") : active.replace(/-/g, " ");
   const shop = settings.lang === "bn" ? tenant.nameBn || tenant.name : tenant.name;
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3 sm:h-16 sm:gap-3 sm:px-5">

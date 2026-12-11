@@ -107,7 +107,7 @@ export default function ProductList() {
             <div className="mt-2"><Meter used={limit.used} max={limit.max} state={limit.full ? "full" : limit.used / limit.max >= 0.8 ? "warn" : "ok"} /></div>
             {limit.full && <p className="mt-2 text-[12.5px] font-medium text-red-700">{tr("You've reached your plan's product limit. Upgrade to add more, or archive products you no longer sell.", "প্ল্যানের পণ্যসীমা পূর্ণ। আরও যোগ করতে আপগ্রেড করুন বা পুরনো পণ্য আর্কাইভ করুন।")}</p>}
           </div>
-          {limit.full && <Button icon="zap" onClick={() => go("subscription")}>{tr("Upgrade plan", "প্ল্যান আপগ্রেড")}</Button>}
+          {limit.full && <Button icon="zap" onClick={() => go("billing")}>{tr("Upgrade plan", "প্ল্যান আপগ্রেড")}</Button>}
         </div>
       )}
 

@@ -20,6 +20,7 @@ const Shop360 = lazy(() => import("./sections/Shop360"));
 const Plans = lazy(() => import("./sections/Plans"));
 const Catalogue = lazy(() => import("./sections/Catalogue"));
 const Flags = lazy(() => import("./sections/Catalogue").then(m => ({ default: m.Flags })));
+const StoreDesigns = lazy(() => import("./sections/StoreDesigns"));
 const Addons = lazy(() => import("./sections/Catalogue").then(m => ({ default: m.Addons })));
 const Billing = lazy(() => import("./sections/Billing"));
 const Announcements = lazy(() => import("./sections/Announcements"));
@@ -41,6 +42,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Sell", items: [
     { id: "plans", label: "Plans", icon: "layers" },
     { id: "addons", label: "Add-ons", icon: "package" },
+    { id: "store-designs", label: "Store designs", icon: "layers" },
     { id: "catalogue", label: "Catalogue", icon: "book" },
     { id: "flags", label: "Feature flags", icon: "zap" },
     { id: "billing", label: "Billing", icon: "wallet" },
@@ -98,6 +100,7 @@ function Section({ route, legacy }: { route: WsRoute; legacy: LegacyBridge }) {
     case "catalogue": return <Catalogue />;
     case "flags": return <Flags />;
     case "addons": return <Addons />;
+    case "store-designs": return <StoreDesigns />;
     case "billing": return <Billing />;
     case "announcements": return <Announcements />;
     case "content": return <Content legacy={legacy} />;

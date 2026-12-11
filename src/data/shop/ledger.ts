@@ -207,6 +207,8 @@ export function smsUsedThisMonth(db: Pick<ShopDb, "messages">, now: Date): numbe
   const m = dhakaMonth(now);
   return sum(db.messages.filter(x => x.channel === "sms" && (x.status === "sent" || x.status === "held_dnd") && dhakaMonth(new Date(x.at)) === m), x => x.segments);
 }
+/** SMS parts paid from bought credits this month (they extend this month's allowance). */
+const paidThisMonth = (db: Pick<ShopDb, "smsCredits">, now: Date) => { const m = dhakaMonth(now); return -sum((db.smsCredits ?? []).filter(c => c.reason === "send" && dhakaMonth(new Date(c.at)) === m), c => c.delta); };
 export const renderTemplate = (tpl: string, vars: Record<string, string>) => tpl.replace(/\{(\w+)\}/g, (all, k: string) => (k in vars ? vars[k] : all));
 
 export type MessageInput = { channel: "sms" | "whatsapp"; to: string; customerId?: string | null; kind: Message["kind"]; body: string };
@@ -218,9 +220,13 @@ export function queueMessageTx(db: ShopDb, m: MessageInput, ctx: Ctx, opts: { sm
   const segments = m.channel === "sms" ? smsSegments(m.body) : 0;
   let status: Message["status"] = "sent";
   let sendAt = ctx.now;
+  let paid = 0;
   if (m.channel === "sms") {
     if (m.kind === "reminder" && c && !c.optInSms) status = "blocked_opt_out";
-    else if (opts.smsLimit !== -1 && smsUsedThisMonth(db, ctx.now) + segments > opts.smsLimit) status = "blocked_limit";
+    else if (opts.smsLimit !== -1 && smsUsedThisMonth(db, ctx.now) + segments > opts.smsLimit + paidThisMonth(db, ctx.now)) {
+      // over the plan's monthly allowance: bought credits cover it, else the message is blocked
+      if (sum(db.smsCredits ?? [], c => c.delta) >= segments) paid = segments; else status = "blocked_limit";
+    }
     else if (inDnd(ctx.now, db.settings.khata)) { status = "held_dnd"; sendAt = nextSendTime(ctx.now, db.settings.khata); }
   }
   const message: Message = {
@@ -228,6 +234,7 @@ export function queueMessageTx(db: ShopDb, m: MessageInput, ctx: Ctx, opts: { sm
     at: iso(ctx.now), sendAt: iso(sendAt), sentAt: status === "sent" ? iso(ctx.now) : null, by: ctx.by,
   };
   const d = { ...db, messages: [message, ...db.messages].slice(0, 2000) };
+  if (paid) d.smsCredits = [{ id: uid("smc"), delta: -paid, reason: "send", note: message.id, at: iso(ctx.now), by: ctx.by }, ...(db.smsCredits ?? [])];
   if (m.kind === "reminder") audit(d, ctx, `khata.remind_${m.channel}`, c?.nameEn ?? m.to, { detail: status.replace(/_/g, " "), customerId: m.customerId ?? null });
   return { db: d, message };
 }

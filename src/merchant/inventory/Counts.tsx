@@ -25,7 +25,7 @@ export default function Counts({ id }: { id?: string }) {
   const { tr } = useLocale();
   const { can } = useEntitlement();
   const { go } = useMerchantNav();
-  if (!can("inventory.counts")) return <Page title={tr("Stock counts", "স্টক গণনা")} tabs={<InventoryTabs value="counts" />}><UpgradeCard feature="inventory.counts" onUpgrade={() => go("subscription")} /></Page>;
+  if (!can("inventory.counts")) return <Page title={tr("Stock counts", "স্টক গণনা")} tabs={<InventoryTabs value="counts" />}><UpgradeCard feature="inventory.counts" onUpgrade={() => go("billing")} /></Page>;
   return id ? <CountScreen id={id} /> : <CountList />;
 }
 

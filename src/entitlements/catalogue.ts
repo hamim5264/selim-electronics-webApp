@@ -99,6 +99,9 @@ export const FEATURES = {
 
   "staff.roles_custom": { group: "team", label: "Custom roles", description: "Build your own staff permission sets." },
   "staff.activity_log": { group: "team", label: "Activity log", description: "See who changed what." },
+  "hr.attendance": { group: "team", label: "Attendance", description: "Staff clock in and out with their PIN; late, absent and monthly sheets." },
+  "hr.leave": { group: "team", label: "Leave management", description: "Leave requests, approvals and yearly balances." },
+  "hr.payroll": { group: "team", label: "Salary & payroll", description: "Salaries, meal and other allowances, advances, monthly payroll and payslips." },
   "branches.multi": { group: "team", label: "Multiple branches", description: "Run more than one shop or warehouse." },
 
   "api.access": { group: "platform", label: "API access", description: "Connect your own software." },
@@ -183,6 +186,9 @@ export const FEATURES_BN: Record<FeatureKey, { label: string; description: strin
   "reports.export": { label: "রিপোর্ট এক্সপোর্ট", description: "CSV, Excel ও PDF ডাউনলোড।" },
   "staff.roles_custom": { label: "কাস্টম রোল", description: "নিজের মতো স্টাফ পারমিশন তৈরি করুন।" },
   "staff.activity_log": { label: "অ্যাক্টিভিটি লগ", description: "কে কী বদলেছে দেখুন।" },
+  "hr.attendance": { label: "হাজিরা", description: "পিন দিয়ে স্টাফের হাজিরা; দেরি, অনুপস্থিতি ও মাসিক শিট।" },
+  "hr.leave": { label: "ছুটি ব্যবস্থাপনা", description: "ছুটির আবেদন, অনুমোদন ও বাৎসরিক ব্যালান্স।" },
+  "hr.payroll": { label: "বেতন ও পেরোল", description: "বেতন, খাবার ও অন্যান্য ভাতা, অগ্রিম, মাসিক পেরোল ও পে-স্লিপ।" },
   "branches.multi": { label: "একাধিক শাখা", description: "একাধিক দোকান বা গুদাম চালান।" },
   "api.access": { label: "API অ্যাক্সেস", description: "নিজের সফটওয়্যার যুক্ত করুন।" },
   "support.priority": { label: "প্রায়োরিটি সাপোর্ট", description: "DevEngine সাপোর্ট থেকে দ্রুত উত্তর।" },

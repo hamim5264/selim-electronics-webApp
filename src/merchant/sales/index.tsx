@@ -19,6 +19,7 @@ import { Dialog } from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
 import { Card, ExportMenu, FilterSelect, KV, Page, PinDialog, PlanNote, SearchBox, branchLabel, printNode, productName, useMerchantNav, useWritable } from "../kit";
 import ReturnFlow from "./ReturnFlow";
+import { useActor, useCan } from "../access";
 import { CreditNoteView, ReceiptView, cashierName, tenderLabel, usePrintReceipt } from "./Receipt";
 import TaxInvoice from "./TaxInvoice";
 import { SALE_STATUS, SaleStatusBadge, TenderChip } from "./shared";
@@ -34,7 +35,14 @@ const DAY = 86400000;
 function SalesList() {
   const { tr, bn, money, num, date } = useLocale();
   const { go, branchId, branches } = useMerchantNav();
-  const sales = useShop(d => d.sales);
+  const allSales = useShop(d => d.sales);
+  const members = useShop(d => d.members);
+  const staffDb = { members };
+  const canSee = useCan();
+  const { member: me } = useActor();
+  // cashiers see their own sales only (sales.view_all)
+  const mine = !canSee("sales.view_all");
+  const sales = useMemo(() => (mine ? allSales.filter(s => s.cashierId === me.id) : allSales), [allSales, mine, me.id]);
   const returns = useShop(d => d.returns);
   const customers = useShop(d => d.customers);
   const [range, setRange] = useState<Range>("30d");
@@ -83,7 +91,7 @@ function SalesList() {
       title: "Sales",
       subtitle: `${{ today: "Today", "7d": "Last 7 days", "30d": "Last 30 days", all: "All time" }[range]} · ${branchId === "all" ? "All branches" : branches.find(b => b.id === branchId)?.nameEn ?? ""}`,
       columns: [{ header: "Invoice" }, { header: "Date" }, { header: "Customer" }, { header: "Cashier" }, { header: "Items", align: "right" }, { header: "Payment" }, { header: "Status" }, { header: "Total", align: "right", money: true }],
-      rows: rows.map(r => [r.invoiceNo, new Date(r.createdAt).toLocaleString("en-GB"), custOf(r.customerId)?.nameEn ?? "Walk-in", cashierName(r.cashierId), items(r), r.payments.map(p => tenderLabel(p.method, false)).join(" + "), SALE_STATUS[r.status].en, r.total]),
+      rows: rows.map(r => [r.invoiceNo, new Date(r.createdAt).toLocaleString("en-GB"), custOf(r.customerId)?.nameEn ?? "Walk-in", cashierName(r.cashierId, staffDb), items(r), r.payments.map(p => tenderLabel(p.method, false)).join(" + "), SALE_STATUS[r.status].en, r.total]),
       totals: ["Total", "", "", "", "", "", "", gross],
       summary: [["Invoices", String(rows.length)], ["Gross", `Tk ${(gross / 100).toFixed(2)}`], ["Returns", `Tk ${(returned / 100).toFixed(2)}`], ["Net", `Tk ${(net / 100).toFixed(2)}`]],
     };
@@ -109,7 +117,7 @@ function SalesList() {
         <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto">
           <FilterSelect label={tr("Status", "অবস্থা")} value={status} onChange={setStatus} options={[{ value: "all", label: tr("All statuses", "সব অবস্থা") }, ...(Object.keys(SALE_STATUS) as SaleStatus[]).map(k => ({ value: k, label: tr(SALE_STATUS[k].en, SALE_STATUS[k].bn) }))]} />
           <FilterSelect label={tr("Payment", "পেমেন্ট")} value={method} onChange={setMethod} options={[{ value: "all", label: tr("All payments", "সব পেমেন্ট") }, ...methods.map(m => ({ value: m, label: tenderLabel(m, bn) }))]} />
-          <FilterSelect label={tr("Cashier", "ক্যাশিয়ার")} value={cashier} onChange={setCashier} options={[{ value: "all", label: tr("All cashiers", "সব ক্যাশিয়ার") }, ...cashiers.map(c => ({ value: c, label: cashierName(c) }))]} />
+          <FilterSelect label={tr("Cashier", "ক্যাশিয়ার")} value={cashier} onChange={setCashier} options={[{ value: "all", label: tr("All cashiers", "সব ক্যাশিয়ার") }, ...cashiers.map(c => ({ value: c, label: cashierName(c, staffDb) }))]} />
         </div>
       </div>
 
@@ -175,9 +183,12 @@ function InvoiceDetail({ id }: { id: string }) {
   const exchangeFrom = sale.exchangeOf ? db.sales.find(s => s.id === sale.exchangeOf) : undefined;
   const exchangeTo = db.sales.filter(s => s.exchangeOf === sale.id);
   const canReturn = writable && can("pos.returns") && (sale.status === "completed" || sale.status === "partially_returned");
-  const canVoid = writable && sale.status === "completed" && rets.length === 0;
-  const needPin = can("pos.manager_pin");
-  const receiptProps = { sale, db, settings: db.settings, branchName: branchLabel(branch, bn), cashier: cashierName(sale.cashierId) };
+  const canDo = useCan();
+  const { member: actor } = useActor();
+  // void: roles with sales.void do it themselves; anyone else needs an approver's PIN (pos.manager_pin)
+  const needPin = !canDo("sales.void");
+  const canVoid = writable && sale.status === "completed" && rets.length === 0 && (!needPin || can("pos.manager_pin"));
+  const receiptProps = { sale, db, settings: db.settings, branchName: branchLabel(branch, bn), cashier: cashierName(sale.cashierId, db) };
 
   const doVoid = (approver: string) => {
     try {
@@ -303,7 +314,7 @@ function InvoiceDetail({ id }: { id: string }) {
           <Card title={tr("Details", "বিস্তারিত")}>
             <div className="divide-y divide-neutral-100">
               <KV k={tr("Customer", "গ্রাহক")} v={customer ? <span>{bn && customer.nameBn ? customer.nameBn : customer.nameEn}<span className="block text-[12px] font-normal text-neutral-500">{customer.phone}</span></span> : tr("Walk-in", "সাধারণ গ্রাহক")} />
-              <KV k={tr("Cashier", "ক্যাশিয়ার")} v={cashierName(sale.cashierId)} />
+              <KV k={tr("Cashier", "ক্যাশিয়ার")} v={cashierName(sale.cashierId, db)} />
               <KV k={tr("Branch", "শাখা")} v={branchLabel(branch, bn)} />
               <KV k={tr("Register", "রেজিস্টার")} v={tenant.registers.find(r => r.id === sale.registerId)?.name ?? sale.registerId} />
               {sale.approvedBy && sale.status !== "void" && <KV k={tr("Approved by", "অনুমোদন")} v={sale.approvedBy} />}
@@ -323,7 +334,7 @@ function InvoiceDetail({ id }: { id: string }) {
       <Dialog open={voidOpen} onClose={() => setVoidOpen(false)} title={tr("Void {n}", "{n} বাতিল", { n: sale.invoiceNo })} size="sm"
         footer={<div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setVoidOpen(false)}>{tr("Cancel", "বাতিল")}</Button>
-          <Button variant="danger" disabled={voidReason.trim().length < 5} onClick={() => { if (needPin) { setVoidOpen(false); setPinOpen(true); } else doVoid(tenant.ownerName); }}>{needPin ? tr("Continue to PIN", "পিনে যান") : tr("Void invoice", "চালান বাতিল")}</Button>
+          <Button variant="danger" disabled={voidReason.trim().length < 5} onClick={() => { if (needPin) { setVoidOpen(false); setPinOpen(true); } else doVoid(actor.name); }}>{needPin ? tr("Continue to PIN", "পিনে যান") : tr("Void invoice", "চালান বাতিল")}</Button>
         </div>}>
         <div className="space-y-3">
           <p className="text-[13.5px] text-neutral-600">{tr("Stock goes back, serials return to stock and any khata due is reversed. The invoice number stays in the books as void.", "স্টক ফেরত যাবে, সিরিয়াল স্টকে ফিরবে, বাকি মুছে যাবে। চালান নম্বরটি বাতিল হিসেবে থাকবে।")}</p>
@@ -333,7 +344,7 @@ function InvoiceDetail({ id }: { id: string }) {
           </label>
         </div>
       </Dialog>
-      <PinDialog open={pinOpen} onClose={() => setPinOpen(false)} reason={tr("Void invoice {n} ({a})", "চালান {n} বাতিল ({a})", { n: sale.invoiceNo, a: money(sale.total) })} onApprove={doVoid} />
+      <PinDialog open={pinOpen} onClose={() => setPinOpen(false)} reason={tr("Void invoice {n} ({a})", "চালান {n} বাতিল ({a})", { n: sale.invoiceNo, a: money(sale.total) })} permission="sales.void" onApprove={doVoid} />
     </Page>
   );
 }

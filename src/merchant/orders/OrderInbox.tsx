@@ -27,7 +27,7 @@ type Tab = "all" | OrderStatus;
 const TABS: { value: Tab; en: string; bn: string }[] = [
   { value: "all", en: "All", bn: "সব" }, { value: "new", en: "New", bn: "নতুন" }, { value: "confirmed", en: "Confirmed", bn: "কনফার্মড" },
   { value: "packed", en: "Packed", bn: "প্যাকড" }, { value: "shipped", en: "Shipped", bn: "পাঠানো" }, { value: "delivered", en: "Delivered", bn: "ডেলিভারড" },
-  { value: "returned", en: "Returned", bn: "ফেরত" }, { value: "on_hold", en: "On hold", bn: "হোল্ড" }, { value: "cancelled", en: "Cancelled", bn: "বাতিল" },
+  { value: "returned", en: "Returned", bn: "ফেরত" }, { value: "on_hold", en: "On hold", bn: "হোল্ড" }, { value: "pending_payment", en: "Awaiting payment", bn: "পেমেন্ট বাকি" }, { value: "cancelled", en: "Cancelled", bn: "বাতিল" },
 ];
 
 export default function OrderInbox() {

@@ -74,9 +74,14 @@ export type Branch = {
   kind: "store" | "warehouse";
   district: string;
   isDefault?: boolean;
+  // phase G
+  address?: string;
+  phone?: string;
+  /** packs and ships online orders by default */
+  onlineDefault?: boolean;
 };
 
-export type Register = { id: string; branchId: string; name: string };
+export type Register = { id: string; branchId: string; name: string; /** receipt printer profile (phase G) */ printerId?: string | null };
 
 export type Tenant = {
   id: string;
@@ -107,6 +112,14 @@ export type Tenant = {
   health?: { activeDays14: number; sales7d: number; setupDone: number; setupTotal: number };
   /** scheduled plan change (downgrades apply at renewal) */
   pendingPlanVersionId?: string | null;
+  // phase G: the merchant's own billing page
+  /** explicit consent for auto-renew: when, which consent text, who */
+  autoRenewConsent?: { at: ISODate; textVersion: string; by: string } | null;
+  /** cancelled: stays active until the period ends, then read-only */
+  cancelAt?: ISODate | null;
+  cancelReason?: string | null;
+  couponCode?: string | null;
+  paymentMethod?: { kind: "bkash" | "card" | "link"; label: string } | null;
 };
 
 export type MockSettings = {
@@ -179,7 +192,8 @@ export type SupportSession = {
 };
 export type SubscriptionEvent = { id: string; tenantId: string; from: LifecycleStatus; to: LifecycleStatus; reason: string; actor: string; at: ISODate };
 export type TenantNote = { id: string; tenantId: string; author: string; body: string; at: ISODate; pinned?: boolean };
-export type CatalogueEdit = { labelEn?: string; labelBn?: string; description?: string; beta?: boolean; showOnPricing?: boolean };
+export type FeaturePause = { reason: string; at: string; by: string };
+export type CatalogueEdit = { labelEn?: string; labelBn?: string; description?: string; beta?: boolean; showOnPricing?: boolean; /** Global kill switch: off for every shop while set. */ paused?: FeaturePause | null };
 
 export type PlatformSettings = {
   general: { name: string; supportWhatsapp: string; supportEmail: string; defaultLang: "en" | "bn" };
@@ -214,6 +228,8 @@ export type PlatformData = {
   currentMemberId: string;
   /** plan id → plan ids a shop on it may move to (upgrade/downgrade rules) */
   upgradeRules: Record<string, string[]>;
+  /** Store designs page: per theme, template and palette, which plans (and extra shops) get it. Missing = the tier default. */
+  storeDesigns?: import("./storeDesigns").DesignRules;
 };
 
 export type MockDb = {
@@ -224,6 +240,10 @@ export type MockDb = {
   tenants: Tenant[];
   settings: MockSettings;
   platform: PlatformData;
+  /** feature keys this saved database already knows; newer ones are added to the seed plans once */
+  featureKeysSeen?: string[];
+  /** 2 once the default language moved to English */
+  langDefaultV?: number;
 };
 
 export type ListQuery = { q?: string; page?: number; limit?: number; sort?: string; filter?: Record<string, string> };

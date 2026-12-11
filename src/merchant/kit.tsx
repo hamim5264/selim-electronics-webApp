@@ -9,12 +9,15 @@ import { mockNow } from "../data/mock/store";
 import { parseScaleBarcode } from "../data/shop/posMath";
 import { sellable } from "../data/shop/stock";
 import { useShop } from "../data/shop/store";
-import type { Product, Serial, ShopDb } from "../data/shop/types";
+import { useShopRun } from "../data/shop/actions";
+import { logOverrideTx, pinApprover } from "../data/shop/team";
+import type { Permission, Product, Serial, ShopDb } from "../data/shop/types";
 import type { Branch } from "../data/types";
 import Button from "../ui/Button";
 import Icon from "../ui/Icon";
 import { ProductThumb } from "../ui/Avatar";
 import { Dialog } from "../ui/Sheet";
+import { WRITE_PERMISSION, useRoleAllows } from "./access";
 
 export { Card, ExportMenu, FilterSelect, KV, SearchBox, Tabs, Textarea } from "../workspace/kit";
 
@@ -30,6 +33,8 @@ export type MerchantNavCtx = {
   branches: Branch[];
   /** a concrete branch for actions that need one (the chosen branch, or the default) */
   activeBranch: Branch;
+  /** the nav id on screen: decides which role permission allows writes */
+  module?: string;
 };
 export const MerchantNav = createContext<MerchantNavCtx | null>(null);
 export function useMerchantNav(): MerchantNavCtx {
@@ -37,9 +42,13 @@ export function useMerchantNav(): MerchantNavCtx {
   if (!v) throw new Error("useMerchantNav outside MerchantShell");
   return v;
 }
-/** Writes are allowed only in full mode (not read-only, not locked). */
+/** Writes are allowed only in full mode (not read-only, not locked) and when the member's role may change this module. */
 export function useWritable(): boolean {
-  return useEntitlement().effective.mode === "full";
+  const full = useEntitlement().effective.mode === "full";
+  const nav = useContext(MerchantNav);
+  const allows = useRoleAllows();
+  const need = nav?.module ? WRITE_PERMISSION[nav.module] : undefined;
+  return full && (!need || need.some(allows));
 }
 
 export const branchLabel = (b: Branch | undefined, bn: boolean) => (b ? (bn ? b.nameBn : b.nameEn) : "");
@@ -94,29 +103,37 @@ export function PlanNote({ children }: { children: React.ReactNode }) {
 }
 
 // ── manager PIN ─────────────────────────────────────────────────────────────────
-/** Ask a manager to approve: discount over the cap, below-floor price, void, late return. */
-export function PinDialog({ open, onClose, reason, onApprove }: { open: boolean; onClose: () => void; reason: string; onApprove: (approver: string) => void }) {
+/**
+ * Ask someone with a higher permission to approve one action (discount over the cap, below-floor price, void, late return).
+ * Any active member whose role has `permission` can type their PIN. It grants this action only; both people are logged.
+ */
+export function PinDialog({ open, onClose, reason, permission, onApprove }: { open: boolean; onClose: () => void; reason: string; permission: Permission; onApprove: (approver: string) => void }) {
   const { tr } = useLocale();
-  const pin = useShop(d => d.settings.managerPin);
+  const db = useShop(d => d);
+  const run = useShopRun();
   const [v, setV] = useState("");
   const [err, setErr] = useState(false);
   useEffect(() => { if (open) { setV(""); setErr(false); } }, [open]);
   const submit = () => {
-    if (v === pin) { onApprove("Manager"); onClose(); } else { setErr(true); setV(""); }
+    const who = pinApprover(db, v, permission);
+    if (!who) { setErr(true); setV(""); return; }
+    run((d, c) => logOverrideTx(d, who, permission, reason, c));
+    onApprove(who.name); onClose();
   };
   return (
     <Dialog open={open} onClose={onClose} title={tr("Manager approval", "ম্যানেজারের অনুমোদন")} size="sm"
       footer={<div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button disabled={v.length < 4} onClick={submit}>{tr("Approve", "অনুমোদন")}</Button></div>}>
       <div className="space-y-3">
-        <p className="rounded-xl bg-amber-50 px-3 py-2 text-[13px] text-amber-800">{reason}</p>
+        <p className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-[13px] text-neutral-800">{reason}</p>
         <label className="block">
-          <span className="mb-1.5 block text-[12.5px] font-semibold text-neutral-800">{tr("Manager PIN", "ম্যানেজার পিন")}</span>
+          <span className="mb-1.5 block text-[12.5px] font-semibold text-neutral-800">{tr("Approver's PIN", "অনুমোদনকারীর পিন")}</span>
           <input data-autofocus type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={v} aria-label="Manager PIN"
             onChange={e => { setV(toAsciiDigits(e.target.value).replace(/\D/g, "")); setErr(false); }}
             onKeyDown={e => { if (e.key === "Enter" && v.length >= 4) submit(); }}
             className={`h-14 w-full rounded-xl border px-4 text-center font-mono text-[24px] tracking-[0.5em] focus:outline-none focus:ring-4 focus:ring-black/5 ${err ? "border-red-400" : "border-neutral-200 focus:border-black"}`} />
         </label>
-        {err ? <p className="text-[12.5px] text-red-600">{tr("Wrong PIN", "ভুল পিন")}</p> : <p className="text-[12px] text-neutral-500">{tr("Demo PIN: 1234 (change it in Settings)", "ডেমো পিন: ১২৩৪")}</p>}
+        {err ? <p role="alert" className="text-[12.5px] text-red-600">{tr("Wrong PIN, or this person can't approve this", "ভুল পিন, অথবা ইনি এটি অনুমোদন করতে পারেন না")}</p>
+          : <p className="text-[12px] text-neutral-500">{tr("Demo PINs: owner 1234 · manager 1357", "ডেমো পিন: মালিক ১২৩৪ · ম্যানেজার ১৩৫৭")}</p>}
       </div>
     </Dialog>
   );

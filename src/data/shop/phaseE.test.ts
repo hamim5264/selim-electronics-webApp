@@ -241,7 +241,7 @@ describe("COD reconciliation", () => {
 describe("demo seeds and migration", () => {
   it.each(["selim-electronics", "rang-fashion", "shifa-pharmacy"])("%s: orders at every stage, stock and ledgers reconcile", slug => {
     const db = shop(slug);
-    expect(db.schema).toBe(3);
+    expect(db.schema).toBe(6);
     expect(db.orders.length).toBeGreaterThan(12);
     const st = new Set(db.orders.map(o => o.status));
     for (const s of ["new", "confirmed", "packed", "shipped", "delivered", "returned", "cancelled", "on_hold"]) expect(st.has(s as never)).toBe(true);
@@ -252,14 +252,15 @@ describe("demo seeds and migration", () => {
     expect(verifyLedgers(db).problems).toEqual([]);
     expect(db.sales.filter(s => s.orderId).length).toBe(db.orders.filter(o => o.status === "delivered").length);
   });
-  it("a schema 2 shop upgrades to 3 with default zones and order settings", () => {
+  it("a schema 2 shop upgrades to the latest schema with default zones, order settings and a draft store", () => {
     const db = shop("selim-electronics");
     const { orders: _o, courierAccounts: _c, zones: _z, payouts: _p, disputes: _d, blocklist: _b, ...rest } = db;
     void _o; void _c; void _z; void _p; void _d; void _b;
     const { orders: _so, ...settings } = db.settings;
     void _so;
     const up = migrateShop({ ...rest, schema: 2, settings })!;
-    expect(up.schema).toBe(3);
+    expect(up.schema).toBe(6);
+    expect(up.store.status).toBe("draft");
     expect(up.zones.length).toBe(3);
     expect(up.orders).toEqual([]);
     expect(up.settings.orders.advanceAbove).toBe(500000);

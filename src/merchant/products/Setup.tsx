@@ -209,7 +209,7 @@ function Units() {
   };
   return (
     <>
-      {!can("catalog.units") && <UpgradeCard feature="catalog.units" compact onUpgrade={() => go("subscription")} />}
+      {!can("catalog.units") && <UpgradeCard feature="catalog.units" compact onUpgrade={() => go("billing")} />}
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-[13px] text-neutral-500">{tr("Sell in pieces, boxes, kg or metres. Conversions let a box of 12 count as 12 pieces.", "পিস, বক্স, কেজি বা মিটারে বিক্রি করুন। রূপান্তরে ১ বক্স = ১২ পিস হিসাব হয়।")}</p>
         <Button icon="plus" disabled={!writable} onClick={() => setEdit({ id: uid("u"), name: "", nameBn: "", base: false, decimals: 0, conversions: [] })}>{tr("New unit", "নতুন একক")}</Button>
@@ -265,7 +265,7 @@ function PriceLists() {
   const [edit, setEdit] = useState<PlDraft | null>(null);
   const [q, setQ] = useState("");
   const exists = edit ? db.priceLists.some(p => p.id === edit.id) : false;
-  const KIND: Record<PriceList["kind"], string> = { wholesale: tr("Wholesale", "পাইকারি"), dealer: tr("Dealer", "ডিলার"), custom: tr("Custom", "কাস্টম") };
+  const KIND: Record<PriceList["kind"], string> = { wholesale: tr("Wholesale", "পাইকারি"), dealer: tr("Dealer", "ডিলার"), custom: tr("Custom", "কাস্টম"), online: tr("Online store", "অনলাইন স্টোর") };
   const open = (pl?: PriceList) => { setQ(""); setEdit(pl ? { ...pl, prices: Object.fromEntries(Object.entries(pl.prices).map(([k, v]) => [k, String(v / 100)])) } : { id: uid("pl"), name: "", nameBn: "", kind: "wholesale", minQty: undefined, prices: {} }); };
   const submit = (p: PlDraft) => {
     if (save(d => {
@@ -281,7 +281,7 @@ function PriceLists() {
 
   return (
     <>
-      {!can("catalog.price_lists") && <UpgradeCard feature="catalog.price_lists" compact onUpgrade={() => go("subscription")} />}
+      {!can("catalog.price_lists") && <UpgradeCard feature="catalog.price_lists" compact onUpgrade={() => go("billing")} />}
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-[13px] text-neutral-500">{tr("Different prices for wholesale buyers and dealers. Choose the list at the counter.", "পাইকারি ক্রেতা ও ডিলারের জন্য আলাদা দাম। কাউন্টারে তালিকা বেছে নিন।")}</p>
         <Button icon="plus" disabled={!writable} onClick={() => open()}>{tr("New price list", "নতুন মূল্য তালিকা")}</Button>

@@ -8,8 +8,21 @@ import { Meter } from "../ui/Display";
 
 export function UpgradeCard({ feature, onUpgrade, compact }: { feature: FeatureKey; onUpgrade?: () => void; compact?: boolean }) {
   const { t, settings, money } = useLocale();
-  const { plansWith, addonsWith, plan } = useEntitlement();
+  const { plansWith, addonsWith, plan, pausedInfo } = useEntitlement();
   const meta = settings.lang === "bn" ? FEATURES_BN[feature] : FEATURES[feature];
+  const paused = pausedInfo(feature);
+  if (paused) {
+    return (
+      <div role="status" className={`mx-auto w-full max-w-xl rounded-3xl border border-neutral-200 bg-white text-center ${compact ? "p-6" : "p-8 sm:p-10"}`}>
+        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-neutral-100 text-black">
+          <Icon name="pause" size={22} />
+        </span>
+        <h2 className="mt-5 text-[22px] font-bold tracking-tight text-black">{t("plan.pausedTitle", { feature: meta.label })}</h2>
+        <p className="mx-auto mt-2 max-w-md text-[14px] leading-relaxed text-neutral-600">{t("plan.pausedBody")}</p>
+        <p className="mx-auto mt-4 max-w-md rounded-2xl bg-neutral-50 px-4 py-3 text-[13px] text-neutral-700"><b>{t("plan.pausedReason")}:</b> {paused.reason}</p>
+      </div>
+    );
+  }
   const plans = plansWith(feature);
   const addon = addonsWith(feature)[0];
   const planNames = plans.map(p => (settings.lang === "bn" ? p.nameBn : p.nameEn)).join(", ");

@@ -1,6 +1,6 @@
 // /workspace/shops/:id/:tab: everything about one shop in one place (doc §3.1).
 import { useEffect, useMemo, useState } from "react";
-import { mockNow, useMockDb } from "../../data/mock/store";
+import { mockNow, pausedFeatures, useMockDb } from "../../data/mock/store";
 import type { MockDb, PlatformPayment, Tenant } from "../../data/types";
 import { FEATURES, FEATURE_KEYS, LIMITS, LIMIT_KEYS, UNLIMITED, resolveEntitlements, usageState, type FeatureKey, type LimitKey } from "../../entitlements";
 import { useLocale } from "../../i18n";
@@ -27,10 +27,11 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
-export function effectiveFor(t: Tenant, db: Pick<MockDb, "planVersions" | "addons">, now = mockNow()) {
+export function effectiveFor(t: Tenant, db: Pick<MockDb, "planVersions" | "addons"> & Partial<Pick<MockDb, "platform">>, now = mockNow()) {
   const pv = db.planVersions.find(v => v.id === t.planVersionId);
   return resolveEntitlements({
     planVersion: pv ?? { features: [], limits: {} },
+    paused: db.platform ? pausedFeatures(db as MockDb) : [],
     status: t.status,
     now,
     addons: t.addons.map(a => { const d = db.addons.find(z => z.id === a.addonId); return { grantsFeatures: d?.grantsFeatures ?? [], limitIncrements: d?.limitIncrements ?? {}, qty: a.qty, endsAt: a.endsAt }; }),

@@ -10,7 +10,9 @@ import { MoneyInput, Select, TextInput, Toggle } from "../../ui/Form";
 import Icon from "../../ui/Icon";
 import Sheet from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
-import { editCatalogue, saveAddon, saveFlag } from "../actions";
+import { useConfirm, usePrompt } from "../../ui/Confirm";
+import { editCatalogue, pauseFeature, resumeFeature, saveAddon, saveFlag } from "../actions";
+import { effectiveFor } from "./Shop360";
 import { Card, NoPermission, SearchBox, Textarea, useCan } from "../kit";
 
 // ── catalogue ───────────────────────────────────────────────────────────────────
@@ -18,9 +20,30 @@ export default function Catalogue() {
   const edits = useMockDb(d => d.platform.catalogue);
   const versions = useMockDb(d => d.planVersions);
   const plans = useMockDb(d => d.plans);
+  const tenants = useMockDb(d => d.tenants);
+  const addons = useMockDb(d => d.addons);
   const can = useCan();
   const toast = useToast();
+  const confirm = useConfirm();
+  const prompt = usePrompt();
   const [q, setQ] = useState("");
+  const [onlyPaused, setOnlyPaused] = useState(false);
+  const pausedCount = FEATURE_KEYS.filter(k => edits[k]?.paused).length;
+  /** shops whose plan, add-ons or overrides give the feature: the ones a pause reaches */
+  const usersOf = (k: FeatureKey) => tenants.filter(t => !["closed", "rejected"].includes(t.status) && effectiveFor(t, { planVersions: versions, addons }).features.has(k)).length;
+  const pause = async (k: FeatureKey) => {
+    const n = usersOf(k);
+    const reason = await prompt({ title: `Pause ${label(k)} for every shop?`, body: `It turns off right away for ${n} shop${n === 1 ? "" : "s"}, whatever their plan, add-ons or overrides say. Their data is kept. Shops see "Temporarily unavailable" with your reason.`, label: "Reason shops will see", placeholder: "e.g. bKash is down; we're fixing it", confirmLabel: "Pause feature", maxLength: 140 });
+    if (reason === null) return;
+    if (reason.trim().length < 5) { toast("Write a reason of at least 5 characters", "error"); return; }
+    pauseFeature(k, reason);
+    toast(`${label(k)} paused for all shops`);
+  };
+  const resume = async (k: FeatureKey) => {
+    if (!(await confirm({ title: `Resume ${label(k)}?`, body: "Shops that have it in their plan, add-ons or overrides get it back right away.", confirmLabel: "Resume feature" }))) return;
+    resumeFeature(k);
+    toast(`${label(k)} resumed`);
+  };
   const [open, setOpen] = useState<FeatureKey | null>(null);
   const label = (k: FeatureKey) => edits[k]?.labelEn ?? FEATURES[k].label;
   const inPlans = (k: FeatureKey) => plans.filter(p => versions.some(v => v.planId === p.id && v.features.includes(k))).map(p => p.nameEn);
@@ -35,9 +58,15 @@ export default function Catalogue() {
   return (
     <div className="space-y-4">
       <PageHeader eyebrow="Sell" title="Feature catalogue" subtitle={`${FEATURE_KEYS.length} features · ${LIMIT_KEYS.length} limits. Keys come from code and can't be created here.`} />
-      <SearchBox value={q} onChange={setQ} placeholder="Search features or keys" />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1"><SearchBox value={q} onChange={setQ} placeholder="Search features or keys" /></div>
+        <button onClick={() => setOnlyPaused(!onlyPaused)} aria-pressed={onlyPaused} className={`inline-flex h-11 items-center gap-2 rounded-xl border px-3.5 text-[13px] font-semibold ${onlyPaused ? "border-black bg-black text-white" : "border-neutral-200 bg-white"}`}>
+          <Icon name="pause" size={14} /> Paused · {pausedCount}
+        </button>
+      </div>
+      {onlyPaused && !pausedCount && <Card><p className="text-[13.5px] text-neutral-500">No feature is paused. Every shop gets what its plan, add-ons and overrides give it.</p></Card>}
       {FEATURE_GROUPS.map(g => {
-        const keys = FEATURE_KEYS.filter(k => FEATURES[k].group === g.key && `${k} ${label(k)}`.toLowerCase().includes(q.toLowerCase()));
+        const keys = FEATURE_KEYS.filter(k => FEATURES[k].group === g.key && (!onlyPaused || edits[k]?.paused) && `${k} ${label(k)}`.toLowerCase().includes(q.toLowerCase()));
         if (!keys.length) return null;
         return (
           <Card key={g.key} title={`${g.label} · ${g.labelBn}`} pad={false}>
@@ -49,10 +78,11 @@ export default function Catalogue() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-[13.5px] font-semibold text-black">{label(k)}</span>
                         <code className="rounded bg-neutral-100 px-1.5 text-[11px] text-neutral-500" title="Code key (read-only)">{k}</code>
+                        {edits[k]?.paused && <StatusBadge tone="danger">paused</StatusBadge>}
                         {edits[k]?.beta && <StatusBadge tone="brand" dot={false}>beta</StatusBadge>}
                         {edits[k]?.showOnPricing === false && <StatusBadge dot={false}>hidden on pricing</StatusBadge>}
                       </div>
-                      <div className="mt-0.5 truncate text-[12.5px] text-neutral-500">{edits[k]?.description ?? FEATURES[k].description}</div>
+                      <div className="mt-0.5 truncate text-[12.5px] text-neutral-500">{edits[k]?.paused ? `Paused: ${edits[k]!.paused!.reason}` : edits[k]?.description ?? FEATURES[k].description}</div>
                     </div>
                     <span className="hidden shrink-0 text-[12px] text-neutral-500 sm:block">{inPlans(k).join(", ") || "No plan"}</span>
                   </button>
@@ -71,6 +101,22 @@ export default function Catalogue() {
         {sel && (
           <div className="space-y-4">
             <div className="flex items-center gap-2 rounded-xl bg-neutral-50 p-3 text-[12.5px]"><Icon name="lock" size={13} /> Code key <code className="font-semibold">{sel.k}</code> · group {FEATURES[sel.k].group}</div>
+            <div className={`rounded-2xl border p-4 ${sel.e.paused ? "border-black" : "border-neutral-200"}`}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-semibold">{sel.e.paused ? "Paused for every shop" : "Live"}</div>
+                  <div className="mt-0.5 text-[12.5px] text-neutral-500">
+                    {sel.e.paused
+                      ? <>“{sel.e.paused.reason}” · {sel.e.paused.by}, {new Date(sel.e.paused.at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</>
+                      : <>On for {usersOf(sel.k)} shops through plans, add-ons or overrides. Pause turns it off for all of them at once.</>}
+                  </div>
+                </div>
+                {can("catalogue.edit") && (sel.e.paused
+                  ? <Button size="sm" icon="play" onClick={() => resume(sel.k)}>Resume</Button>
+                  : <Button size="sm" variant="danger" icon="pause" onClick={() => pause(sel.k)}>Pause</Button>)}
+              </div>
+            </div>
+            <div className="text-[12px] text-neutral-500">Which plans include it: <b className="text-neutral-700">{inPlans(sel.k).join(", ") || "none"}</b>. Change that in Plans → Edit; for one shop use Shops → Overrides.</div>
             <TextInput label="Label (English)" value={form.labelEn} onChange={e => setForm({ ...form, labelEn: e.target.value })} />
             <TextInput label="লেবেল (বাংলা)" value={form.labelBn} onChange={e => setForm({ ...form, labelBn: e.target.value })} />
             <Textarea label="Description" value={form.description} onChange={v => setForm({ ...form, description: v })} />

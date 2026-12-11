@@ -244,22 +244,95 @@ create table payment_sessions (id uuid pk, tenant_id uuid, order_id uuid, gatewa
 
 ## 8. Acceptance checklist
 
-- [ ] All 3 themes render the Selim Electronics, Rang Fashion and Shifa Pharmacy demo data at 390, 768, 1280 and 1600 px.
-- [ ] Editor: reorder, hide and add sections, change colours, undo/redo, save the draft. Publish updates the live storefront, and a version rollback works.
-- [ ] Product page with variants switches price, stock and images per variant.
-- [ ] Checkout:
+- [x] All 3 themes render the Selim Electronics, Rang Fashion and Shifa Pharmacy demo data at 390, 768, 1280 and 1600 px.
+- [x] Editor: reorder, hide and add sections, change colours, undo/redo, save the draft. Publish updates the live storefront, and a version rollback works.
+- [x] Product page with variants switches price, stock and images per variant.
+- [x] Checkout:
   - COD order appears in the admin inbox with source "storefront";
   - an advance order shows the advance as paid;
   - a High risk phone is forced to OTP or an advance;
   - a failed mock gateway payment leaves the order in `pending_payment` and it expires.
-- [ ] Tracking by phone + order number shows the timeline; a wrong combination shows a generic "not found".
-- [ ] Customer OTP login shows only this shop's orders.
-- [ ] Bangla toggle on the storefront works, product names fall back correctly, and money uses lakh grouping.
-- [ ] A suspended shop shows the closed page.
-- [ ] Lighthouse mobile performance ≥ 85 on the mock build (the home page with 20 products).
+- [x] Tracking by phone + order number shows the timeline; a wrong combination shows a generic "not found".
+- [x] Customer OTP login shows only this shop's orders.
+- [x] Bangla toggle on the storefront works, product names fall back correctly, and money uses lakh grouping.
+- [x] A suspended shop shows the closed page.
+- [ ] Lighthouse mobile performance ≥ 85 on the mock build (the home page with 20 products). *Not run yet: needs a Lighthouse run against the deployed build (see §10.6).*
 
 ## 9. Open questions and risks
 
 - **SEO for an SPA** is weak. Decide SSR on the Worker vs pre-rendering in phase H (ADR).
 - **OTP SMS costs:** who pays for storefront OTP SMS? Proposal: counted against the shop's `limit.sms_month`.
 - **Marketplace (all shops in one place):** postponed. The data model already supports it (published products plus tenant), but it needs its own search, moderation and payout design.
+
+## 10. Implementation status (11 Dec 2026)
+
+**Phase F UI is done**, apart from the Lighthouse score (§10.6). Shop data is now at schema version 4: `migrate.ts` upgrades older shops in place by adding a `store` with the theme that fits the shop's vertical.
+
+### 10.1 Data layer: `src/data/shop/`
+
+| File | What it holds |
+|---|---|
+| `types.ts` | `StoreState`: live/draft status, settings (checkout rules, accounts, contact, SEO and tracking IDs, closed mode, policies), the draft and published theme documents, up to 20 versions, pages, header and footer menus, the custom domain, customer accounts, and daily visits. Orders gain `pending_payment`, `pendingPayment` and `trackToken`; price lists gain the `online` kind |
+| `themes.ts` | Three starter themes (Bazaar, Gadget, Bou) with colour tokens and default home sections, the 11 section types with default settings, and the theme for each vertical |
+| `storefront.ts` | Catalogue (published products, variants, Online price list, stock state, search, filters and sort), cart re-validation, the checkout quote (online promotions and coupons, VAT, zone charge, pay-now and COD split), the OTP/advance rule by risk level, `placeStoreOrderTx`, tracking, customer accounts and wishlist, and the admin transactions (draft, publish, rollback, unpublish, settings, pages, menus, domain) |
+| `orders.ts` | `createOrderTx` takes an online promotion and an awaiting payment: the order holds stock in `pending_payment` for 30 minutes. `paymentResultTx` records a failure or a success; `expirePendingTx` cancels unpaid orders and releases stock |
+| `seed.ts`, `seedOrders.ts` | Each demo store is published twice (two versions to roll back to) and has 14 days of visits; 5 of the 21 seeded orders come from the online store |
+| `phaseF.test.ts` | 19 unit tests: visibility, variants, Online prices, search, cart re-validation, quotes per zone, the high-risk rule, COD order into the inbox, idempotency, advance and online payment (fail, pay, expire), closed mode and minimum order, tracking, accounts, publish and rollback, domain steps, demo stores, and the v3 → v4 migration |
+
+### 10.2 Public store: `src/storefront/`
+
+| File | What it holds |
+|---|---|
+| `StorefrontApp.tsx` | Routes `/:shop/…`. A locked shop, or one without `storefront.basic`, shows the closed page, as does a store that isn't published. Closed mode shows a banner and blocks checkout. Counts one visit per browser per day; sets the page title and description from the SEO settings |
+| `context.tsx` | Shop data, the theme shown (published, or the editor's draft), the cart (saved per shop), the signed-in customer and navigation |
+| `sections.tsx` | One component per section type; the flash sale has a live countdown |
+| `components.tsx` | Header (menus, search, language, account, cart), footer (DevEngine credit unless `branding.remove_devengine`), product card and image, price with MRP, stock badge, cart drawer and floating WhatsApp/Messenger/call buttons |
+| `pages.tsx` | Home, catalogue and category (filters in a sheet on phones, sidebar on desktop, all in the URL), product (variant picker that switches price, stock and image; warranty; delivery charge by district; WhatsApp order; notify-me), cart, checkout, the order page with the mock payment gateway, tracking, account (OTP sign-in, orders, addresses, wishlist, points), custom pages and policies |
+
+### 10.3 Admin: `src/merchant/online-store/`
+
+| Screen | Notes |
+|---|---|
+| Overview | Live/draft badges, unpublished changes, visits, online orders, sales and conversion, visits per day, launch checklist, view, publish and unpublish |
+| Theme editor | Full screen. Sections: add, reorder, hide, delete, and a settings form per type. Style: theme switch, colours, roundness, text size, header and footer. Versions with restore. Undo/redo (50 steps, also Ctrl/⌘+Z), save draft, publish with a note, unsaved-changes warning. The preview renders the real store in an iframe at phone, tablet or desktop width. Without `storefront.builder` only colours and text size can change |
+| Pages, Navigation | Store pages with Bangla titles; header and footer menus pointing at pages, categories and policies |
+| Settings | Store name, contact and social links, checkout (COD, online payment, advance delivery charge, OTP, minimum order, accounts), SEO, Pixel and GA4 IDs, closed mode, the four policies |
+| Domain | Add a hostname, DNS records to copy, a mock check through DNS → verifying → SSL → live, remove |
+
+The order inbox has an **Awaiting payment** tab, and **Demo controls → Run scheduled jobs** also cancels expired online payments.
+
+### 10.4 Entitlements wired in this phase
+
+`storefront.basic`, `storefront.builder`, `storefront.custom_domain`, `storefront.customer_accounts`, `storefront.online_payment`, `branding.remove_devengine` and `limit.orders_month` (when the limit is reached, checkout shows "Ordering is paused" with a WhatsApp link).
+
+### 10.5 Demo tips
+
+- Open `/selim-electronics`. At checkout, Selim asks cash-on-delivery buyers for an OTP; the code appears as a "Demo SMS" message.
+- Use 01911000003 to see the high-risk rule: verify the phone or pay the delivery charge first.
+- Choose **Pay online now** to try the mock gateway: fail once, then pay.
+
+### 10.6 Verified
+
+- `tsc` clean, 191 vitest tests pass (19 new), `vite build` passes.
+- Puppeteer: home, catalogue, sorted catalogue, category, product, cart, checkout, tracking, account, a custom page, a policy, a missing page, and every admin online-store screen including the editor, on Selim Electronics, Rang Fashion and Shifa Pharmacy at 390, 768, 1280 and 1600 px, with no horizontal overflow and no page errors.
+- A flow script places a COD order after OTP, shows a high-risk buyer blocked until they verify, and pays online after one failed attempt. All three orders appear in the admin inbox. It also opens a product with variants (sizes and colours) and switches the store to Bangla.
+- Not checked in a browser: the suspended-shop page (covered by the entitlement mode check) and the Lighthouse score. Lighthouse needs a run against the deployed GitHub Pages build.
+
+### 10.7 Left for later phases
+
+- Real OTP SMS, the payment gateway, DNS checks and SSL: phase H (all mocked here).
+- Server rendering or pre-rendering for SEO (§9).
+- Product images are links in the demo data; image upload and resizing come with storage in phase H.
+
+### 10.8 Store designs (added after the first phase F pass)
+
+Shops now pick from **8 themes**, **8 templates** and **16 colour palettes**, and Super Admin decides which plans include each one.
+
+- **Themes** set the look: font (modern, serif, rounded), cards (outlined, shadow, flat), buttons (solid, pill, outline), header (classic, centred logo, coloured) and starting colours. Basic: Bazaar, Gadget, Bou, Minimal. Premium: Mart, Care, Noir, Utsob. Changing the theme keeps the shop's sections.
+- **Templates** set up the home page sections. Basic: General store, Electronics, Fashion, Grocery. Premium: Pharmacy, Eid & campaign sale, Single product, Big catalogue. Applying one keeps the look and colours.
+- **Palettes**: 8 basic and 8 premium. A unit test checks that every palette keeps text readable (white on the main colour ≥ 4.5:1, body text ≥ 7:1, accent ≥ 3:1). Shops can still pick their own colours on any plan.
+- **Plan rules** (`src/data/storeDesigns.ts`): an item without a rule follows its tier (basic = every plan, premium = Growth and up). Super Admin → **Store designs** (`/workspace/store-designs`) edits each item (included plans, extra shops, hidden, a New/Popular badge) or all of them at once in the **Plan matrix**. Every change is audited.
+- **In the editor**: a **Templates** tab; the Style tab shows theme and palette pickers with locks, and a "Fine-tune the look" panel. A locked item can be previewed, but publishing is blocked with a note naming the plans that include it. A hidden item disappears from the pickers; a shop already using it keeps its live store. Without `storefront.builder` a shop can change palettes, its own colours and text size only.
+- Stores saved before this change get their theme's look automatically (`lookOf`); no data migration is needed.
+- Checked: 9 new unit tests (200 in total); in a browser, Selim published Utsob with the Eid template, Rang (Starter) was blocked from publishing a premium palette, the Super Admin page and matrix loaded, and the page sweep at 390 and 1280 px showed no errors.
+

@@ -61,7 +61,7 @@ export function taxLine(net: number, vatRate: number, sdRate: number, inclusive:
   return { base: net, sd, vat, total: net + sd + vat };
 }
 
-export function computeCart(lines: MathLine[], cartDiscount?: Discount, opts: { rounding?: boolean } = {}): CartResult {
+export function computeCart(lines: MathLine[], cartDiscount?: Discount, opts: { rounding?: boolean; step?: 1 | 5 } = {}): CartResult {
   const gross = lines.map(l => roundHalfUp(l.unitPrice * l.qty));
   const lineDisc = lines.map((l, i) => discountAmount(l.discount, gross[i]));
   const promo = lines.map((l, i) => Math.max(0, Math.min(gross[i] - lineDisc[i], roundHalfUp(l.promoDiscount ?? 0))));
@@ -75,7 +75,8 @@ export function computeCart(lines: MathLine[], cartDiscount?: Discount, opts: { 
   });
   const sum = (f: (r: LineResult) => number) => results.reduce((s, r) => s + f(r), 0);
   const raw = sum(r => r.total);
-  const rounded = opts.rounding ? roundHalfUp(raw / 100) * 100 : raw;
+  const step = (opts.step ?? 1) * 100;
+  const rounded = opts.rounding ? roundHalfUp(raw / step) * step : raw;
   return {
     lines: results,
     subtotal: sum(r => r.gross),
@@ -123,11 +124,12 @@ export function landedPerUnit(lines: { qty: number; cost: number }[], charges: n
 }
 
 /** Scale barcode: prefix + item code + value (+ check digit). Value is grams or paisa. */
-export function parseScaleBarcode(code: string, cfg: { prefix: string; itemDigits: number; valueDigits: number; mode: "weight" | "price" }) {
+/** Scale label: prefix + item code + value. Weight is in kg with `decimals` places (default 3: grams); price in taka with `decimals` places (default 2: poisha). */
+export function parseScaleBarcode(code: string, cfg: { prefix: string; itemDigits: number; valueDigits: number; mode: "weight" | "price"; decimals?: number }) {
   if (!/^\d+$/.test(code) || !code.startsWith(cfg.prefix)) return null;
   const need = cfg.prefix.length + cfg.itemDigits + cfg.valueDigits;
   if (code.length < need) return null;
   const item = code.slice(cfg.prefix.length, cfg.prefix.length + cfg.itemDigits);
   const value = Number(code.slice(cfg.prefix.length + cfg.itemDigits, need));
-  return cfg.mode === "weight" ? { item, qty: value / 1000 } : { item, price: value };
+  return cfg.mode === "weight" ? { item, qty: value / 10 ** (cfg.decimals ?? 3) } : { item, price: Math.round((value * 100) / 10 ** (cfg.decimals ?? 2)) };
 }

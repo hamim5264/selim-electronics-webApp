@@ -13,7 +13,7 @@ export function useChecklist() {
   const p = db.settings.payments;
   const items = [
     { id: "products", done: countedProducts(db) > 0, label: tr("Add products", "পণ্য যোগ করুন"), hint: tr("Your catalogue powers the POS and online store", "POS ও অনলাইন স্টোরের জন্য"), go: "products/new", icon: "products" },
-    { id: "staff", done: db.invites.length > 0, label: tr("Invite staff", "স্টাফ আমন্ত্রণ"), hint: tr("Cashiers sign in with their own PIN", "ক্যাশিয়াররা নিজের পিন দিয়ে ঢুকবেন"), go: "employees", icon: "employees" },
+    { id: "staff", done: db.invites.length > 0 || db.members.length > 3, label: tr("Invite staff", "স্টাফ আমন্ত্রণ"), hint: tr("Cashiers sign in with their own PIN", "ক্যাশিয়াররা নিজের পিন দিয়ে ঢুকবেন"), go: "employees", icon: "employees" },
     { id: "sale", done: db.sales.length > 0, label: tr("Make your first sale", "প্রথম বিক্রি করুন"), hint: tr("Open the POS and sell one item", "POS খুলে একটি পণ্য বিক্রি করুন"), go: "pos", icon: "pos" },
     { id: "payments", done: p.bkash || p.nagad || p.card || p.bangla_qr || p.rocket || p.upay, label: tr("Set up payments", "পেমেন্ট সেটআপ"), hint: tr("bKash, Nagad, card or Bangla QR", "বিকাশ, নগদ, কার্ড বা বাংলা QR"), go: "settings", icon: "wallet" },
     { id: "store", done: db.onboarding.storefrontPublished, label: tr("Publish your online store", "অনলাইন স্টোর প্রকাশ"), hint: tr("Customers order from your own link", "গ্রাহকরা আপনার লিংক থেকে অর্ডার করবেন"), go: "online-store", icon: "globe" },
@@ -31,6 +31,26 @@ export default function SetupChecklist() {
   if (dismissed) return null;
   const all = done === items.length;
   const r = 26, c = 2 * Math.PI * r;
+  const left = items.filter(i => !i.done);
+  // Nearly done: a slim bar with only the remaining steps, so it doesn't push today's numbers down.
+  if (!all && left.length <= 2) {
+    return (
+      <section className="flex flex-col gap-3 rounded-2xl border border-neutral-200 bg-white p-4 sm:flex-row sm:items-center sm:px-5" aria-label={tr("Setup checklist", "সেটআপ চেকলিস্ট")}>
+        <div className="min-w-0 sm:w-56">
+          <div className="text-[13.5px] font-semibold">{tr("Almost set up", "সেটআপ প্রায় শেষ")} · {num(done)}/{num(items.length)}</div>
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-neutral-100"><div className="h-full rounded-full bg-brand" style={{ width: `${(done / items.length) * 100}%` }} /></div>
+        </div>
+        <div className="flex flex-1 flex-wrap gap-2">
+          {left.map(i => (
+            <button key={i.id} onClick={() => go(i.go)} className="inline-flex items-center gap-2 rounded-full border border-neutral-200 py-1.5 pl-1.5 pr-3 text-[13px] font-semibold hover:border-black">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-neutral-100"><Icon name={i.icon} size={13} /></span>
+              {i.label}<Icon name="chevronRight" size={14} className="text-neutral-400" />
+            </button>
+          ))}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="overflow-hidden rounded-3xl bg-[#0a0a0a] text-white" aria-label={tr("Setup checklist", "সেটআপ চেকলিস্ট")}>
       <div className="flex flex-wrap items-center gap-4 px-5 pt-5 sm:px-6">

@@ -6,6 +6,7 @@ import type { PlatformSettings } from "../../data/types";
 import Button from "../../ui/Button";
 import { PageHeader, StatusBadge } from "../../ui/Display";
 import { MoneyInput, Select, StickySaveBar, TextInput, Toggle } from "../../ui/Form";
+import { useConfirm } from "../../ui/Confirm";
 import { useToast } from "../../ui/Toast";
 import { saveSettings } from "../actions";
 import { Card, NoPermission, Tabs, Textarea, useCan, useWs } from "../kit";
@@ -70,7 +71,7 @@ function General() {
         <TextInput label="Platform name" value={d.draft.name} onChange={e => d.setDraft({ ...d.draft, name: e.target.value })} />
         <TextInput label="Support WhatsApp" value={d.draft.supportWhatsapp} onChange={e => d.setDraft({ ...d.draft, supportWhatsapp: e.target.value })} />
         <TextInput label="Support email" value={d.draft.supportEmail} onChange={e => d.setDraft({ ...d.draft, supportEmail: e.target.value })} />
-        <Select label="Default language for new shops" value={d.draft.defaultLang} onChange={v => d.setDraft({ ...d.draft, defaultLang: v as "en" | "bn" })} options={[{ value: "bn", label: "বাংলা" }, { value: "en", label: "English" }]} />
+        <Select label="Default language for new shops" value={d.draft.defaultLang} onChange={v => d.setDraft({ ...d.draft, defaultLang: v as "en" | "bn" })} options={[{ value: "en", label: "English (US)" }, { value: "bn", label: "বাংলা" }]} />
       </div>
       <Save k="general" d={d} />
     </Card>
@@ -221,6 +222,7 @@ function Reserved() {
 function DemoData() {
   const clock = useMockDb(d => d.settings.clockOffsetDays);
   const toast = useToast();
+  const confirm = useConfirm();
   return (
     <Card title="Demo data" subtitle="Only in the UI build. Phase H removes this tab." className="max-w-2xl">
       <p className="text-[13px] text-neutral-600">Move the mock clock to test trials, grace periods and override expiry. Current offset: <b>{clock} days</b>.</p>
@@ -229,7 +231,7 @@ function DemoData() {
         <Button variant="ghost" onClick={() => mockStore.update(d => ({ ...d, settings: { ...d.settings, clockOffsetDays: 0 } }))}>Reset clock</Button>
       </div>
       <div className="mt-6 border-t border-neutral-100 pt-4">
-        <Button variant="danger" onClick={() => { if (window.confirm("Reset all demo data? Every change you made is lost.")) { mockStore.reset(); toast("Demo data reset"); } }}>Reset all demo data</Button>
+        <Button variant="danger" onClick={async () => { if (await confirm({ title: "Reset all demo data?", body: "Every change you made across the platform is lost and the original demo data comes back.", confirmLabel: "Reset demo data", tone: "danger" })) { mockStore.reset(); toast("Demo data reset"); } }}>Reset all demo data</Button>
       </div>
     </Card>
   );

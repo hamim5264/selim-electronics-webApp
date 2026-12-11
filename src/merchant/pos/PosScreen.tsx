@@ -18,6 +18,7 @@ import Button from "../../ui/Button";
 import Icon from "../../ui/Icon";
 import Sheet, { Dialog } from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
+import { useActor, useCan } from "../access";
 import { PinDialog, branchLabel, lookupCode, productName, simulateScan, useMerchantNav, useScanner, useWritable } from "../kit";
 import ReturnFlow from "../sales/ReturnFlow";
 import { ReceiptView, cashierName, usePrintReceipt } from "../sales/Receipt";
@@ -30,13 +31,14 @@ import { useSaleFeatures, useSmsLimit } from "../money/shared";
 import { OpenSessionDialog } from "../cash/SessionDialogs";
 import EntrySheet from "../customers/EntrySheet";
 
-const CASHIER = "s2";
 type Approval = { by: string; pct: number; floors: string[] };
 type Modal = null | "customer" | "discount" | "held" | "pay" | "pin" | "return" | "cart" | "coupon" | "open" | "collect";
 
 export default function PosScreen() {
   const { tr, bn, money, num, date } = useLocale();
   const { tenant, can, plansWith } = useEntitlement();
+  const { member: actor, role: actorRole } = useActor();
+  const canDo = useCan();
   /** "Returns are on the Starter plan": names the cheapest plan that has the feature */
   const upsell = (f: FeatureKey, en: string, bnText: string) => {
     const pl = plansWith(f)[0];
@@ -107,9 +109,13 @@ export default function PosScreen() {
   const anyOpen = modal !== null && modal !== "cart" || !!variantOf || !!serialFor || !!keypad || !!lineDisc || !!done;
 
   // manager approval stays valid while the discount doesn't grow and no new below-floor line appears
-  const cap = db.settings.cashierDiscountCapPct;
-  const approvedBy = approval && cart.discountPct <= approval.pct + 1e-9 && cart.floorLines.every(l => approval.floors.includes(l.key)) ? approval.by : null;
-  const needsPin = (cart.discountPct > cap + 1e-9 || cart.floorLines.length > 0) && !approvedBy;
+  // the acting member's role sets their discount cap; roles with the special permissions approve themselves
+  const cap = canDo("sales.discount.above_limit") ? 100 : (actorRole?.discountLimitPct ?? db.settings.cashierDiscountCapPct);
+  const floorsOk = cart.floorLines.length === 0 || canDo("sales.price.below_min");
+  const selfApproved = cart.floorLines.length > 0 && floorsOk && cart.discountPct <= cap + 1e-9 ? actor.name : null;
+  const approvedBy = (approval && cart.discountPct <= approval.pct + 1e-9 && cart.floorLines.every(l => approval.floors.includes(l.key)) ? approval.by : null) ?? selfApproved;
+  const needsPin = (cart.discountPct > cap + 1e-9 || !floorsOk) && !approvedBy;
+  const pinPermission = !pinNote && cart.floorLines.length && !floorsOk ? "sales.price.below_min" : "sales.discount.above_limit";
   const pinReason = pinNote ?? (cart.floorLines.length
     ? tr("{n} item(s) are below the minimum price.", "{n}টি পণ্য সর্বনিম্ন দামের নিচে।", { n: cart.floorLines.length })
     : tr("Discount of {pct}% is over the cashier limit of {cap}%.", "{pct}% ছাড় ক্যাশিয়ারের সীমা {cap}% এর বেশি।", { pct: cart.discountPct.toFixed(1), cap }));
@@ -190,7 +196,7 @@ export default function PosScreen() {
     setBusy(true);
     try {
       const r = run((d, ctx) => completeSaleTx(d, {
-        idempotencyKey: cart.idemKey, branchId, registerId, cashierId: CASHIER, customerId: cart.customer?.id ?? null,
+        idempotencyKey: cart.idemKey, branchId, registerId, cashierId: actor.id, customerId: cart.customer?.id ?? null,
         lines: cart.lines, cartDiscount: cart.cartDiscount, payments, approvedBy, discountCapPct: cap,
         sessionId: session?.id ?? null, couponCode: cart.coupon || null, features,
       }, ctx));
@@ -257,9 +263,9 @@ export default function PosScreen() {
 
   const header = (
     <div className="flex items-center gap-3">
-      <Avatar name={cashierName(CASHIER)} size={36} className="ring-2 ring-white/15" />
+      <Avatar name={cashierName(actor.id, db)} size={36} className="ring-2 ring-white/15" />
       <div className="min-w-0 flex-1 leading-tight">
-        <div className="truncate text-[13.5px] font-semibold">{cashierName(CASHIER)}</div>
+        <div className="truncate text-[13.5px] font-semibold">{cashierName(actor.id, db)}</div>
         <div className="truncate text-[12px] text-neutral-400">{branchName}</div>
       </div>
       <label className="relative flex items-center">
@@ -418,7 +424,7 @@ export default function PosScreen() {
           else cart.add(serialFor.product, ids.length, ids);
         }} />
       <HeldSales open={modal === "held"} onClose={() => setModal(null)} branchId={branchId} onResume={resume} />
-      <PinDialog open={modal === "pin"} onClose={() => setModal(null)} reason={pinReason}
+      <PinDialog open={modal === "pin"} onClose={() => setModal(null)} reason={pinReason} permission={pinPermission}
         onApprove={by => { setApproval({ by, pct: cart.discountPct, floors: cart.floorLines.map(l => l.key) }); setPinNote(null); const next = afterPin; setAfterPin(null); setTimeout(() => setModal(next), 0); }} />
       <PaymentSheet open={modal === "pay"} onClose={() => setModal(null)} total={cart.priced.total} hasCustomer={!!cart.customer} canSplit={can("pos.split_tender")} splitNote={upsell("pos.split_tender", "Split payments are on the", "ভাগ করে পেমেন্ট")} busy={busy} onComplete={complete} customer={cart.customer} features={features} />
       <CouponDialog open={modal === "coupon"} cart={cart} onClose={() => setModal(null)} />
@@ -464,7 +470,7 @@ export default function PosScreen() {
             </div>
             <div className="mt-4 flex justify-center rounded-2xl bg-neutral-100 p-4">
               <div className="origin-top scale-[0.92] bg-white shadow-sm">
-                <ReceiptView sale={done} db={db} settings={db.settings} branchName={branchName} cashier={cashierName(done.cashierId)} />
+                <ReceiptView sale={done} db={db} settings={db.settings} branchName={branchName} cashier={cashierName(done.cashierId, db)} />
               </div>
             </div>
           </div>

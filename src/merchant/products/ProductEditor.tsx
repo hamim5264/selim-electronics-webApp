@@ -202,7 +202,7 @@ export default function ProductEditor({ id }: { id?: string }) {
       {blockedNew && (
         <div className="flex flex-col gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center">
           <p className="flex-1 text-[13px] font-medium text-red-800">{tr("You've used all {n} products on your plan. Upgrade or archive old products to add more.", "প্ল্যানের {n}টি পণ্যই ব্যবহার হয়েছে। আরও যোগ করতে আপগ্রেড করুন বা পুরনো পণ্য আর্কাইভ করুন।", { n: num(limit.max ?? 0) })}</p>
-          <Button icon="zap" onClick={() => go("subscription")}>{tr("Upgrade plan", "প্ল্যান আপগ্রেড")}</Button>
+          <Button icon="zap" onClick={() => go("billing")}>{tr("Upgrade plan", "প্ল্যান আপগ্রেড")}</Button>
         </div>
       )}
 

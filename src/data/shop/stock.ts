@@ -49,7 +49,7 @@ export function allocateFefo(db: Pick<ShopDb, "batches" | "movements">, productI
 }
 
 /** Orders that hold stock (phase E §5.2): confirmed or packed, or on hold from one of those. */
-export const holdsStock = (o: Pick<Order, "status" | "holdFrom">) => o.status === "confirmed" || o.status === "packed" || (o.status === "on_hold" && (o.holdFrom === "confirmed" || o.holdFrom === "packed"));
+export const holdsStock = (o: Pick<Order, "status" | "holdFrom">) => o.status === "pending_payment" || o.status === "confirmed" || o.status === "packed" || (o.status === "on_hold" && (o.holdFrom === "confirmed" || o.holdFrom === "packed"));
 /** Quantity of a product reserved by online orders at a branch (bundles reserve their parts). */
 export function reservedQty(db: Pick<ShopDb, "orders" | "products">, productId: string, branchId: string, excludeOrderId?: string): number {
   let q = 0;

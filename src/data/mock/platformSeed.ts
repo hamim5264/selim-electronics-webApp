@@ -139,7 +139,7 @@ export function buildPlatformSeed(tenants: Tenant[], versions: PlanVersion[]): P
     ],
     catalogue: {},
     settings: {
-      general: { name: "DevEngine POS", supportWhatsapp: "+8801700000000", supportEmail: "support@devengine.app", defaultLang: "bn" },
+      general: { name: "DevEngine POS", supportWhatsapp: "+8801700000000", supportEmail: "support@devengine.app", defaultLang: "en" },
       lifecycle: { graceDays: 7, restrictionDays: 14, retentionDays: 90, trialDays: 14 },
       tax: { vatPct: 5, bin: "004512345-0101", invoicePrefix: "DE-2026-" },
       gateways: [

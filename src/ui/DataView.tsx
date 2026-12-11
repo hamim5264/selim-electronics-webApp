@@ -1,5 +1,28 @@
 // Table on ≥768px, cards below. Includes loading, empty and error states.
+import { useEffect, useState } from "react";
+import { useMockDb } from "../data/mock/store";
 import { EmptyState, ErrorState, Skeleton } from "./States";
+
+/**
+ * Demo: lists load through the mock "network" — Demo controls' slow-network and error toggles show the
+ * skeleton and the error state on every list (phase H: the real request drives these).
+ */
+function useSimulatedLoad(enabled: boolean) {
+  const { latencyMs, errorRate } = useMockDb(db => db.settings);
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<"loading" | "error" | "ready">(enabled && latencyMs[0] >= 1000 ? "loading" : "ready");
+  useEffect(() => {
+    if (!enabled) return;
+    const slow = latencyMs[0] >= 1000;
+    const fail = errorRate > 0 && Math.random() < errorRate;
+    if (!slow && !fail) { setState("ready"); return; }
+    setState("loading");
+    const ms = slow ? latencyMs[0] + Math.random() * (latencyMs[1] - latencyMs[0]) : 250;
+    const id = setTimeout(() => setState(fail ? "error" : "ready"), ms);
+    return () => clearTimeout(id);
+  }, [enabled, attempt, latencyMs, errorRate]);
+  return { state, retry: () => setAttempt(a => a + 1) };
+}
 
 export type Column<T> = {
   key: string;
@@ -32,8 +55,10 @@ export default function DataView<T>({
   onRetry?: () => void;
   empty?: React.ReactNode;
 }) {
+  const sim = useSimulatedLoad(loading === undefined && error === undefined);
+  if (sim.state === "error") return <ErrorState message="Couldn't load this list (simulated network error)." onRetry={sim.retry} />;
   if (error) return <ErrorState message={error} onRetry={onRetry} />;
-  if (loading && !rows) {
+  if (sim.state === "loading" || (loading && !rows)) {
     return (
       <div className="space-y-2">
         {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-14 w-full" />)}

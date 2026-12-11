@@ -25,7 +25,7 @@ export default function Transfers({ id }: { id?: string }) {
   const { can } = useEntitlement();
   const { branches, go } = useMerchantNav();
   if (!can("inventory.transfers")) {
-    return <Page title={tr("Transfers", "ট্রান্সফার")} tabs={<InventoryTabs value="transfers" />}><UpgradeCard feature="inventory.transfers" onUpgrade={() => go("subscription")} /></Page>;
+    return <Page title={tr("Transfers", "ট্রান্সফার")} tabs={<InventoryTabs value="transfers" />}><UpgradeCard feature="inventory.transfers" onUpgrade={() => go("billing")} /></Page>;
   }
   if (branches.length < 2) {
     return (

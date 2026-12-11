@@ -193,11 +193,11 @@ create table export_jobs (id uuid pk, tenant_id uuid, kind text, status text, fi
 ## 8. Final QA checklist (every screen)
 
 **Layout:**
-- [ ] 390, 768, 1280 and 1600 px: no horizontal scroll, no clipped text, no overlapping fixed bars. Bottom tabs, the sticky save bar and the POS cart bar never cover content (safe-area padding on iOS).
+- [x] 390, 768, 1280 and 1600 px: no horizontal scroll, no clipped text, no overlapping fixed bars. Bottom tabs, the sticky save bar and the POS cart bar never cover content (safe-area padding on iOS).
 - [ ] Touch targets ≥ 44 px on phone and tablet; hover-only actions have a tap alternative.
 
 **States:**
-- [ ] Every list has loading, empty and error states, with the mock error toggle tested.
+- [x] Every list has loading, empty and error states, with the mock error toggle tested.
 
 **Language:**
 - [ ] Bangla: every visible string is translated on the main flows (POS, khata, orders, storefront). The rest at least falls back to English cleanly. Bangla text never breaks layout (longer strings).
@@ -212,17 +212,129 @@ create table export_jobs (id uuid pk, tenant_id uuid, kind text, status text, fi
 - [ ] Lifecycle: trial, past_due, restricted and suspended banners and behaviour.
 
 **Roles:**
-- [ ] A cashier cannot see profit or settings. A manager PIN override works and both users are logged.
+- [x] A cashier cannot see profit or settings. A manager PIN override works and both users are logged.
 
 **Printing:**
 - [ ] Browser dialog print at 58 and 80 mm; direct mode test print on Chrome with a real Xprinter (if available).
 
 **Build:**
-- [ ] `npx tsc --noEmit -p .`, `npx vitest run` and `npm run build` pass.
-- [ ] Bundle: initial JS for the storefront under 200 KB gzip (code-split from admin).
+- [x] `npx tsc --noEmit -p .`, `npx vitest run` and `npm run build` pass.
+- [x] Bundle: initial JS for the storefront under 200 KB gzip (code-split from admin).
 
 ## 9. Open questions and risks
 
 - **Windows USB printing:** WebUSB often fails on Windows because the OS driver claims the device. The fallbacks are the browser dialog with `--kiosk-printing`, or a small local print agent (a future decision).
 - **Masking sender IDs** need BTRC registration documents, so the platform must support a manual approval flow.
 - **EFD/SDC device integration:** there is no public NBR API, so it stays "manual fiscal number" until confirmed.
+
+## 10. Implementation status (11 Dec 2026)
+
+**Phase G UI is done.** Five checklist items in §8 are still open (see §10.5). Shop data is now at schema version 5: `migrate.ts` upgrades older shops in place by adding the team (owner, demo cashier and manager on six system roles), notifications, SMS credits and the phase G settings.
+
+### 10.1 Data layer
+
+| File | What it holds |
+|---|---|
+| `src/data/shop/team.ts` | Permission catalogue (`PERM_MODULES`, `ALL_PERMISSIONS`, permission → plan feature), six system roles, invites (phone check, duplicates, staff limit), accept invite with PIN, PIN rules (4–6 digits, not trivial, unique), deactivate/reactivate, custom roles, manager PIN override (`pinApprover`, `logOverrideTx`) |
+| `src/data/shop/config.ts` | Versioned settings saves (a stale save is refused), tax with VAT status history and effective dates, versioned receipt templates (old sales keep theirs), write-only gateway secret, SMS credit packs and masking requests, notification scan (de-duplicated) and audience rules, CSV export, shop closure request |
+| `src/hardware/` | ESC/POS encoder (text, align, bold, size, cut, drawer kick, raster in 255-row bands), 1-bit raster with dithering and canvas text for Bangla, TSPL and ZPL labels, EAN-13 check digits and internal barcodes, Web USB / Serial / Bluetooth sending, browser capability checks |
+
+Other changes: rounding to ৳1 or ৳5, scale-barcode decimals, bought SMS credits cover sends past the monthly allowance, and sales record the receipt version they were printed with.
+
+### 10.2 Screens
+
+| Route | What it shows |
+|---|---|
+| `/:shop/admin/settings`, `/settings/:section` | 14 sections in four groups: business, branches and registers, tax, payments, receipts (live preview), printers (test print), labels, barcode and scale, notifications, SMS, language, integrations, data (CSV export, closure), developer. A list on phones; list and detail side by side from 768 px |
+| `/:shop/admin/staff`, `/staff/roles` | Members (invite, role, branches, PIN reset, deactivate, activity log) and roles (permission matrix, discount limit, duplicate a system role) |
+| `/:shop/admin/billing` | Current plan, usage, honest auto-renew (off by default, consent recorded), payment method, compare plans with prorated upgrades, downgrade blockers, add-ons, coupon, invoices (A4 PDF), two-step cancel |
+| `/:shop/admin/notifications` and the top-bar bell | Real notices from the shop's data with unread count, filters and mark-all-read |
+
+Old links still work: `employees` → staff, `subscription` → billing, `branches` → Settings → Branches. The old placeholder pages (`SettingsPage`, `EmployeesPage`, `NotificationsPage`, `misc.tsx`, `legacyChrome.tsx`) are deleted.
+
+### 10.3 Permissions in the UI (`src/merchant/access.tsx`)
+
+- `useCan(perm)` checks the role, the plan feature behind the permission, and the shop's lifecycle.
+- The nav, bottom tabs, More sheet and ⌘K search show only pages the role can open; a direct URL shows "No access".
+- `useWritable()` also checks the role's write permission for the page on screen, so every module's buttons follow the role.
+- Cashiers get a blind cash close (no expected cash or variance before closing), sales lists show only their own sales unless "see every cashier's sales", and profit reports are hidden without "see profit and cost".
+- Discount and below-minimum-price limits come from the role; a manager PIN approves above them and both people go in the audit log.
+- Demo controls gain "Act as" to switch between the owner, cashier and manager.
+
+### 10.4 Checks
+
+- `npx tsc --noEmit -p .` clean; `npx vitest run`: 224 tests pass (23 new in `phaseG.test.ts`); `npm run build` passes.
+- Browser sweep (headless Chrome, dev server): every settings section, staff, roles, billing, notifications, home, cash and reports.
+  - Selim Electronics at 390, 768, 1280 and 1600 px in English and Bangla; Rang Fashion and Shifa Pharmacy at 390 and 1280 px.
+  - No page errors, React warnings, native dialogs or horizontal overflow.
+- Cashier walkthrough (acting as Arif Hasan): settings, staff, billing and finance are hidden from the nav; the settings URL shows No access; cash close is blind; products are read-only; POS works.
+- Demo slow-network and error toggles: lists show the skeleton, then the error state with Retry, and load again when the toggles are off.
+
+### 10.5 Still open
+
+- Touch targets, keyboard-only POS sale, contrast and full Bangla string coverage were not audited screen by screen.
+- Each plan and lifecycle state was not re-checked end to end in this phase.
+- Printing was not tested on a real printer.
+- ~~Storefront bundle~~: done. The marketing pages (landing, sign-up, sign-in, password recovery) now load on demand, so the shared entry fell from 155 KB to 88 KB gzip. A storefront visit loads 197.6 KB gzip of JS before the page shows (entry, storefront, themes, shop data layer), measured from the production build's static import graph.
+
+## 11. Staff management (added 11 Dec 2026)
+
+Attendance, leave and payroll for the people who work in the shop. Super Admin sells it like any other feature.
+
+### 11.1 Plans and add-on
+
+| Feature key | What it unlocks | Seed plans |
+|---|---|---|
+| `hr.attendance` | Clock in/out with a PIN (kiosk or "My attendance & pay"), monthly sheet, manager corrections, work rules | Starter and up |
+| `hr.leave` | Leave types with yearly quotas, requests, approval, balances | Growth and up |
+| `hr.payroll` | Salary profiles with allowances, meal allowance, overtime, advances, monthly payroll, payslips | Growth and up |
+
+- Add-on **Staff management (leave & payroll)**, ৳249/month, grants all three.
+- Super Admin's plan builder, feature catalogue and Shop 360 overrides list the keys automatically.
+- Saved platform data gets the new keys on the seed plans once (`addNewFeatures` in `src/data/mock/store.ts`). After that, a Super Admin removal stays removed.
+
+### 11.2 Rules (`src/data/shop/hr.ts`, schema 6)
+
+- **Work rules:** shift times, grace minutes, weekly off days (Friday by default), holidays and leave types.
+- **Attendance:**
+  - A clock-in after shift start + grace is **late**.
+  - Clocking out before half the shift is a **half day**.
+  - A past work day with nothing recorded is **absent**.
+  - Managers can correct a day, but need a time or a note; every correction is audited.
+- **Leave:**
+  - Counts only work days, and refuses overlaps or requests beyond the yearly quota.
+  - Approval fills the sheet; cancelling clears it.
+  - Unpaid leave is cut from pay.
+- **Payroll** for each person:
+  - Pay starts from the basic salary.
+  - Allowances are added, per month or per day worked.
+  - The meal allowance is added per day worked.
+  - Overtime is paid in half hours at 1.5× the hourly rate.
+  - Absent and unpaid days are cut at one day's pay each. One day's pay = salary ÷ work days in the month.
+  - Every N late days costs one day's pay (N = 3 by default).
+  - A manual bonus or deduction can be added on the draft.
+  - The advance instalment is cut last, and never takes pay below zero.
+- **Payroll stages:**
+  - **Draft:** can be recalculated, adjusted or deleted.
+  - **Finalised:** the amounts are locked.
+  - **Paid:** each person's net pay becomes a "Salaries" expense, and advance repayments are recorded.
+  - A salary advance is posted as an expense when it's given.
+- **Permissions:**
+  - `hr.view`, `hr.attendance.manage`, `hr.leave.approve` and `hr.payroll.manage`.
+  - The manager can approve leave and edit attendance; the accountant can run payroll; the owner can do everything.
+  - Everyone can use their own "My attendance & pay" page.
+- **Notifications:** new leave requests go to the owner and managers.
+
+### 11.3 Screens
+
+| Route | What it shows |
+|---|---|
+| `/:shop/admin/staff/attendance` | Today (who's in, late, on leave), PIN kiosk, monthly sheet with click-to-correct, CSV |
+| `/:shop/admin/staff/leave` | Balances per person, requests with approve, reject (with a reason) and cancel, add approved leave |
+| `/:shop/admin/staff/payroll`, `/payroll/:id`, `/payroll/salaries`, `/payroll/advances` | Monthly runs, run detail with adjust, finalise, pay and A4 payslips; salary profiles; advances |
+| `/:shop/admin/staff/rules` | Shift, days off, pay rules, leave types, holidays |
+| `/:shop/admin/me` | The member's own clock in/out, month calendar, leave balance and requests, payslips |
+
+### 11.4 Checks
+
+- 15 unit tests in `src/data/shop/hr.test.ts`: late and half days, PIN kiosk, absences, leave balance, overlap and approval, unpaid leave, payroll maths (allowances, meals, absence and late cuts, overtime), the draft-to-paid flow with expenses and advances, the no-negative-pay rule, roles, the schema 5 → 6 upgrade, and the one-time plan upgrade.

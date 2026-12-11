@@ -16,6 +16,7 @@ import { ProductThumb } from "../../ui/Avatar";
 import Icon from "../../ui/Icon";
 import Sheet, { Dialog } from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
+import { useActor, useCan } from "../access";
 import { PinDialog, ProductPicker, QtyInput, branchLabel, printNode, productName, useScanner } from "../kit";
 import { CreditNoteView, tenderLabel, usePrintReceipt } from "./Receipt";
 import { PAY_TENDERS, SaleStatusBadge, needsTrx } from "./shared";
@@ -112,7 +113,9 @@ function ReturnForm({ saleId, exchange, setExchange, onBack, onClose, onDone }: 
   const sale = db.sales.find(s => s.id === saleId);
   const [sel, setSel] = useState<Record<number, LineSel>>({});
   const [reason, setReason] = useState("");
-  const [approvedBy, setApprovedBy] = useState<string | null>(null);
+  const canDo = useCan();
+  const { member: actor } = useActor();
+  const [approvedBy, setApprovedBy] = useState<string | null>(() => (canDo("sales.return.after_window") ? actor.name : null));
   const [pin, setPin] = useState(false);
   const firstTender = (sale?.payments.find(p => p.method !== "exchange")?.method ?? "cash") as Tender;
   const [refundMethod, setRefundMethod] = useState<RefundMethod>(firstTender === "gift_card" ? "cash" : firstTender);
@@ -374,7 +377,7 @@ function ReturnForm({ saleId, exchange, setExchange, onBack, onClose, onDone }: 
           const ex = ls.find(l => l.productId === p.id);
           return ex ? ls.map(l => (l === ex ? { ...l, serialIds: [...(l.serialIds ?? []), id], qty: l.qty + 1 } : l)) : [...ls, { key: `${p.id}-${Date.now()}`, productId: p.id, qty: 1, unitPrice: p.price, discount: { kind: "fixed", value: 0 }, serialIds: [id] }];
         })} />
-      <PinDialog open={pin} onClose={() => setPin(false)} reason={tr("Return after {w} days", "{w} দিন পর ফেরত", { w: num(db.settings.returnWindowDays) })} onApprove={setApprovedBy} />
+      <PinDialog open={pin} onClose={() => setPin(false)} reason={tr("Return after {w} days", "{w} দিন পর ফেরত", { w: num(db.settings.returnWindowDays) })} permission="sales.return.after_window" onApprove={setApprovedBy} />
       <span className="sr-only">{branchLabel(tenant.branches.find(b => b.id === sale.branchId), bn)}</span>
     </div>
   );

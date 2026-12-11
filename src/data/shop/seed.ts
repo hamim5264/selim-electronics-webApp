@@ -7,9 +7,13 @@ import {
   type ProductInput,
 } from "./core";
 import { postKhata } from "./ledger";
+import { phaseGSettings } from "./config";
+import { defaultTeam } from "./team";
+import { defaultHr, seedHr } from "./hr";
 import { phaseDSettings, phaseDTables, phaseESettings, phaseETables } from "./migrate";
 import { seedPhaseD } from "./seedMoney";
 import { seedPhaseE } from "./seedOrders";
+import { defaultStore, publishTx } from "./storefront";
 import { allocateFefo, sellable } from "./stock";
 import type { Category, Customer, PriceList, Product, ShopDb, ShopSettings, Supplier, Tender, Unit } from "./types";
 
@@ -226,7 +230,7 @@ export function sampleCatalog(t: Tenant): Catalog {
 }
 
 export function defaultSettings(t: Tenant, vat: ShopSettings["vat"] = { status: "none", pricesIncludeVat: true, defaultRate: 0 }): ShopSettings {
-  return {
+  const base: Omit<ShopSettings, keyof ReturnType<typeof phaseGSettings>> = {
     nameEn: t.name, nameBn: t.nameBn, phone: t.ownerPhone || "", hours: "10:00 – 21:00",
     address: { division: t.district === "Chattogram" ? "Chattogram" : "Dhaka", district: t.district, upazila: "", area: t.branches[0]?.nameEn ?? "" },
     vat, rounding: true, allowNegativeStock: false, returnWindowDays: 7, managerPin: "1234", cashierDiscountCapPct: 10,
@@ -236,17 +240,22 @@ export function defaultSettings(t: Tenant, vat: ShopSettings["vat"] = { status: 
     ...phaseDSettings(),
     orders: phaseESettings(),
   };
+  return { ...base, ...phaseGSettings(base, { name: t.ownerName, phone: t.ownerPhone }, new Date().toISOString(), t.registers.map(r => r.id)) };
 }
 
 export function emptyShop(t: Tenant): ShopDb {
   return {
-    schema: 3, tenantId: t.id, vertical: t.vertical, branchIds: t.branches.map(b => b.id),
+    schema: 6, tenantId: t.id, vertical: t.vertical, branchIds: t.branches.map(b => b.id),
     products: [], categories: [], brands: [], units: [UNITS.pc, UNITS.box, UNITS.kg], priceLists: [], levels: {}, movements: [], serials: [], batches: [],
     sales: [], returns: [], held: [], customers: [], suppliers: [], purchaseOrders: [], grns: [], transfers: [], counts: [], adjustments: [],
     settings: defaultSettings(t), onboarding: { done: false, step: 0, checklistDismissed: false, storefrontPublished: false, courierConnected: false },
     invites: [], labelQueue: [], seq: {},
     ...phaseDTables(),
     ...phaseETables(),
+    store: defaultStore({ nameEn: t.name, phone: t.ownerPhone || "" }, t.vertical),
+    ...defaultTeam({ name: t.ownerName, phone: t.ownerPhone }, new Date().toISOString()),
+    notices: [], smsCredits: [],
+    hr: defaultHr(),
   };
 }
 
@@ -411,5 +420,18 @@ export function buildShopSeed(t: Tenant, now = new Date()): ShopDb {
       }
     } catch { /* ignore */ }
   }
-  return seedPhaseE(seedPhaseD(d, t, now, start), t, now);
+  const out = seedPhaseF(seedPhaseE(seedPhaseD(d, t, now, start), t, now), t, now);
+  return { ...out, hr: seedHr(out, now) };
+}
+
+/** Phase F demo: the store is live with its vertical's theme, an earlier version to roll back to, and two weeks of visits. */
+function seedPhaseF(db: ShopDb, t: Tenant, now: Date): ShopDb {
+  const ctx = (daysAgo: number) => ({ now: new Date(now.getTime() - daysAgo * DAY), by: t.ownerName });
+  let d = publishTx(db, ctx(20), "First launch");
+  const doc = d.store.draft;
+  d = { ...d, store: { ...d.store, draft: { ...doc, home: doc.home.map(s => (s.type === "announcement" ? { ...s, settings: { ...s.settings, text: "Free delivery inside Dhaka on orders above ৳5,000", textBn: "ঢাকার ভেতরে ৳৫,০০০-এর বেশি অর্ডারে ফ্রি ডেলিভারি" } } : s)) } } };
+  d = publishTx(d, ctx(6), "New announcement");
+  const visits: Record<string, number> = {};
+  for (let i = 0; i < 14; i++) visits[new Date(now.getTime() + 6 * 3600000 - i * DAY).toISOString().slice(0, 10)] = 40 + ((i * 37 + t.id.length * 11) % 90);
+  return { ...d, store: { ...d.store, visits } };
 }

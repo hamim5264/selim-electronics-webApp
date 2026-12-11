@@ -7,6 +7,7 @@ import type {
   Addon, Announcement, AuditEntry, CatalogueEdit, Coupon, FeatureFlag, MockDb, PlatformMember, PlatformPayment,
   PlatformSettings, Plan, PlanVersion, Tenant, TenantOverride, Ticket,
 } from "../data/types";
+import { designRule, type DesignKind, type DesignRule, type DesignRules } from "../data/storeDesigns";
 import { allowedTransitions, downgradeBlockers, latestVersion, prorate, ROLE_LABEL } from "./logic";
 
 const uid = (p: string) => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -182,10 +183,46 @@ export function editCatalogue(key: string, edit: CatalogueEdit) {
   commit(d => withAudit({ ...d, platform: { ...d.platform, catalogue: { ...d.platform.catalogue, [key]: { ...d.platform.catalogue[key], ...edit } } } }, { category: "catalogue", action: `Edited catalogue entry ${key}`, target: key, before: d.platform.catalogue[key] ?? null, after: edit }));
 }
 
+/** Global kill switch: the feature turns off for every shop at once, whatever plan, add-on or override gives it. */
+export function pauseFeature(key: FeatureKey, reason: string) {
+  commit(d => {
+    const paused = { reason: reason.trim(), at: nowIso(), by: actorName(d) };
+    return withAudit({ ...d, platform: { ...d.platform, catalogue: { ...d.platform.catalogue, [key]: { ...d.platform.catalogue[key], paused } } } },
+      { category: "catalogue", action: `Paused ${key} for all shops`, target: key, after: paused, reason: paused.reason });
+  });
+}
+
+export function resumeFeature(key: FeatureKey) {
+  commit(d => {
+    const before = d.platform.catalogue[key]?.paused ?? null;
+    return withAudit({ ...d, platform: { ...d.platform, catalogue: { ...d.platform.catalogue, [key]: { ...d.platform.catalogue[key], paused: null } } } },
+      { category: "catalogue", action: `Resumed ${key} for all shops`, target: key, before });
+  });
+}
+
 export function saveAddon(a: Addon) {
   commit(d => {
     const before = d.addons.find(x => x.id === a.id);
     return withAudit({ ...d, addons: before ? d.addons.map(x => (x.id === a.id ? a : x)) : [...d.addons, a] }, { category: "addon", action: before ? `Updated add-on ${a.nameEn}` : `Created add-on ${a.nameEn}`, target: a.nameEn, before, after: a });
+  });
+}
+
+export function saveStoreDesign(kind: DesignKind, key: string, rule: DesignRule) {
+  commit(d => {
+    const before = designRule(d, kind, key);
+    const all = d.platform.storeDesigns ?? {};
+    const planNames = rule.planIds.map(id => d.plans.find(p => p.id === id)?.nameEn ?? id).join(", ") || "no plans";
+    return withAudit({ ...d, platform: { ...d.platform, storeDesigns: { ...all, [kind]: { ...all[kind], [key]: rule } } } },
+      { category: "catalogue", action: `Store ${kind} ${key}: ${rule.status === "hidden" ? "hidden" : planNames}${rule.tenantIds.length ? ` + ${rule.tenantIds.length} shops` : ""}`, target: `${kind}:${key}`, before, after: rule });
+  });
+}
+/** Several rules at once (the plan matrix), as one audit entry. */
+export function saveStoreDesigns(changes: { kind: DesignKind; key: string; rule: DesignRule }[]) {
+  if (!changes.length) return;
+  commit(d => {
+    const all: DesignRules = { ...d.platform.storeDesigns };
+    for (const c of changes) all[c.kind] = { ...all[c.kind], [c.key]: c.rule };
+    return withAudit({ ...d, platform: { ...d.platform, storeDesigns: all } }, { category: "catalogue", action: `Updated plan access for ${changes.length} store designs`, target: "store designs", before: null, after: changes.map(c => `${c.kind}:${c.key}`) });
   });
 }
 

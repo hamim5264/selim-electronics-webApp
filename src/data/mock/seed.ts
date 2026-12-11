@@ -13,7 +13,7 @@ const STARTER: FeatureKey[] = [
   ...LITE,
   "pos.hold_resume", "pos.returns", "pos.split_tender", "catalog.units", "catalog.labels",
   "storefront.basic", "orders.inbox", "orders.manual_social", "delivery.manual", "khata.reminders_sms",
-  "khata.reminders_whatsapp", "purchases.orders", "suppliers.payables", "inventory.low_stock_alerts",
+  "khata.reminders_whatsapp", "purchases.orders", "suppliers.payables", "inventory.low_stock_alerts", "hr.attendance",
 ];
 const GROWTH: FeatureKey[] = [
   ...STARTER,
@@ -22,7 +22,7 @@ const GROWTH: FeatureKey[] = [
   "purchases.partial_receive", "branches.multi", "storefront.builder", "storefront.online_payment",
   "storefront.customer_accounts", "delivery.courier_api", "delivery.cod_risk", "delivery.cod_reconcile",
   "promo.discount_rules", "promo.coupons", "reports.advanced", "reports.vat_mushak", "reports.export",
-  "cash.register_reports", "staff.activity_log", "khata.credit_limits", "customers.groups",
+  "cash.register_reports", "staff.activity_log", "khata.credit_limits", "customers.groups", "hr.leave", "hr.payroll",
 ];
 const BUSINESS: FeatureKey[] = FEATURE_KEYS.filter(k => k !== "api.access");
 const ENTERPRISE: FeatureKey[] = [...FEATURE_KEYS];
@@ -70,6 +70,7 @@ export const SEED_PLAN_VERSIONS: PlanVersion[] = [
 
 export const SEED_ADDONS: Addon[] = [
   { id: "ad_branch", key: "addon.extra_branch", nameEn: "Extra branch", nameBn: "অতিরিক্ত শাখা", billing: "month", price: tk(399), grantsFeatures: ["branches.multi", "inventory.multi_branch", "inventory.transfers"], limitIncrements: { "limit.branches": 1, "limit.registers": 1 }, maxQty: 20 },
+  { id: "ad_hr", key: "addon.staff_management", nameEn: "Staff management (leave & payroll)", nameBn: "স্টাফ ব্যবস্থাপনা (ছুটি ও বেতন)", billing: "month", price: tk(249), grantsFeatures: ["hr.attendance", "hr.leave", "hr.payroll"], limitIncrements: {}, maxQty: 1 },
   { id: "ad_staff", key: "addon.extra_staff", nameEn: "3 extra staff", nameBn: "৩ জন অতিরিক্ত স্টাফ", billing: "month", price: tk(199), grantsFeatures: [], limitIncrements: { "limit.staff": 3 }, maxQty: 20 },
   { id: "ad_sms", key: "addon.sms_1000", nameEn: "1,000 SMS", nameBn: "১,০০০ এসএমএস", billing: "once", price: tk(400), grantsFeatures: [], limitIncrements: { "limit.sms_month": 1000 }, maxQty: 50 },
   { id: "ad_domain", key: "addon.custom_domain", nameEn: "Custom domain", nameBn: "নিজস্ব ডোমেইন", billing: "month", price: tk(300), grantsFeatures: ["storefront.custom_domain"], limitIncrements: { "limit.custom_domains": 1 }, maxQty: 3 },
@@ -170,7 +171,7 @@ function withPlatformFields(t: Tenant, i: number): Tenant {
 export function buildSeed(): MockDb {
   const tenants = [...fullTenants, ...lightTenants].map(withPlatformFields);
   return {
-    schema: 3,
+    schema: 3, featureKeysSeen: [...FEATURE_KEYS], langDefaultV: 2,
     plans: SEED_PLANS,
     planVersions: SEED_PLAN_VERSIONS,
     addons: SEED_ADDONS.map(a => ({ ...a, allowedPlanIds: a.key.startsWith("addon.pack_") ? ["plan_starter", "plan_growth"] : [] })),

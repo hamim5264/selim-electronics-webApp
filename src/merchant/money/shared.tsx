@@ -7,7 +7,7 @@ import { toAsciiDigits } from "../../i18n/format";
 import { BASE_PATH } from "../../router/legacyRoute";
 import type { SaleFeatures } from "../../data/shop/core";
 import { DENOMINATIONS, denomTotal } from "../../data/shop/money";
-import { useShopTenant } from "../../data/shop/store";
+import { useShop, useShopTenant } from "../../data/shop/store";
 import type { Denoms, PayMethod } from "../../data/shop/types";
 import { cashierName } from "../sales/Receipt";
 import Icon from "../../ui/Icon";
@@ -24,11 +24,12 @@ export const NEEDS_REF: PayMethod[] = ["bkash", "nagad", "rocket", "bank", "card
 export function useNames() {
   const t = useShopTenant();
   const { bn } = useLocale();
+  const members = useShop(d => d.members);
   return useMemo(() => ({
     branch: (id: string) => { const b = t.branches.find(x => x.id === id); return b ? (bn ? b.nameBn : b.nameEn) : id; },
     register: (id: string) => t.registers.find(r => r.id === id)?.name ?? id,
-    staff: (id: string) => (id === t.ownerName ? id : cashierName(id)),
-  }), [t, bn]);
+    staff: (id: string) => cashierName(id, { members }),
+  }), [t, bn, members]);
 }
 
 /** What the plan switches on for a POS sale (completeSaleTx re-checks the same flags). */

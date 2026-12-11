@@ -142,6 +142,13 @@ Upgrades apply now. Downgrades apply at renewal by default.
 
 Overrides need `reason` (at least 10 characters) and an optional `expires_at`. An expired override is ignored by the resolver and shown as "expired" in the list. Overrides never change the plan version.
 
+### 5.3a Global pause (added 11 Dec 2026)
+
+- Catalogue → a feature → **Pause** turns the feature off for every shop at once. It wins over plans, add-ons and per-shop overrides. A reason (5+ characters) is required; shops see "Temporarily unavailable" with that reason instead of an upgrade prompt. Data is kept.
+- **Resume** gives it back to every shop that had it. Both are written to the audit log. The list shows a "paused" badge and a "Paused" filter.
+- Code: `paused` on `CatalogueEdit` (`data/types.ts`), `pauseFeature` / `resumeFeature` (`workspace/actions.ts`), `paused` input and `Effective.paused` in `entitlements/resolver.ts`, paused card in `UpgradeCard` (`entitlements/ui.tsx`). Phase H: the Worker reads the same list so the API refuses paused features.
+- The default language for new shops is English; Settings → General can switch it to বাংলা, and new shops start in whatever is set there.
+
 ### 5.4 Lifecycle transitions
 
 Transitions are allowed only along the state machine (architecture §7.3), plus manual moves `any → suspended` and `suspended → active`, each with a reason. Each transition:

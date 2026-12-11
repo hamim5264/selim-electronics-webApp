@@ -5,7 +5,7 @@ import type { ISODate, Paisa } from "../types";
 export type Unit = { id: string; name: string; nameBn: string; base: boolean; decimals: 0 | 3; conversions: { unitId: string; factor: number }[] };
 export type Category = { id: string; nameEn: string; nameBn: string; parentId?: string | null; icon?: string; sort: number; archivedAt?: ISODate | null };
 export type Brand = { id: string; name: string; archivedAt?: ISODate | null };
-export type PriceList = { id: string; name: string; nameBn: string; kind: "wholesale" | "dealer" | "custom"; minQty?: number; prices: Record<string, Paisa> };
+export type PriceList = { id: string; name: string; nameBn: string; kind: "wholesale" | "dealer" | "custom" | "online"; minQty?: number; prices: Record<string, Paisa> };
 
 export type ProductKind = "standard" | "variant_parent" | "service" | "bundle";
 export type Tracking = "none" | "serial" | "batch";
@@ -72,6 +72,8 @@ export type Sale = {
   promotions?: AppliedPromo[]; couponCode?: string | null;
   loyalty?: { earned: number; redeemed: number };
   /** online order this invoice belongs to (phase E) */ orderId?: string | null;
+  /** receipt template version it was issued under: reprints never pick up later template changes (phase G) */
+  receiptVersion?: number;
 };
 
 export type RefundMethod = Tender | "store_credit";
@@ -233,7 +235,7 @@ export type ShopSettings = {
   managerPin: string; cashierDiscountCapPct: number;
   receipt: { width: 58 | 80; lang: "en" | "bn" | "both"; footer: string; showVatBreakdown: boolean };
   payments: Record<"cash" | "bkash" | "nagad" | "rocket" | "upay" | "card" | "bangla_qr", boolean> & { walletNumber: string; qrImage?: string };
-  scale: { prefix: string; itemDigits: number; valueDigits: number; mode: "weight" | "price" };
+  scale: { prefix: string; itemDigits: number; valueDigits: number; mode: "weight" | "price"; decimals?: number };
   // phase D
   khata: { reminderTemplate: string; dndStart: number; dndEnd: number; statementDays: number; overdueDays: number };
   cash: { varianceReasonOver: Paisa };
@@ -244,10 +246,96 @@ export type ShopSettings = {
   buyerInfoThreshold: Paisa;
   // phase E
   orders: OrderSettings;
+  // phase G
+  /** cash rounding step when `rounding` is on (৳1 or ৳5) */
+  roundingStep?: 1 | 5;
+  business: BusinessSettings;
+  tax: TaxExtra;
+  pay: PaymentSettings;
+  receiptX: ReceiptExtra;
+  receiptVersions: { version: number; at: ISODate; by: string; receipt: ShopSettings["receipt"]; extra: ReceiptExtra }[];
+  printers: PrinterProfile[];
+  labels: LabelSettings;
+  barcode: { internalPrefix: string; nextNumber: number };
+  notify: NoticePrefs;
+  sms: SmsSettings;
+  language: LanguageSettings;
+  data: { backupEmail: string; backupEvery: "off" | "weekly" | "monthly"; closureRequestedAt?: ISODate | null; closureReason?: string };
+  developer: { offline: boolean };
+  /** optimistic concurrency per section (phase H: 409 on a stale If-Match) */
+  versions: Record<string, number>;
+};
+
+// ── phase G: settings, staff and roles, notifications ──
+export type BusinessSettings = {
+  legalName: string; tradeLicence: string; ownerName: string; email: string;
+  /** 0 = Sunday … 6 = Saturday */
+  hours: { day: number; open: string; close: string; closed: boolean }[];
+};
+export type TaxExtra = {
+  circle: string; division: string; sdRate: number;
+  efdMode: "none" | "manual" | "device";
+  /** VAT status changes with the date each one took effect: reports split at these dates */
+  history: { status: VatStatus; from: ISODate; at: ISODate; by: string }[];
+};
+export type WalletKey = "bkash" | "nagad" | "rocket" | "upay";
+export type PaymentSettings = {
+  order: Tender[];
+  wallets: Record<WalletKey, { number: string; type: "personal" | "merchant" }>;
+  cardBank: string;
+  requireTrx: Partial<Record<Tender, boolean>>;
+  gateway: { storeId: string; mode: "sandbox" | "live"; secretSet: boolean; secretLast4: string; updatedAt?: ISODate | null };
+};
+export type ReceiptExtra = {
+  paper: 58 | 80 | "a4"; showLogo: boolean; header: string; headerBn: string; footerBn: string;
+  showBin: boolean; mushak63: boolean; qr: boolean; digits: "en" | "bn"; returnPolicy: string; version: number;
+};
+export type PrinterConnection = "dialog" | "usb" | "serial" | "bluetooth" | "agent";
+export type PrinterProfile = {
+  id: string; name: string; registerId: string | null; connection: PrinterConnection; paper: 58 | 80;
+  bangla: "raster" | "text"; autoCut: boolean; drawerKick: boolean; copies: number;
+};
+export type LabelSettings = {
+  size: "38x25" | "50x25" | "50x30" | "a4_65"; barcode: "code128" | "ean13"; language: "tspl" | "zpl" | "browser";
+  fields: { name: boolean; price: boolean; sku: boolean; barcode: boolean; shop: boolean; mrp: boolean };
+};
+export type NoticeKind = "low_stock" | "online_order" | "large_discount" | "void" | "khata_due" | "session_variance" | "plan_usage" | "leave_request";
+export type NoticeChannel = "in_app" | "sms" | "email" | "push";
+export type NoticePrefs = { largeDiscountPct: number; rules: Record<NoticeKind, { to: ("owner" | "manager")[]; channels: NoticeChannel[] }> };
+export type Notice = {
+  id: string; kind: NoticeKind; title: string; titleBn: string; body: string; bodyBn: string;
+  /** admin path after /:shop/admin/ */
+  link?: string; at: ISODate; readAt?: ISODate | null;
+  /** de-duplication key: one notice per event */
+  key: string;
+};
+export type SmsTemplate = { id: string; name: string; en: string; bn: string };
+export type SmsSettings = {
+  sender: "shared" | "masking"; maskingId: string; maskingStatus: "none" | "requested" | "approved" | "rejected";
+  templates: SmsTemplate[];
+};
+export type SmsCredit = { id: string; delta: number; reason: "purchase" | "monthly" | "send" | "adjust"; note?: string; at: ISODate; by: string };
+export type LanguageSettings = {
+  uiLang: "en" | "bn"; uiDigits: "en" | "bn"; receiptDigits: "en" | "bn";
+  dateFormat: "d_mon_y" | "dmy" | "ymd"; bnCalendar: boolean; rounding: "none" | "1" | "5";
+};
+
+export type Permission = string;
+export type Role = { id: string; name: string; nameBn: string; system: boolean; permissions: Permission[]; discountLimitPct: number };
+export type MemberStatus = "invited" | "active" | "deactivated";
+export type Member = {
+  id: string; name: string; phone: string; email?: string; roleId: string;
+  /** branches this member may work in; empty = every branch */
+  branchIds: string[];
+  status: MemberStatus;
+  /** demo only: phase H stores an Argon2id hash on the server */
+  pin: string;
+  owner?: boolean;
+  lastActiveAt?: ISODate | null; createdAt: ISODate; invitedBy?: string;
 };
 
 export type ShopDb = {
-  schema: 3;
+  schema: 6;
   tenantId: string;
   vertical: string;
   /** branch ids in the tenant's order: fixes the BR1/BR2 document prefixes */
@@ -306,11 +394,80 @@ export type ShopDb = {
   payouts: CourierPayout[];
   disputes: Dispute[];
   blocklist: BlockEntry[];
+  // ── phase F ──
+  store: StoreState;
+  // ── phase G ──
+  members: Member[];
+  roles: Role[];
+  notices: Notice[];
+  smsCredits: SmsCredit[];
+  // ── staff management (HR) ──
+  hr: HrState;
+};
+
+// ── staff management: attendance, leave, salary, payroll ───────────────────────
+/** "YYYY-MM-DD" in Dhaka time */
+export type DayKey = string;
+export type LeaveType = { id: string; name: string; nameBn: string; daysPerYear: number; paid: boolean };
+export type HrSettings = {
+  /** 0 = Sunday … 6 = Saturday; Bangladesh shops usually close on Friday */
+  weeklyOff: number[];
+  /** "HH:MM", Dhaka time */
+  shiftStart: string; shiftEnd: string;
+  /** minutes after the shift start before a clock-in counts as late */
+  graceMin: number;
+  /** meal allowance per day worked (paisa); 0 = none */
+  mealPerDay: Paisa;
+  overtime: { enabled: boolean; multiplier: number };
+  /** cut a day's pay for each absent day and unpaid leave day */
+  deductAbsence: boolean;
+  /** every N late days cost one day's pay; 0 = never */
+  lateDaysPerDeduction: number;
+  holidays: { date: DayKey; name: string }[];
+  leaveTypes: LeaveType[];
+};
+export type Allowance = { id: string; name: string; amount: Paisa; per: "month" | "day_worked" };
+export type PayProfile = {
+  memberId: string; designation?: string; joinDate?: DayKey;
+  /** monthly base salary (paisa) */
+  baseSalary: Paisa;
+  allowances: Allowance[];
+  mealEligible: boolean;
+  payMethod: "cash" | "bkash" | "nagad" | "bank";
+  payAccount?: string;
+};
+export type AttendanceStatus = "present" | "late" | "half_day" | "absent" | "leave";
+export type Attendance = {
+  id: string; memberId: string; date: DayKey; in?: ISODate | null; out?: ISODate | null; status: AttendanceStatus;
+  note?: string; by: string; editedBy?: string;
+};
+export type LeaveRequest = {
+  id: string; memberId: string; typeId: string; from: DayKey; to: DayKey; days: number; reason: string;
+  status: "pending" | "approved" | "rejected" | "cancelled"; at: ISODate; by: string; decidedBy?: string; decidedAt?: ISODate; decisionNote?: string;
+};
+export type SalaryAdvance = { id: string; memberId: string; amount: Paisa; perMonth: Paisa; recovered: Paisa; note?: string; at: ISODate; by: string; expenseId?: string | null };
+export type PayItem = { label: string; amount: Paisa };
+export type PayLine = {
+  memberId: string; name: string; designation?: string; base: Paisa;
+  workDays: number; present: number; late: number; halfDays: number; absent: number; paidLeave: number; unpaidLeave: number; overtimeHours: number;
+  earnings: PayItem[]; deductions: PayItem[];
+  /** manual bonus (+) or deduction (−) set on the draft */
+  adjustment: Paisa; adjustmentNote?: string;
+  gross: Paisa; net: Paisa;
+  advanceRecovery: { advanceId: string; amount: Paisa }[];
+  expenseId?: string | null;
+};
+export type PayrollRun = {
+  id: string; number: string; month: string; status: "draft" | "final" | "paid"; lines: PayLine[];
+  createdAt: ISODate; by: string; finalizedAt?: ISODate; paidAt?: ISODate; paidBy?: string; method?: PayProfile["payMethod"];
+};
+export type HrState = {
+  settings: HrSettings; profiles: PayProfile[]; attendance: Attendance[]; leaves: LeaveRequest[]; advances: SalaryAdvance[]; payroll: PayrollRun[];
 };
 
 // ── phase E: online orders and delivery ─────────────────────────────────────────
 export type OrderSource = "storefront" | "facebook" | "instagram" | "whatsapp" | "phone" | "walk_in_delivery" | "other";
-export type OrderStatus = "new" | "confirmed" | "packed" | "shipped" | "delivered" | "returned" | "cancelled" | "on_hold";
+export type OrderStatus = "pending_payment" | "new" | "confirmed" | "packed" | "shipped" | "delivered" | "returned" | "cancelled" | "on_hold";
 export type ShipTo = { name: string; phone: string; division: string; district: string; upazila: string; area?: string; line: string };
 export type OrderLine = {
   productId: string; nameSnapshot: string; qty: number; unitPrice: Paisa; total: Paisa;
@@ -343,6 +500,8 @@ export type Order = {
   risk?: RiskSnapshot | null; branchId: string; shipment?: Shipment | null; saleId?: string | null;
   notes?: string; comments: { text: string; at: ISODate; by: string }[]; tags: string[]; events: OrderEvent[];
   cancelReason?: string; idempotencyKey: string; createdAt: ISODate; updatedAt: ISODate;
+  /** storefront: an online payment (or advance) the customer still has to complete */ pendingPayment?: { amount: Paisa; method: AdvanceMethod; expiresAt: ISODate; attempts: number } | null;
+  /** storefront: opens the confirmation page without signing in */ trackToken?: string;
 };
 export type OrderSettings = {
   /** online fulfilment branch (null = the first branch) */ branchId: string | null;
@@ -369,3 +528,45 @@ export type Dispute = {
   at: ISODate; by: string; resolvedAt?: ISODate | null;
 };
 export type BlockEntry = { phone: string; reason: string; at: ISODate; by: string };
+
+// ── phase F: storefront ─────────────────────────────────────────────────────────
+/** a theme from the catalogue in data/shop/themes.ts (Super Admin decides which plans get it) */
+export type ThemeKey = string;
+/** How a theme draws things: font, card, button and header style. */
+export type ThemeLook = { font: "sans" | "serif" | "rounded"; card: "border" | "shadow" | "flat"; button: "solid" | "pill" | "outline"; header: "classic" | "centered" | "dark" };
+export type SectionType =
+  | "announcement" | "hero" | "categories" | "products" | "flash_sale" | "brands" | "image_text" | "testimonials" | "trust" | "whatsapp" | "newsletter";
+export type SectionInstance = { id: string; type: SectionType; hidden?: boolean; settings: Record<string, unknown> };
+export type ThemeTokens = { primary: string; accent: string; bg: string; text: string; radius: number; fontScale: number };
+export type MenuItem = { id: string; label: string; labelBn?: string; href: string };
+export type ThemeDoc = {
+  themeKey: ThemeKey; tokens: ThemeTokens; home: SectionInstance[];
+  /** missing on stores made before themes had a look: the theme's default is used */ look?: ThemeLook;
+  /** the template the home sections started from, and the palette the colours came from (null = custom colours) */
+  templateKey?: string; paletteKey?: string | null;
+  header: { logoSize: number; search: boolean; sticky: boolean };
+  footer: { about: string; address: string; showPayments: boolean; copyright: string };
+};
+export type ThemeVersion = { id: string; doc: ThemeDoc; at: ISODate; by: string; note?: string };
+export type StorePage = { id: string; slug: string; title: string; titleBn?: string; body: string; published: boolean; updatedAt: ISODate };
+export type PolicyKind = "privacy" | "returns" | "shipping" | "terms";
+export type StoreSettings = {
+  logoText: string; tagline: string;
+  checkout: {
+    cod: boolean; /** COD orders pay the delivery charge first */ advanceDeliveryCharge: "off" | "always" | "risk_based"; online: boolean;
+    otpRequired: "never" | "cod_only" | "always"; minOrder: Paisa | null; guestCheckout: boolean;
+  };
+  accounts: boolean; whatsapp: string; messengerUrl: string; phone: string;
+  social: { facebook: string; instagram: string; youtube: string };
+  seo: { title: string; description: string; ogImage: string }; pixelId: string; ga4Id: string;
+  closed: { on: boolean; message: string };
+  policies: Record<PolicyKind, string>;
+};
+export type DomainStatus = "pending_dns" | "verifying" | "ssl" | "live" | "failed";
+export type StoreDomain = { hostname: string; status: DomainStatus; token: string; addedAt: ISODate; checkedAt?: ISODate | null; checks: number };
+export type StoreCustomer = { phone: string; customerId: string | null; wishlist: string[]; addresses: ShipTo[]; createdAt: ISODate; lastLogin: ISODate };
+export type StoreState = {
+  status: "draft" | "live"; settings: StoreSettings; draft: ThemeDoc; published: ThemeDoc | null; versions: ThemeVersion[];
+  pages: StorePage[]; menus: { header: MenuItem[]; footer: MenuItem[] }; domain: StoreDomain | null;
+  customers: StoreCustomer[]; visits: Record<string, number>; draftSavedAt?: ISODate | null;
+};

@@ -35,7 +35,7 @@ export const MERCHANT_NAV: NavGroup[] = [
       { id: "khata", label: "nav.khata", icon: "book", feature: "khata.core" },
       { id: "suppliers", label: "nav.suppliers", icon: "suppliers" },
       { id: "supplier-payables", label: "nav.supplier-payables", icon: "wallet", feature: "suppliers.payables" },
-      { id: "employees", label: "nav.employees", icon: "employees" },
+      { id: "staff", label: "nav.employees", icon: "employees" },
     ],
   },
   {
@@ -70,8 +70,7 @@ export const MERCHANT_NAV: NavGroup[] = [
     key: "setup",
     label: "navg.setup",
     items: [
-      { id: "branches", label: "nav.branches", icon: "mapPin", feature: "branches.multi" },
-      { id: "subscription", label: "nav.subscription", icon: "zap" },
+      { id: "billing", label: "nav.subscription", icon: "zap" },
       { id: "notifications", label: "nav.notifications", icon: "bell" },
       { id: "settings", label: "nav.settings", icon: "settings" },
     ],
@@ -89,5 +88,5 @@ export const BOTTOM_TABS: { id: string; label: MessageKey; icon: string }[] = [
 
 export const ALL_NAV_ITEMS = MERCHANT_NAV.flatMap(g => g.items);
 /** Old URLs that now live elsewhere (bookmarks, notifications). */
-export const NAV_ALIASES: Record<string, string> = { "customer-dues": "khata", registers: "cash" };
+export const NAV_ALIASES: Record<string, string> = { "customer-dues": "khata", registers: "cash", employees: "staff", subscription: "billing", branches: "settings" };
 export const navItem = (id: string) => ALL_NAV_ITEMS.find(i => i.id === (NAV_ALIASES[id] ?? id));

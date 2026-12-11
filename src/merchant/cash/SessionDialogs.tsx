@@ -13,6 +13,7 @@ import { Dialog } from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
 import { Textarea } from "../kit";
 import { AmountField, DenominationCounter, useNames } from "../money/shared";
+import { useCan } from "../access";
 
 export const MOVE_REASON: Record<CashMoveReason, [string, string]> = {
   bank_deposit: ["Bank deposit", "ব্যাংকে জমা"], petty_expense: ["Petty expense", "ছোট খরচ"], owner_withdrawal: ["Owner withdrawal", "মালিকের উত্তোলন"],
@@ -95,7 +96,9 @@ export function CloseSessionDialog({ session, onClose, onClosed }: { session: Re
   const [discard, setDiscard] = useState(false);
   const counted = mode === "count" ? denomTotal(denoms) : amount;
   const variance = counted - sum.expected;
-  const needNote = Math.abs(variance) > limit;
+  // blind close: a cashier without "see expected cash" counts without seeing what the drawer should hold
+  const blind = !useCan()("cash.view_expected");
+  const needNote = !blind && Math.abs(variance) > limit;
   const close = () => {
     try {
       const { session: s } = run((d, ctx) => closeSessionTx(d, { sessionId: session.id, ...(mode === "count" ? { denoms } : { counted: amount }), note, discardHeld: discard }, ctx));
@@ -116,11 +119,18 @@ export function CloseSessionDialog({ session, onClose, onClosed }: { session: Re
         )}
         <SegmentedControl value={mode} onChange={setMode} options={[{ value: "count", label: tr("Count notes", "নোট গুনুন") }, { value: "amount", label: tr("Enter total", "মোট লিখুন") }]} />
         {mode === "count" ? <DenominationCounter value={denoms} onChange={setDenoms} /> : <AmountField autoFocus paisa={amount} onChange={setAmount} label={tr("Counted cash", "গণনা করা নগদ")} />}
+        {blind ? (
+          <div className="rounded-2xl bg-neutral-50 p-3 text-center">
+            <div className="text-[11.5px] text-neutral-500">{tr("Counted", "গণনা")}</div><div className="text-[16px] font-bold tabular-nums">{money(counted)}</div>
+            <p className="mt-1 text-[12px] text-neutral-500">{tr("Blind close: a manager reviews the difference after you close.", "ব্লাইন্ড ক্লোজ: বন্ধ করার পর ম্যানেজার পার্থক্য দেখবেন।")}</p>
+          </div>
+        ) : (
         <div className="grid grid-cols-3 gap-2 rounded-2xl bg-neutral-50 p-3 text-center">
           <div><div className="text-[11.5px] text-neutral-500">{tr("Expected", "প্রত্যাশিত")}</div><div className="text-[16px] font-bold tabular-nums">{money(sum.expected)}</div></div>
           <div><div className="text-[11.5px] text-neutral-500">{tr("Counted", "গণনা")}</div><div className="text-[16px] font-bold tabular-nums">{money(counted)}</div></div>
           <div><div className="text-[11.5px] text-neutral-500">{variance < 0 ? tr("Short", "কম") : variance > 0 ? tr("Over", "বেশি") : tr("Variance", "পার্থক্য")}</div><div className={`text-[16px] font-bold tabular-nums ${variance < 0 ? "text-red-600" : variance > 0 ? "text-amber-700" : "text-cyan-700"}`}>{money(Math.abs(variance))}</div></div>
         </div>
+        )}
         {needNote && <Textarea label={tr(`Reason (over ${money(limit)} needs one)`, `কারণ (${money(limit)}-এর বেশি হলে লাগবে)`)} value={note} onChange={setNote} rows={2} />}
         {!needNote && <TextInput label={tr("Note (optional)", "নোট (ঐচ্ছিক)")} value={note} onChange={e => setNote(e.target.value)} />}
       </div>

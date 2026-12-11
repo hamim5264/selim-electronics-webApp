@@ -717,3 +717,17 @@ main:has(.registration-journey) > div > div.grid > aside > .mt-8 { margin-top: 2
   #print-root { display: block; color: #000; }
   #print-root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* ── Storefront theme looks (data/shop/themes.ts ThemeLook) ─────────────────── */
+.sf-root, .sf-root button, .sf-root input, .sf-root select, .sf-root textarea { font-family: var(--sf-font); }
+.sf-root[data-sf-btn="pill"] .sf-btn { border-radius: 9999px; }
+.sf-root[data-sf-btn="outline"] .sf-btn-fill { background: transparent; color: var(--sf-primary); box-shadow: inset 0 0 0 1.5px var(--sf-primary); }
+.sf-root[data-sf-btn="outline"] .sf-btn-fill:not(:disabled):hover { background: var(--sf-primary); color: #fff; }
+.sf-root[data-sf-card="shadow"] .sf-card { border-color: transparent; box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 10px 28px -14px rgb(0 0 0 / 0.22); }
+.sf-root[data-sf-card="flat"] .sf-card { border-color: transparent; background: transparent; }
+.sf-root[data-sf-header="dark"] .sf-header { background: var(--sf-primary); color: #fff; border-color: transparent; }
+.sf-root[data-sf-header="dark"] .sf-header .sf-muted { color: rgb(255 255 255 / 0.82); }
+.sf-root[data-sf-header="dark"] .sf-header .sf-muted:hover { color: #fff; }
+.sf-root[data-sf-header="dark"] .sf-header input { background: rgb(255 255 255 / 0.12); border-color: transparent; color: #fff; }
+.sf-root[data-sf-header="dark"] .sf-header input::placeholder { color: rgb(255 255 255 / 0.65); }
+.sf-root[data-sf-header="dark"] .sf-header .sf-lang:hover { background: rgb(255 255 255 / 0.12); }

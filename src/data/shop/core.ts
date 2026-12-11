@@ -51,7 +51,7 @@ export type SaleInput = {
 };
 const NEEDS_TRX: Tender[] = ["bkash", "nagad", "rocket", "upay", "card", "bangla_qr"];
 
-export type PromoCtx = { now: Date; customerId?: string | null; coupon?: string | null; features?: SaleFeatures };
+export type PromoCtx = { now: Date; customerId?: string | null; coupon?: string | null; features?: SaleFeatures; channel?: "pos" | "online" };
 /** Run the promotions engine over a cart (null when no promotion feature is on). */
 export function evaluateCart(db: ShopDb, lines: CartLine[], pc?: PromoCtx): PromoResult | null {
   const f = pc?.features ?? {};
@@ -65,7 +65,7 @@ export function evaluateCart(db: ShopDb, lines: CartLine[], pc?: PromoCtx): Prom
       const gross = roundHalfUp(l.unitPrice * l.qty);
       return { productId: l.productId, parentId: p?.parentId ?? null, categoryId: p?.categoryId ?? parent?.categoryId ?? null, brandId: p?.brandId ?? parent?.brandId ?? null, qty: l.qty, unitPrice: l.unitPrice, net: gross - discountAmount(l.discount, gross), minPrice: p?.minPrice };
     }),
-    promotions: db.promotions, redemptions: db.promoRedemptions, now: pc.now, channel: "pos", customerId: pc.customerId ?? null, group,
+    promotions: db.promotions, redemptions: db.promoRedemptions, now: pc.now, channel: pc.channel ?? "pos", customerId: pc.customerId ?? null, group,
     coupon: pc.coupon ?? null, enabled: { rules: !!f.promotions, coupons: !!f.coupons, groups: !!f.groups },
   });
 }
@@ -77,7 +77,7 @@ export function priceCart(db: ShopDb, lines: CartLine[], cartDiscount?: Discount
     const p = db.products.find(x => x.id === l.productId);
     return { unitPrice: l.unitPrice, qty: l.qty, discount: l.discount, promoDiscount: pr?.perLine[i] ?? 0, vatRate: p?.vatRate ?? 0, sdRate: p?.sdRate ?? 0, priceIncludesVat: p?.priceIncludesVat ?? true };
   });
-  return { ...computeCart(items, cartDiscount, { rounding: db.settings.rounding }), promos: pr?.applied ?? [], coupon: pr?.coupon ?? null };
+  return { ...computeCart(items, cartDiscount, { rounding: db.settings.rounding, step: db.settings.roundingStep ?? 1 }), promos: pr?.applied ?? [], coupon: pr?.coupon ?? null };
 }
 
 /** Discount % over the line's gross: used for the cashier cap. */
@@ -239,7 +239,7 @@ export function completeSaleTx(db: ShopDb, input: SaleInput, ctx: Ctx): { db: Sh
     subtotal: priced.subtotal, discountTotal: priced.discountTotal, vatTotal: priced.vatTotal, sdTotal: priced.sdTotal,
     rounding: priced.rounding, total: priced.total, payments, status: "completed", createdAt: ctx.now.toISOString(),
     idempotencyKey: input.idempotencyKey, note: input.note, exchangeOf: input.exchangeOf ?? null, approvedBy: input.approvedBy ?? null,
-    sessionId, couponCode: input.couponCode ? priced.coupon?.code ?? null : null,
+    sessionId, couponCode: input.couponCode ? priced.coupon?.code ?? null : null, receiptVersion: d.settings.receiptX?.version,
   };
   if (priced.promos.length) {
     sale.promotions = priced.promos;

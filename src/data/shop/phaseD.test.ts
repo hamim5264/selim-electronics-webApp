@@ -348,7 +348,7 @@ describe("migration", () => {
       customers: v2.customers.map(c => ({ ...c, loyaltyPoints: undefined })),
     };
     const m = migrateShop(JSON.parse(JSON.stringify(v1)))!;
-    expect(m.schema).toBe(3); // migrates through to the latest schema
+    expect(m.schema).toBe(6); // migrates through to the latest schema
     expect(m.khata.filter(e => e.refType === "opening").length).toBe(owing.length);
     expect(m.settings.khata.dndStart).toBe(21);
     expect(verifyLedgers(m).ok).toBe(true);

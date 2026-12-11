@@ -9,7 +9,7 @@ import { sellable } from "../../data/shop/stock";
 import { mockNow } from "../../data/mock/store";
 import { MERCHANT_NAV, type NavItem } from "./nav";
 
-type Entry = { key: string; group: "actions" | "pages" | "products" | "customers" | "sales"; hay?: string; label: string; sub?: string; icon?: string; img?: string; avatar?: string; locked?: boolean; run: () => void };
+type Entry = { key: string; group: "actions" | "pages" | "products" | "customers" | "sales" | "orders"; hay?: string; label: string; sub?: string; icon?: string; img?: string; avatar?: string; locked?: boolean; run: () => void };
 
 /** Opens on ⌘K, Ctrl+K or "/" (when not typing in a field). */
 export function useCommandHotkey(open: () => void) {
@@ -26,7 +26,7 @@ export function useCommandHotkey(open: () => void) {
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
-export default function CommandPalette({ open, onClose, onNavigate, isLocked }: { open: boolean; onClose: () => void; onNavigate: (id: string) => void; isLocked: (item: NavItem) => boolean }) {
+export default function CommandPalette({ open, onClose, onNavigate, isLocked, isHidden }: { open: boolean; onClose: () => void; onNavigate: (id: string) => void; isLocked: (item: NavItem) => boolean; isHidden?: (item: NavItem) => boolean }) {
   const { t, settings, money, num } = useLocale();
   const bn = settings.lang === "bn";
   const [q, setQ] = useState("");
@@ -53,7 +53,7 @@ export default function CommandPalette({ open, onClose, onNavigate, isLocked }: 
       { key: "a-product", group: "actions", label: t("cmd.addProduct"), icon: "plus", run: () => go("products/new") },
       { key: "a-customer", group: "actions", label: t("cmd.addCustomer"), icon: "userPlus", run: () => go("customers") },
     ];
-    const pages: Entry[] = MERCHANT_NAV.flatMap(g => g.items.map(i => ({ key: `n-${i.id}`, group: "pages" as const, label: t(i.label), sub: t(g.label), icon: i.icon, locked: isLocked(i), run: () => go(i.id) })));
+    const pages: Entry[] = MERCHANT_NAV.flatMap(g => g.items.filter(i => !isHidden?.(i)).map(i => ({ key: `n-${i.id}`, group: "pages" as const, label: t(i.label), sub: t(g.label), icon: i.icon, locked: isLocked(i), run: () => go(i.id) })));
     const now = mockNow();
     const branch = db.branchIds[0];
     const products: Entry[] = db.products.filter(p => !p.archivedAt && !p.parentId).map(p => {
@@ -71,16 +71,20 @@ export default function CommandPalette({ open, onClose, onNavigate, isLocked }: 
       hay: `${c.nameEn} ${c.nameBn ?? ""} ${c.phone.replace("+880", "0")}`, avatar: c.avatar, run: () => go(`customers/${c.id}`),
     }));
     const sales: Entry[] = db.sales.slice(0, 400).map(x => ({ key: `s-${x.id}`, group: "sales" as const, label: x.invoiceNo, sub: money(x.total), icon: "receipt", run: () => go(`sales/${x.id}`) }));
-    return [...actions, ...pages, ...products, ...customers, ...sales];
+    const orders: Entry[] = db.orders.slice(0, 400).map(o => ({ key: `o-${o.id}`, group: "orders" as const, label: o.orderNo, sub: `${o.shipTo.name} · ${money(o.total)}`, hay: `${o.shipTo.phone.replace("+880", "0")} ${o.shipTo.phone}`, icon: "orders", run: () => go(`orders/${o.id}`) }));
+    // search only what the member's role lets them open
+    const off = (id: string) => !!isHidden?.({ id } as NavItem);
+    return [...actions.filter(a => !off(a.key === "a-sale" ? "pos" : a.key === "a-product" ? "products" : "customers")), ...pages,
+      ...(off("products") ? [] : products), ...(off("customers") ? [] : customers), ...(off("sales") ? [] : sales), ...(off("orders") ? [] : orders)];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bn, t, money, num, isLocked, db]);
+  }, [bn, t, money, num, isLocked, isHidden, db]);
 
   const results = useMemo(() => {
     const s = norm(q);
     if (!s) return entries.filter(e => e.group === "actions" || (e.group === "pages" && ["n-dashboard", "n-pos", "n-products", "n-customers", "n-khata", "n-reports"].includes(e.key)) || e.key === `p-${entries.find(x => x.group === "products")?.key.slice(2)}`);
     const words = s.split(" ");
     return entries.filter(e => {
-      if (e.group === "sales" && s.length < 4) return false;
+      if ((e.group === "sales" || e.group === "orders") && s.length < 4) return false;
       const hay = norm(`${e.label} ${e.sub ?? ""} ${e.hay ?? ""}`);
       return words.every(w => hay.includes(w));
     }).slice(0, 30);
@@ -99,6 +103,7 @@ export default function CommandPalette({ open, onClose, onNavigate, isLocked }: 
     { id: "products", label: t("cmd.products") },
     { id: "customers", label: t("cmd.customers") },
     { id: "sales", label: bn ? "বিক্রি" : "Invoices" },
+    { id: "orders", label: bn ? "অর্ডার" : "Orders" },
   ];
 
   const onKeyDown = (e: React.KeyboardEvent) => {

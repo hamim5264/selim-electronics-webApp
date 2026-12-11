@@ -186,7 +186,7 @@ export default function ProductImport() {
   return (
     <Page title={tr("Import products", "পণ্য ইমপোর্ট")} subtitle={tr("Add many products at once from a spreadsheet (CSV).", "স্প্রেডশিট (CSV) থেকে একসাথে অনেক পণ্য যোগ করুন।")} tabs={<ModuleTabs value="import" />}
       actions={<Button variant="secondary" icon="arrowDown" onClick={() => downloadCsv("products-template.csv", TEMPLATE)}>{tr("Download template", "টেমপ্লেট ডাউনলোড")}</Button>}>
-      {!can("catalog.bulk_import") ? <UpgradeCard feature="catalog.bulk_import" onUpgrade={() => go("subscription")} /> : (
+      {!can("catalog.bulk_import") ? <UpgradeCard feature="catalog.bulk_import" onUpgrade={() => go("billing")} /> : (
         <>
           <ol className="flex flex-wrap gap-2">
             {steps.map((s, i) => (
@@ -252,7 +252,7 @@ export default function ProductImport() {
               {overLimit > 0 && (
                 <div className="flex flex-col gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center">
                   <p className="flex-1 text-[13px] font-medium text-red-800">{tr("Your plan allows {max} products and you have {used}. Only the first {n} rows will be imported; {skip} will be left out.", "আপনার প্ল্যানে {max}টি পণ্য, আছে {used}টি। প্রথম {n}টি সারি ইমপোর্ট হবে, {skip}টি বাদ যাবে।", { max: num(limit.max ?? 0), used: num(limit.used), n: num(importable), skip: num(overLimit) })}</p>
-                  <Button icon="zap" onClick={() => go("subscription")}>{tr("Upgrade plan", "প্ল্যান আপগ্রেড")}</Button>
+                  <Button icon="zap" onClick={() => go("billing")}>{tr("Upgrade plan", "প্ল্যান আপগ্রেড")}</Button>
                 </div>
               )}
               <Card title={tr("Preview", "প্রিভিউ")} pad={false}

@@ -10,7 +10,10 @@ import Avatar from "../../ui/Avatar";
 import { SHOP_LOGOS } from "../../data/mock/catalog";
 import { BOTTOM_TABS, MERCHANT_NAV, type NavItem } from "./nav";
 
-type NavProps = { active: string; onNavigate: (id: string) => void; isLocked: (item: NavItem) => boolean };
+type NavProps = { active: string; onNavigate: (id: string) => void; isLocked: (item: NavItem) => boolean; isHidden?: (item: NavItem) => boolean };
+/** The nav a member's role allows; groups left empty disappear. */
+export const visibleNav = (isHidden?: (item: NavItem) => boolean) =>
+  MERCHANT_NAV.map(g => ({ ...g, items: isHidden ? g.items.filter(i => !isHidden(i)) : g.items })).filter(g => g.items.length > 0);
 
 const GROUPS_KEY = "devengine_nav_groups_closed";
 
@@ -91,14 +94,14 @@ function UsageCard({ onNavigate }: { onNavigate: (id: string) => void }) {
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
         <div className={`h-full rounded-full ${l.state === "full" ? "bg-red-500" : l.state === "warn" ? "bg-amber-400" : "bg-brand"}`} style={{ width: `${pct}%` }} />
       </div>
-      <button onClick={() => onNavigate("subscription")} className="mt-3 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-white text-[12.5px] font-semibold text-black hover:bg-neutral-200">
+      <button onClick={() => onNavigate("billing")} className="mt-3 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-white text-[12.5px] font-semibold text-black hover:bg-neutral-200">
         <Icon name="zap" size={13} /> {t("shell.upgrade")}
       </button>
     </div>
   );
 }
 
-function SidebarBody({ active, onNavigate, isLocked, collapsed, onToggle, onClose }: NavProps & { collapsed: boolean; onToggle?: () => void; onClose?: () => void }) {
+function SidebarBody({ active, onNavigate, isLocked, isHidden, collapsed, onToggle, onClose }: NavProps & { collapsed: boolean; onToggle?: () => void; onClose?: () => void }) {
   const { t } = useLocale();
   const tip = useTip();
   const [closed, setClosed] = useState<string[]>(() => {
@@ -142,7 +145,7 @@ function SidebarBody({ active, onNavigate, isLocked, collapsed, onToggle, onClos
 
       {/* navigation */}
       <nav className="no-scrollbar flex-1 overflow-y-auto px-3 pb-3" onScroll={tip.hide}>
-        {MERCHANT_NAV.map(g => {
+        {visibleNav(isHidden).map(g => {
           const hasActive = g.items.some(i => i.id === active);
           const isClosed = !collapsed && closed.includes(g.key) && !hasActive;
           return (
@@ -181,37 +184,38 @@ function SidebarBody({ active, onNavigate, isLocked, collapsed, onToggle, onClos
 }
 
 /** Laptop/desktop sidebar. On tablets it is always collapsed and its expand button opens the drawer. */
-export function Sidebar({ active, onNavigate, isLocked, collapsed, onToggle, onOpenDrawer }: NavProps & { collapsed: boolean; onToggle: () => void; onOpenDrawer: () => void }) {
+export function Sidebar({ active, onNavigate, isLocked, isHidden, collapsed, onToggle, onOpenDrawer }: NavProps & { collapsed: boolean; onToggle: () => void; onOpenDrawer: () => void }) {
   return (
     <>
       <aside className={`hidden h-full shrink-0 transition-[width] duration-200 lg:block ${collapsed ? "w-[76px]" : "w-[264px]"}`}>
-        <SidebarBody active={active} onNavigate={onNavigate} isLocked={isLocked} collapsed={collapsed} onToggle={onToggle} />
+        <SidebarBody active={active} onNavigate={onNavigate} isLocked={isLocked} isHidden={isHidden} collapsed={collapsed} onToggle={onToggle} />
       </aside>
       <aside className="hidden h-full w-[76px] shrink-0 sm:block lg:hidden">
-        <SidebarBody active={active} onNavigate={onNavigate} isLocked={isLocked} collapsed onToggle={onOpenDrawer} />
+        <SidebarBody active={active} onNavigate={onNavigate} isLocked={isLocked} isHidden={isHidden} collapsed onToggle={onOpenDrawer} />
       </aside>
     </>
   );
 }
 
-export function Drawer({ open, onClose, active, onNavigate, isLocked }: NavProps & { open: boolean; onClose: () => void }) {
+export function Drawer({ open, onClose, active, onNavigate, isLocked, isHidden }: NavProps & { open: boolean; onClose: () => void }) {
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50">
       <div className="ui-fade-in absolute inset-0 bg-black/50" onClick={onClose} />
       <div className="ui-drawer absolute inset-y-0 left-0 w-[290px] max-w-[86vw] shadow-2xl">
-        <SidebarBody active={active} onNavigate={onNavigate} isLocked={isLocked} collapsed={false} onClose={onClose} />
+        <SidebarBody active={active} onNavigate={onNavigate} isLocked={isLocked} isHidden={isHidden} collapsed={false} onClose={onClose} />
       </div>
     </div>
   );
 }
 
-export function BottomTabs({ active, onNavigate, onMore }: { active: string; onNavigate: (id: string) => void; onMore: () => void }) {
+export function BottomTabs({ active, onNavigate, onMore, isHidden }: { active: string; onNavigate: (id: string) => void; onMore: () => void; isHidden?: (item: NavItem) => boolean }) {
   const { t } = useLocale();
-  const inTabs = BOTTOM_TABS.some(b => b.id === active);
+  const tabs = BOTTOM_TABS.filter(b => b.id === "more" || !isHidden?.(b as NavItem));
+  const inTabs = tabs.some(b => b.id === active);
   return (
-    <nav className="grid shrink-0 grid-cols-5 border-t border-neutral-200 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden" aria-label="Primary">
-      {BOTTOM_TABS.map(tab => {
+    <nav className="grid shrink-0 border-t border-neutral-200 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden" aria-label="Primary" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+      {tabs.map(tab => {
         const isActive = tab.id === "more" ? !inTabs : active === tab.id;
         if (tab.id === "pos") {
           return (
@@ -238,12 +242,12 @@ export function BottomTabs({ active, onNavigate, onMore }: { active: string; onN
   );
 }
 
-export function MoreSheet({ open, onClose, active, onNavigate, isLocked }: NavProps & { open: boolean; onClose: () => void }) {
+export function MoreSheet({ open, onClose, active, onNavigate, isLocked, isHidden }: NavProps & { open: boolean; onClose: () => void }) {
   const { t } = useLocale();
   return (
     <Sheet open={open} onClose={onClose} title={t("nav.allModules")}>
       <div className="space-y-5 pb-2">
-        {MERCHANT_NAV.map(g => (
+        {visibleNav(isHidden).map(g => (
           <section key={g.key}>
             <h3 className="mb-2 text-[11.5px] font-semibold uppercase tracking-[0.12em] text-neutral-500">{t(g.label)}</h3>
             <div className="grid grid-cols-3 gap-2">

@@ -25,7 +25,9 @@ This folder holds everything a new developer needs to continue DevEngine POS. Re
 - **Phase C (onboarding, POS, products, inventory, purchases) is done**; see §10 of phase-C-pos-catalog-inventory.md. Shop data lives in `devengine_shop_v1_<tenantId>`; every write is a pure transaction in `src/data/shop/core.ts`.
 - **Phase D (khata, supplier ledger, promotions, gift cards, loyalty, expenses, register sessions, reports, VAT) is done**; see §10 of phase-D-money-customers.md. The public khata statement is at `/:shop/s/:token`.
 - **Phase E (online orders, courier booking, COD risk, COD reconciliation, delivery zones) is done**; see §10 of phase-E-orders-delivery.md.
-- **Next:** phase F (storefront), then G (settings and polish), then H (backend). Phases are built and reviewed one at a time.
+- **Phase F (storefront and theme builder) is done**; see §10 of phase-F-storefront.md.
+- **Phase G (settings, staff and roles, merchant billing, notifications, printing) is done**; see §10 of phase-G-settings-polish.md. Shop data is at schema 5.
+- **Next:** phase H (backend and go-live).
 
 ## How each phase file is laid out
 

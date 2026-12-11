@@ -1,7 +1,6 @@
 // Responsive merchant shell (docs/phase-A-foundation.md §3.1):
 // phone < 640 → bottom tabs + More sheet · tablet 640–1023 → icon rail + drawer · laptop/desktop ≥ 1024 → sidebar.
 import { useCallback, useEffect, useState } from "react";
-import { BASE_PATH, getAppPath } from "../../router/legacyRoute";
 import type { GuestAppConfig } from "../../marketing/brand";
 import type { PlatformContentState, PlatformTenant } from "../../platform/platformState";
 import { EntitlementProvider, useEntitlement } from "../../entitlements";
@@ -15,9 +14,9 @@ import CommandPalette, { useCommandHotkey } from "./CommandPalette";
 import DemoControls from "./DemoControls";
 import PlatformBanners from "./PlatformBanners";
 import { navItem, type NavItem } from "./nav";
-import { BranchesPage, ModulePlaceholder, SubscriptionPage } from "../misc";
 import { ShopProvider, useShop } from "../../data/shop/store";
 import { MerchantNav, PrintHost, type MerchantNavCtx } from "../kit";
+import { ActorProvider, NAV_PERMISSION, useRoleCan } from "../access";
 import ProductsModule from "../products";
 import InventoryModule from "../inventory";
 import PurchasesModule from "../purchases";
@@ -34,12 +33,16 @@ import CashModule from "../cash/CashPage";
 import Expenses from "../expenses/Expenses";
 import Finance from "../finance/Finance";
 import ReportsModule from "../reports";
+import { getAppPath } from "../../router/legacyRoute";
+import SettingsModule, { NoAccess } from "../settings";
+import StaffModule from "../staff";
+import BillingPage from "../billing/BillingPage";
+import NotificationCentre, { useNoticeScanner } from "../notifications";
+import MyWork from "../me";
 import Home from "../home/Home";
 import DeliveryModule from "../delivery";
-import { EmployeesPage } from "../staff/EmployeesPage";
-import { NotificationsPage } from "../notifications/NotificationsPage";
 import OrdersModule from "../orders";
-import { SettingsPage } from "../settings/SettingsPage";
+import OnlineStoreModule from "../online-store";
 
 type ShellProps = {
   onSignOut: () => void;
@@ -67,7 +70,7 @@ export default function MerchantShell(props: ShellProps) {
 /** Phase C: every module reads the shop's own mock database. */
 function WithShop({ children }: { children: React.ReactNode }) {
   const { tenant } = useEntitlement();
-  return <ShopProvider key={tenant.id} tenant={tenant}>{children}<PrintHost /></ShopProvider>;
+  return <ShopProvider key={tenant.id} tenant={tenant}><ActorProvider>{children}<PrintHost /></ActorProvider></ShopProvider>;
 }
 
 function Scroll({ children }: { children: React.ReactNode }) {
@@ -86,9 +89,12 @@ function ComingSoon({ title, phase }: { title: string; phase: string }) {
   );
 }
 
-function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavigate, tenant, tenantRecord, platformContent, impersonating = false, onExitImpersonation }: ShellProps) {
+function ShellInner({ onSignOut, activeRoute, onNavigate, tenant, tenantRecord, platformContent, impersonating = false, onExitImpersonation }: ShellProps) {
   const { t } = useLocale();
   const ent = useEntitlement();
+  const roleCan = useRoleCan();
+  useNoticeScanner();
+  const offline = useShop(d => d.settings.developer?.offline);
   const [active, setActive] = useState(activeRoute);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("devengine_sidebar_collapsed") === "1");
   const [drawer, setDrawer] = useState(false);
@@ -115,7 +121,7 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
   const sub = getAppPath().split("/").filter(Boolean).slice(3);
   const branches = ent.tenant.branches;
   const navCtx: MerchantNavCtx = {
-    sub, go: navigate, branchId, setBranch: setBranchId, branches,
+    sub, go: navigate, branchId, setBranch: setBranchId, branches, module: active,
     activeBranch: branches.find(b => b.id === branchId) ?? branches.find(b => b.isDefault) ?? branches[0],
   };
   const businessName = tenantRecord?.name || ent.tenant.name;
@@ -123,23 +129,27 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
   // Phase B: access comes only from the mock-store lifecycle, plan, add-ons and overrides
   // (the legacy per-module switches and access toggle are gone).
   const isLocked = (item: NavItem) => (item.feature ? !ent.can(item.feature) : false);
+  // the role decides what a member sees at all; the plan decides what shows locked
+  const isHidden = (item: NavItem) => { const p = NAV_PERMISSION[item.id]; return !!p && !roleCan(p); };
 
   const renderPage = () => {
     const item = navItem(active);
-    if (ent.effective.mode === "locked" && active !== "subscription") {
+    if (ent.effective.mode === "locked" && active !== "billing") {
       return (
         <Scroll>
           <div className="mx-auto max-w-xl rounded-3xl border border-red-200 bg-white p-8 text-center">
             <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-red-600 text-white"><Icon name="lock" size={22} /></span>
             <h2 className="mt-5 text-[22px] font-bold text-black">{t("life.suspended")}</h2>
-            <Button className="mt-6" onClick={() => navigate("subscription")}>{t("nav.subscription")}</Button>
+            <Button className="mt-6" onClick={() => navigate("billing")}>{t("nav.subscription")}</Button>
           </div>
         </Scroll>
       );
     }
     if (item?.feature && !ent.can(item.feature)) {
-      return <Scroll><UpgradeCard feature={item.feature} onUpgrade={() => navigate("subscription")} /></Scroll>;
+      return <Scroll><UpgradeCard feature={item.feature} onUpgrade={() => navigate("billing")} /></Scroll>;
     }
+    const need = NAV_PERMISSION[active];
+    if (need && !roleCan(need)) return <NoAccess />;
     switch (active) {
       case "dashboard": case "home": return <Home />;
       case "onboarding": return <OnboardingWizard />;
@@ -157,7 +167,7 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
       case "khata": case "customer-dues": return <KhataHome />;
       case "orders": return <OrdersModule sub={sub} />;
       case "delivery": return <DeliveryModule sub={sub} />;
-      case "online-store": return <ComingSoon title={t("nav.online-store")} phase="Phase F" />;
+      case "online-store": return <OnlineStoreModule sub={sub} />;
       case "promotions": return <PromotionsModule sub={sub} />;
       case "gift-cards": return <GiftCards sub={sub} />;
       case "loyalty": return <Loyalty />;
@@ -165,12 +175,13 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
       case "expenses": return <Expenses />;
       case "finance": return <Finance />;
       case "reports": return <ReportsModule sub={sub} />;
-      case "branches": return <BranchesPage onNavigate={navigate} />;
-      case "subscription": return <SubscriptionPage onStartTrial={() => window.open(`${BASE_PATH}/signup?plan=growth`, "_self")} />;
-      case "employees": return <EmployeesPage onNavigate={navigate} />;
-      case "notifications": return <NotificationsPage onNavigate={navigate} />;
-      case "settings": return <SettingsPage onNavigate={navigate} guestApp={guestApp} onGuestAppChange={onGuestAppChange} />;
-      default: return <ModulePlaceholder id={active} onNavigate={navigate} />;
+      case "settings": return <SettingsModule sub={sub} />;
+      case "branches": return <SettingsModule sub={["branches"]} />;
+      case "staff": case "employees": return <StaffModule sub={sub} />;
+      case "billing": case "subscription": return <BillingPage />;
+      case "notifications": return <NotificationCentre />;
+      case "me": return <MyWork />;
+      default: return <ComingSoon title={item ? t(item.label) : active} phase="a later phase" />;
     }
   };
 
@@ -183,6 +194,11 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
         </div>
       )}
       <PlatformBanners />
+      {offline && (
+        <div role="status" className="flex items-center gap-2 bg-neutral-900 px-4 py-2 text-[12.5px] font-medium text-white sm:px-5">
+          <Icon name="wifiOff" size={14} /> {t("shell.offline")}
+        </div>
+      )}
       {platformContent?.maintenanceBannerEnabled && (
         <div className="mx-4 mt-3 rounded-xl border border-neutral-300 bg-white px-4 py-2.5 text-[12.5px] text-black sm:mx-6">
           <strong>Platform notice:</strong> {platformContent.maintenanceBannerText}
@@ -190,7 +206,7 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
       )}
       {active !== "pos" && ent.effective.mode !== "locked" && (
         <div className="empty:hidden px-4 pt-3 sm:px-6">
-          <LifecycleBanner onAction={() => navigate("subscription")} />
+          <LifecycleBanner onAction={() => navigate("billing")} />
         </div>
       )}
       {ent.effective.mode === "read_only" && (
@@ -201,7 +217,7 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
     </>
   );
 
-  if (!onboarded && ent.effective.mode === "full" && active !== "subscription") {
+  if (!onboarded && ent.effective.mode === "full" && active !== "billing") {
     // first sign-in after approval: the setup wizard runs full screen (docs/phase-C §3.1)
     return <MerchantNav.Provider value={navCtx}><OnboardingWizard /></MerchantNav.Provider>;
   }
@@ -212,7 +228,7 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
       <Sidebar
         active={active}
         onNavigate={navigate}
-        isLocked={isLocked}
+        isLocked={isLocked} isHidden={isHidden}
         collapsed={active === "pos" ? posCollapsed : collapsed}
         onToggle={() => (active === "pos" ? setPosCollapsed(c => !c) : setCollapsed(c => !c))}
         onOpenDrawer={() => setDrawer(true)}
@@ -221,11 +237,11 @@ function ShellInner({ onSignOut, guestApp, onGuestAppChange, activeRoute, onNavi
         <TopBar active={active} branchId={branchId} onBranch={setBranchId} onNavigate={navigate} onSignOut={onSignOut} onDemo={() => setDemo(true)} onSearch={openSearch} />
         {banners}
         <main className="merchant-main flex min-h-0 flex-1 flex-col overflow-x-hidden bg-white">{renderPage()}</main>
-        <BottomTabs active={active} onNavigate={navigate} onMore={() => setMore(true)} />
+        <BottomTabs isHidden={isHidden} active={active} onNavigate={navigate} onMore={() => setMore(true)} />
       </div>
-      <Drawer open={drawer} onClose={() => setDrawer(false)} active={active} onNavigate={navigate} isLocked={isLocked} />
-      <CommandPalette open={search} onClose={() => setSearch(false)} onNavigate={navigate} isLocked={isLocked} />
-      <MoreSheet open={more} onClose={() => setMore(false)} active={active} onNavigate={navigate} isLocked={isLocked} />
+      <Drawer open={drawer} onClose={() => setDrawer(false)} active={active} onNavigate={navigate} isLocked={isLocked} isHidden={isHidden} />
+      <CommandPalette open={search} onClose={() => setSearch(false)} onNavigate={navigate} isLocked={isLocked} isHidden={isHidden} />
+      <MoreSheet open={more} onClose={() => setMore(false)} active={active} onNavigate={navigate} isLocked={isLocked} isHidden={isHidden} />
       <DemoControls open={demo} onClose={() => setDemo(false)} />
     </div>
     </MerchantNav.Provider>

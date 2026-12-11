@@ -4,7 +4,7 @@
 // shipping releases the reservation; on_hold parks any pre-shipped order. Every write is a pure transaction.
 import { audit, fail, nextNo, sum, uid, branchCode, type Ctx } from "./base";
 import { ADAPTERS, chargeFor, codFee, nextEvents, zoneFor } from "./couriers";
-import { move, priceCart } from "./core";
+import { move, priceCart, type PromoCtx } from "./core";
 import { riskFor } from "./risk";
 import { normalizePhone } from "./smartPaste";
 import { allocateFefo, avgCost, holdsStock, round3, sellable } from "./stock";
@@ -19,7 +19,7 @@ const put = (d: ShopDb, o: Order) => { d.orders = d.orders.map(x => (x.id === o.
 function setStatus(o: Order, to: OrderStatus, ctx: Ctx, note?: string): Order {
   return { ...o, status: to, updatedAt: iso(ctx.now), events: [...o.events, { from: o.status, to, at: iso(ctx.now), by: ctx.by, note }] };
 }
-export const PRE_SHIP: OrderStatus[] = ["new", "confirmed", "packed", "on_hold"];
+export const PRE_SHIP: OrderStatus[] = ["pending_payment", "new", "confirmed", "packed", "on_hold"];
 export const dhakaMonthKey = (d: Date | string) => new Date(new Date(d).getTime() + 6 * 3600000).toISOString().slice(0, 7);
 export const ordersThisMonth = (db: Pick<ShopDb, "orders">, now: Date) => db.orders.filter(o => dhakaMonthKey(o.createdAt) === dhakaMonthKey(now)).length;
 export const fulfilmentBranch = (db: ShopDb) => (db.settings.orders.branchId && db.branchIds.includes(db.settings.orders.branchId) ? db.settings.orders.branchId : db.branchIds[0]);
@@ -27,9 +27,9 @@ export const fulfilmentBranch = (db: ShopDb) => (db.settings.orders.branchId && 
 // ── pricing ──────────────────────────────────────────────────────────────────────
 export type ItemInput = { productId: string; qty: number; unitPrice: number };
 /** Price order items exactly as the POS would (VAT, rounding), with the order discount as a fixed cart discount. */
-export function priceOrder(db: ShopDb, items: ItemInput[], discount: number) {
+export function priceOrder(db: ShopDb, items: ItemInput[], discount: number, promo?: PromoCtx) {
   const cart: CartLine[] = items.map((l, i) => ({ key: `o${i}`, productId: l.productId, qty: l.qty, unitPrice: l.unitPrice, discount: { kind: "fixed", value: 0 } }));
-  const priced = priceCart(db, cart, discount > 0 ? { kind: "fixed", value: discount } : undefined);
+  const priced = priceCart(db, cart, discount > 0 ? { kind: "fixed", value: discount } : undefined, promo);
   const lines: OrderLine[] = items.map((l, i) => {
     const p = db.products.find(x => x.id === l.productId) ?? fail("not_found", "Product not found");
     const parent = p.parentId ? db.products.find(x => x.id === p.parentId) : undefined;
@@ -64,6 +64,9 @@ export type OrderInput = {
   discount?: number; /** null/undefined = from the delivery zone */ deliveryCharge?: number | null; weightKg?: number;
   advance?: number; method?: AdvanceMethod | null; trxId?: string; notes?: string; tags?: string[];
   /** save as Confirmed (reserves stock) instead of New */ confirm?: boolean; branchId?: string;
+  /** storefront: promotions and coupons for the online channel */ promo?: PromoCtx;
+  /** storefront: the customer pays this online before the order goes to the inbox (status pending_payment) */ awaitingPayment?: { amount: number; method: AdvanceMethod };
+  trackToken?: string; /** override the auto-hold for high risk (storefront: OTP verified) */ verified?: boolean;
 };
 export type OrderLimit = { max: number; unlimited: boolean; overage: boolean };
 
@@ -96,10 +99,12 @@ export function createOrderTx(db: ShopDb, input: OrderInput, ctx: Ctx, limit?: O
   const customerId = findOrAddCustomer(d, shipTo, ctx, input.customerId);
   const branchId = input.branchId && d.branchIds.includes(input.branchId) ? input.branchId : fulfilmentBranch(d);
   const weightKg = Math.max(0.1, input.weightKg ?? 1);
-  const pr = priceOrder(d, items, Math.max(0, input.discount ?? 0));
+  const pr = priceOrder(d, items, Math.max(0, input.discount ?? 0), input.promo);
   const deliveryCharge = Math.max(0, Math.round(input.deliveryCharge ?? chargeFor(d, shipTo, weightKg, pr.subtotal).charge));
   const total = pr.goods + deliveryCharge;
   const payment = paymentFor(total, input.advance ?? 0, input.method, input.trxId);
+  const awaiting = input.awaitingPayment && input.awaitingPayment.amount > 0 ? input.awaitingPayment : null;
+  if (awaiting && (awaiting.amount > total || awaiting.method === "cash")) fail("payment", "Invalid online payment");
   const risk = riskFor(d, phone, ctx.now);
   const s = d.settings.orders;
   const tags = [...(input.tags ?? [])];
@@ -108,10 +113,16 @@ export function createOrderTx(db: ShopDb, input: OrderInput, ctx: Ctx, limit?: O
     id: uid("ord"), orderNo: nextNo(d, branchId, "order", ctx.now, `ORD${branchCode(d, branchId, d.branchIds).slice(2)}`, 5), source: input.source, customerId, shipTo,
     items: pr.lines, subtotal: pr.subtotal, discount: pr.discount, deliveryCharge, total, weightKg, payment, status: "new", risk, branchId,
     notes: input.notes?.trim() || undefined, comments: [], tags, events: [{ from: null, to: "new", at: iso(ctx.now), by: ctx.by }],
-    idempotencyKey: input.idempotencyKey, createdAt: iso(ctx.now), updatedAt: iso(ctx.now),
+    idempotencyKey: input.idempotencyKey, createdAt: iso(ctx.now), updatedAt: iso(ctx.now), trackToken: input.trackToken,
   };
   d.orders = [order, ...d.orders];
-  if (s.autoHoldHigh && risk.level === "high") {
+  if (pr.priced.promos.length) {
+    d.promoRedemptions = [...d.promoRedemptions, ...pr.priced.promos.filter(x => !x.id.startsWith("group:")).map(x => ({ promotionId: x.id, saleId: order.id, customerId, amount: x.amount, at: iso(ctx.now) }))];
+  }
+  if (awaiting) {
+    checkAvailable(d, order, ctx.now);
+    order = put(d, { ...order, status: "pending_payment", events: [{ from: null, to: "pending_payment", at: iso(ctx.now), by: ctx.by, note: `Waiting for ${awaiting.method} payment` }], pendingPayment: { amount: Math.round(awaiting.amount), method: awaiting.method, expiresAt: new Date(ctx.now.getTime() + PAYMENT_MINUTES * 60000).toISOString(), attempts: 0 } });
+  } else if (s.autoHoldHigh && risk.level === "high" && !input.verified) {
     order = put(d, { ...setStatus(order, "on_hold", ctx, "Held automatically: high COD risk"), holdFrom: "new" });
   } else if (input.confirm) {
     checkAvailable(d, order, ctx.now);
@@ -142,6 +153,33 @@ export function editOrderTx(db: ShopDb, id: string, e: OrderEdit, ctx: Ctx): Sho
   put(d, next);
   audit(d, ctx, "order.edit", o.orderNo, { customerId: o.customerId });
   return d;
+}
+
+// ── storefront payments ──────────────────────────────────────────────────────────
+export const PAYMENT_MINUTES = 30;
+/** The gateway answered (the IPN in phase H). Success records the advance and sends the order to the inbox as New. */
+export function paymentResultTx(db: ShopDb, id: string, r: { ok: boolean; trxId?: string; reason?: string }, ctx: Ctx): ShopDb {
+  const d = draft(db);
+  const o = getOrder(d, id);
+  const pp = (o.status === "pending_payment" ? o.pendingPayment : null) ?? fail("state", "This order isn't waiting for a payment");
+  if (new Date(pp.expiresAt) <= ctx.now) fail("state", "The payment window has closed: place the order again");
+  if (!r.ok) {
+    put(d, { ...o, pendingPayment: { ...pp, attempts: pp.attempts + 1 }, updatedAt: iso(ctx.now), events: [...o.events, { from: o.status, to: o.status, at: iso(ctx.now), by: ctx.by, note: `Payment ${r.reason ?? "failed"}` }] });
+    return d;
+  }
+  const payment = paymentFor(o.total, pp.amount, pp.method, r.trxId ?? `GW${Date.now().toString(36).toUpperCase()}`);
+  let next: Order = { ...setStatus({ ...o, payment }, "new", ctx, `Paid ${pp.method} ৳${(pp.amount / 100).toFixed(2)}`), pendingPayment: null };
+  if (d.settings.orders.autoHoldHigh && o.risk?.level === "high" && payment.mode !== "prepaid") next = { ...setStatus(next, "on_hold", ctx, "Held automatically: high COD risk"), holdFrom: "new" };
+  put(d, next);
+  audit(d, ctx, "order.paid", o.orderNo, { detail: `${pp.method} ${payment.trxId}`, customerId: o.customerId });
+  return d;
+}
+/** Job: unpaid storefront orders expire after 30 minutes and release their reservation. */
+export function expirePendingTx(db: ShopDb, ctx: Ctx): { db: ShopDb; expired: number } {
+  const stale = db.orders.filter(o => o.status === "pending_payment" && o.pendingPayment && new Date(o.pendingPayment.expiresAt) <= ctx.now);
+  let d = db;
+  for (const o of stale) d = cancelOrderTx(d, o.id, "Online payment not completed in time", ctx);
+  return { db: d, expired: stale.length };
 }
 
 // ── workflow ─────────────────────────────────────────────────────────────────────
@@ -202,7 +240,8 @@ export function cancelOrderTx(db: ShopDb, id: string, reason: string, ctx: Ctx):
   const o = getOrder(d, id);
   if (!PRE_SHIP.includes(o.status)) fail("state", "A shipped order can't be cancelled: cancel the courier booking or wait for the return");
   if (reason.trim().length < 3) fail("invalid", "Give a reason");
-  put(d, { ...setStatus(o, "cancelled", ctx, reason.trim()), cancelReason: reason.trim(), holdFrom: null, items: o.items.map(l => ({ ...l, serialIds: undefined })) });
+  d.promoRedemptions = d.promoRedemptions.filter(r => r.saleId !== o.id);
+  put(d, { ...setStatus(o, "cancelled", ctx, reason.trim()), cancelReason: reason.trim(), holdFrom: null, pendingPayment: null, items: o.items.map(l => ({ ...l, serialIds: undefined })) });
   audit(d, ctx, "order.cancel", o.orderNo, { detail: reason, customerId: o.customerId });
   return d;
 }

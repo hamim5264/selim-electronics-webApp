@@ -140,7 +140,7 @@ export default function Labels({ grnId }: { grnId?: string }) {
   };
 
   if (!can("catalog.labels")) {
-    return <Page title={tr("Barcode labels", "বারকোড লেবেল")} tabs={<ModuleTabs value="labels" />}><UpgradeCard feature="catalog.labels" onUpgrade={() => go("subscription")} /></Page>;
+    return <Page title={tr("Barcode labels", "বারকোড লেবেল")} tabs={<ModuleTabs value="labels" />}><UpgradeCard feature="catalog.labels" onUpgrade={() => go("billing")} /></Page>;
   }
 
   const FIELD_LABELS: [keyof Fields, string][] = [

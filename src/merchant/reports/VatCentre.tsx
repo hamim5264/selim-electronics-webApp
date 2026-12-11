@@ -77,7 +77,7 @@ export default function VatCentre() {
         <p className="mt-3 text-[11.5px] text-neutral-500">{tr("Thresholds have not been checked against the current Finance Act. Confirm with an accountant before you rely on them.", "সীমাগুলো বর্তমান অর্থ আইনের সাথে যাচাই করা হয়নি। হিসাবরক্ষকের সাথে নিশ্চিত হোন।")}</p>
       </Card>
 
-      {!registers ? <UpgradeCard feature="reports.vat_mushak" onUpgrade={() => go("subscription")} /> : (
+      {!registers ? <UpgradeCard feature="reports.vat_mushak" onUpgrade={() => go("billing")} /> : (
         <>
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="secondary" icon="chevronLeft" aria-label={tr("Previous month", "আগের মাস")} onClick={() => setMonth(shiftMonth(month, -1))} />

@@ -96,3 +96,27 @@ describe("can / within / usageState", () => {
     expect(usageState(0, 0)).toBe("ok");
   });
 });
+
+describe("global pause", () => {
+  it("turns a feature off even when the plan, an add-on and an override give it", () => {
+    const e = resolveEntitlements({
+      planVersion: plan,
+      addons: [{ grantsFeatures: ["khata.core"], limitIncrements: {}, qty: 1 }],
+      overrides: [{ kind: "feature", key: "khata.core", value: true }],
+      paused: ["khata.core"],
+      status: "active",
+      now,
+    });
+    expect(can(e, "khata.core")).toBe(false);
+    expect(e.paused.has("khata.core")).toBe(true);
+    expect(can(e, "pos.core")).toBe(true);
+  });
+  it("lists only paused features the shop would otherwise have", () => {
+    const e = resolveEntitlements({ planVersion: plan, paused: ["promo.gift_cards"], status: "active", now });
+    expect(e.paused.size).toBe(0);
+  });
+  it("gives the feature back once resumed", () => {
+    const e = resolveEntitlements({ planVersion: plan, paused: [], status: "active", now });
+    expect(can(e, "khata.core")).toBe(true);
+  });
+});

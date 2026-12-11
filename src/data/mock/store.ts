@@ -3,7 +3,38 @@
 
 import { useRef, useSyncExternalStore } from "react";
 import type { MockDb, Tenant } from "../types";
-import { buildSeed, fallbackTenant } from "./seed";
+import { FEATURE_KEYS, type FeatureKey } from "../../entitlements/catalogue";
+import { SEED_ADDONS, SEED_PLAN_VERSIONS, buildSeed, fallbackTenant } from "./seed";
+
+/**
+ * Features added after a database was saved (e.g. staff management) go into the plan versions the seed gives
+ * them to, once. Features Super Admin removed earlier stay removed, because they were already "seen".
+ */
+/** Feature keys Super Admin has paused for every shop. */
+export function pausedFeatures(db: MockDb): FeatureKey[] {
+  return Object.entries(db.platform.catalogue).filter(([, e]) => e?.paused).map(([k]) => k as FeatureKey);
+}
+
+export function addNewFeatures(db: MockDb): MockDb {
+  const seen = new Set(db.featureKeysSeen ?? FEATURE_KEYS.filter(k => !k.startsWith("hr.")));
+  const fresh = FEATURE_KEYS.filter(k => !seen.has(k));
+  if (!fresh.length && db.featureKeysSeen) return db;
+  const planVersions = db.planVersions.map(v => {
+    const seedV = SEED_PLAN_VERSIONS.find(x => x.id === v.id);
+    const add = fresh.filter(k => seedV?.features.includes(k) && !v.features.includes(k));
+    return add.length ? { ...v, features: [...v.features, ...add] } : v;
+  });
+  // add-ons that sell the new features arrive with them
+  const addons = [...db.addons, ...SEED_ADDONS.filter(a => !db.addons.some(x => x.id === a.id) && a.grantsFeatures.some(k => fresh.includes(k)))];
+  return { ...db, planVersions, addons, featureKeysSeen: [...FEATURE_KEYS] };
+}
+
+/** English became the default language for new shops (Dec 2026); databases saved before that switch once. */
+function englishDefault(db: MockDb): MockDb {
+  if (db.langDefaultV === 2) return db;
+  const general = { ...db.platform.settings.general, defaultLang: "en" as const };
+  return { ...db, langDefaultV: 2, platform: { ...db.platform, settings: { ...db.platform.settings, general } } };
+}
 
 const KEY = "devengine_mock_v3";
 
@@ -12,7 +43,7 @@ function load(): MockDb {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as MockDb;
-      if (parsed.schema === 3) return parsed;
+      if (parsed.schema === 3) return englishDefault(addNewFeatures(parsed));
     }
   } catch {
     /* corrupted storage → reseed */

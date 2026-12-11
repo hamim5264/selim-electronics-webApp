@@ -1,6 +1,7 @@
 // First sign-in setup wizard (docs/phase-C §3.1): 7 steps, full screen, phone friendly.
 // The draft survives a refresh (localStorage); Finish writes everything in one shop transaction.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { inviteMemberTx } from "../../data/shop/team";
 import { useEntitlement } from "../../entitlements";
 import { useLocale } from "../../i18n";
 import { toAsciiDigits } from "../../i18n/format";
@@ -108,6 +109,11 @@ export default function OnboardingWizard() {
           x = saveProductTx(x, input, ctx, { maxProducts: maxProducts.unlimited ? undefined : maxProducts.max, opening: stock > 0 ? [{ branchId: x.branchIds[0], qty: stock }] : undefined }).db;
           void i;
         });
+        // invited staff join the team as "invited" members (they set their PIN from the invite link)
+        const ROLE = { manager: "role_manager", cashier: "role_cashier", stock: "role_inventory" } as const;
+        for (const iv of d.invites.filter(i => i.phone)) {
+          try { x = inviteMemberTx(x, { name: iv.phone, phone: iv.phone, roleId: ROLE[iv.role], branchIds: [] }, ctx, { maxStaff: -1 }); } catch { /* duplicate number: already on the team */ }
+        }
         return {
           ...x, settings: { ...s, receipt: { ...s.receipt, showVatBreakdown: s.vat.status === "vat" } },
           invites: [...x.invites, ...d.invites.filter(i => i.phone).map(i => ({ ...i, at: ctx.now.toISOString() }))],

@@ -19,13 +19,20 @@ function load(t: Tenant): ShopDb {
   try {
     const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(PREFIX + t.id);
     if (raw) {
-      const parsed = migrateShop(JSON.parse(raw));
+      const parsed = migrateShop(JSON.parse(raw), { name: t.ownerName, phone: t.ownerPhone });
       if (parsed && parsed.tenantId === t.id) return { ...parsed, branchIds: t.branches.map(b => b.id) };
     }
   } catch {
     /* corrupted storage → reseed */
   }
-  return buildShopSeed(t, mockNow());
+  return freshShop(t);
+}
+
+/** A new shop starts in the language Super Admin set under Settings → General. */
+function freshShop(t: Tenant): ShopDb {
+  const db = buildShopSeed(t, mockNow());
+  const lang = mockStore.get().platform.settings.general.defaultLang ?? "en";
+  return { ...db, settings: { ...db.settings, language: { ...db.settings.language, uiLang: lang, uiDigits: lang } } };
 }
 
 function persist(id: string, db: ShopDb) {
@@ -41,9 +48,11 @@ function syncUsage(t: Tenant, db: ShopDb) {
   const n = countedProducts(db);
   const sms = smsUsedThisMonth(db, mockNow());
   const orders = ordersThisMonth(db, mockNow());
+  const staff = (db.members ?? []).filter(m => m.status !== "deactivated").length;
   const row = mockStore.get().tenants.find(x => x.id === t.id);
-  if (row && (row.usage["limit.products"] !== n || (row.usage["limit.sms_month"] ?? 0) !== sms || (row.usage["limit.orders_month"] ?? 0) !== orders)) {
-    mockStore.updateTenant(t.slug, x => ({ ...x, usage: { ...x.usage, "limit.products": n, "limit.sms_month": sms, "limit.orders_month": orders } }));
+  const want = { "limit.products": n, "limit.sms_month": sms, "limit.orders_month": orders, "limit.staff": staff, "limit.branches": row?.branches.length ?? 0, "limit.registers": row?.registers.length ?? 0 };
+  if (row && Object.entries(want).some(([k, v]) => (row.usage[k as keyof typeof want] ?? 0) !== v)) {
+    mockStore.updateTenant(t.slug, x => ({ ...x, usage: { ...x.usage, ...want } }));
   }
 }
 
@@ -65,11 +74,11 @@ export const shopStore = {
     const next = fn(e.db);
     if (next === e.db) return;
     const before = countedProducts(e.db);
-    const prevMsgs = e.db.messages, prevOrders = e.db.orders;
+    const prevMsgs = e.db.messages, prevOrders = e.db.orders, prevMembers = e.db.members;
     e.db = next;
     persist(t.id, next);
     e.listeners.forEach(l => l());
-    if (countedProducts(next) !== before || next.messages !== prevMsgs || next.orders !== prevOrders) syncUsage(t, next);
+    if (countedProducts(next) !== before || next.messages !== prevMsgs || next.orders !== prevOrders || next.members !== prevMembers) syncUsage(t, next);
   },
   subscribe(t: Tenant, l: () => void) {
     const e = entry(t);
@@ -78,7 +87,7 @@ export const shopStore = {
   },
   reset(t: Tenant) {
     const e = entry(t);
-    e.db = buildShopSeed(t, mockNow());
+    e.db = freshShop(t);
     persist(t.id, e.db);
     e.listeners.forEach(l => l());
     syncUsage(t, e.db);

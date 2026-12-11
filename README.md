@@ -56,10 +56,12 @@ For example, the Selim Electronics POS is https://hamim5264.github.io/selim-elec
 | Cash drawer (register sessions, Z-report) | `/:shop/admin/cash`, `/cash/sessions/:id` |
 | Online orders | `/:shop/admin/orders`, `/orders/new`, `/orders/:id`, `/orders/:id/edit` |
 | Delivery (couriers, COD, zones, disputes) | `/:shop/admin/delivery`, `/delivery/cod`, `/delivery/couriers`, `/delivery/zones`, `/delivery/disputes` |
-| Online store | `/:shop/admin/online-store` |
+| Online store | `/:shop/admin/online-store`, `/editor`, `/pages`, `/navigation`, `/settings`, `/domain` |
 | Reports, VAT centre, expenses, finance | `/:shop/admin/reports`, `/reports/:key`, `/reports/vat`, `/expenses`, `/finance` |
-| Staff and branches | `/:shop/admin/employees`, `/branches` |
-| Plan and subscription, settings | `/:shop/admin/subscription`, `/settings` |
+| Staff, roles and staff management | `/:shop/admin/staff`, `/staff/roles`, `/staff/attendance`, `/staff/leave`, `/staff/payroll`, `/staff/rules`, `/me` (own attendance and pay) |
+| Plan and billing | `/:shop/admin/billing` |
+| Settings (business, branches, tax, payments, receipts, printers, labels, SMS and more) | `/:shop/admin/settings`, `/settings/:section` |
+| Notifications | `/:shop/admin/notifications` |
 | Setup wizard | `/:shop/admin/onboarding` |
 
 ### Demo shops
@@ -91,6 +93,7 @@ Demo tips:
 | Announcements | `/workspace/announcements` |
 | Website content | `/workspace/content` |
 | Support desk | `/workspace/support` |
+| Store designs (themes, templates, palettes per plan) | `/workspace/store-designs` |
 | Audit log | `/workspace/audit` |
 | Platform team | `/workspace/team` |
 | Platform settings | `/workspace/settings` |
@@ -100,12 +103,14 @@ Demo tips:
 | Page | Path |
 |---|---|
 | Shop home | `/:shop` (for example `/selim-electronics`) |
-| Products, cart, checkout | `/:shop/products`, `/:shop/cart`, `/:shop/checkout` |
-| Wishlist, orders, contact, policies | `/:shop/wishlist`, `/:shop/orders`, `/:shop/contact`, `/:shop/policies` |
+| Products, category, product | `/:shop/products`, `/:shop/c/:category`, `/:shop/p/:product` |
+| Cart, checkout, order confirmation | `/:shop/cart`, `/:shop/checkout`, `/:shop/order/:orderNo` |
+| Tracking, account | `/:shop/track`, `/:shop/account` |
+| Pages, policies | `/:shop/pages/:page`, `/:shop/policies/shipping` (also `returns`, `privacy`, `terms`) |
 
 ## Work progress
 
-**5 of 8 phases are done (about 63% of the whole project, 5 of 7 UI phases).** Phases A to G build the UI with demo data; phase H adds the real backend.
+**7 of 8 phases are done (all 7 UI phases).** Phases A to G build the UI with demo data; phase H adds the real backend.
 
 | Phase | What it covers | Status |
 |---|---|---|
@@ -114,11 +119,11 @@ Demo tips:
 | C. POS and catalogue | Setup wizard, Home checklist, POS (scanner, IMEI, split payment with TrxID, hold, returns, receipts), sales, products (variants, units, price lists, batches, bundles, import, labels), inventory (transfers, counts), purchases and suppliers | ✅ Done |
 | D. Money and customers | Khata, supplier ledger, promotions, loyalty, gift cards, expenses, register sessions, reports, VAT (Mushak) | ✅ Done |
 | E. Orders and delivery | Order inbox, smart paste, courier booking, COD risk, COD reconciliation, delivery zones, disputes | ✅ Done |
-| F. Storefront | Public shop website, theme builder, checkout, tracking, customer accounts, SEO, domains | ⏳ Next |
-| G. Settings and polish | Tax, payments, SMS, printers, staff roles, merchant billing, responsive QA | Planned |
-| H. Backend and go-live | Infrastructure, database, APIs, jobs, integrations, testing, launch | Planned |
+| F. Storefront | Public shop website, theme builder (8 themes, 8 templates, 16 palettes, plan-managed by Super Admin), checkout, tracking, customer accounts, SEO, domains | ✅ Done |
+| G. Settings and polish | Tax, payments, SMS, printers and labels, staff and roles with manager PIN, staff management (attendance, leave, salary, payroll), merchant billing, notifications | ✅ Done |
+| H. Backend and go-live | Infrastructure, database, APIs, jobs, integrations, testing, launch | ⏳ Next |
 
-Each phase's status section (§10 of its document in [docs/](docs/README.md)) lists what was built and how it was checked. Quality checks so far: TypeScript has no errors, 172 unit tests pass, the production build passes, and browser sweeps at 390, 768, 1280 and 1600 px wide (every phase C, D and E route, all 37 reports; see each phase's §10 for which shops and widths) showed no layout or page errors.
+Each phase's status section (§10 of its document in [docs/](docs/README.md)) lists what was built and how it was checked. Quality checks so far: TypeScript has no errors, 242 unit tests pass, the production build passes, and browser sweeps at 390, 768, 1280 and 1600 px wide (every phase C, D, E, F and G route, all 37 reports; see each phase's §10 for which shops and widths) showed no layout or page errors.
 
 ## Run locally
 

@@ -12,11 +12,13 @@ import { useLocale } from "../../i18n";
 import Button from "../../ui/Button";
 import { StatusBadge, type Tone } from "../../ui/Display";
 import Icon from "../../ui/Icon";
+import { usePrompt } from "../../ui/Confirm";
 import { useToast } from "../../ui/Toast";
 import { ReasonDialog } from "../../workspace/kit";
 import { useWritable } from "../kit";
 
 export const STATUS: Record<OrderStatus, { en: string; bn: string; tone: Tone }> = {
+  pending_payment: { en: "Awaiting payment", bn: "পেমেন্টের অপেক্ষায়", tone: "warning" },
   new: { en: "New", bn: "নতুন", tone: "brand" }, confirmed: { en: "Confirmed", bn: "কনফার্মড", tone: "neutral" }, packed: { en: "Packed", bn: "প্যাকড", tone: "neutral" },
   shipped: { en: "Shipped", bn: "পাঠানো হয়েছে", tone: "dark" }, delivered: { en: "Delivered", bn: "ডেলিভারড", tone: "success" }, returned: { en: "Returned", bn: "ফেরত", tone: "warning" },
   cancelled: { en: "Cancelled", bn: "বাতিল", tone: "neutral" }, on_hold: { en: "On hold", bn: "হোল্ডে", tone: "warning" },
@@ -57,6 +59,7 @@ export function useRisk(phone: string, excludeOrderId?: string): RiskSnapshot | 
 export function RiskPanel({ phone, risk, onAskAdvance }: { phone: string; risk: RiskSnapshot | null; onAskAdvance?: () => void }) {
   const { tr, num } = useLocale();
   const toast = useToast();
+  const ask = usePrompt();
   const run = useShopRun();
   const writable = useWritable();
   const blocked = useShop(d => d.blocklist.find(b => b.phone === normalizePhone(phone)));
@@ -82,9 +85,9 @@ export function RiskPanel({ phone, risk, onAskAdvance }: { phone: string; risk: 
       </ul>
       {(risk.level === "high" || risk.level === "watch" || risk.level === "new") && (
         <div className="mt-2 flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" icon={otp === "ok" ? "checkCircle" : "send"} disabled={otp === "ok"} onClick={() => {
+          <Button size="sm" variant="secondary" icon={otp === "ok" ? "checkCircle" : "send"} disabled={otp === "ok"} onClick={async () => {
             if (otp === "idle") { setOtp("sent"); toast(tr("OTP sent (demo code 1234)", "ওটিপি পাঠানো হয়েছে (ডেমো কোড ১২৩৪)"), "success"); }
-            else { const code = window.prompt(tr("Enter the code the buyer read out", "ক্রেতার বলা কোডটি লিখুন")); if (code === "1234") { setOtp("ok"); toast(tr("Phone verified", "ফোন যাচাই হয়েছে"), "success"); } else if (code) toast(tr("Wrong code", "ভুল কোড"), "error"); }
+            else { const code = await ask({ title: tr("Enter the OTP", "ওটিপি দিন"), body: tr("Ask the buyer to read out the code they got by SMS.", "ক্রেতাকে SMS-এ পাওয়া কোডটি বলতে বলুন।"), label: tr("Code", "কোড"), placeholder: "1234", inputMode: "numeric", maxLength: 6, confirmLabel: tr("Verify", "যাচাই করুন") }); if (code === "1234") { setOtp("ok"); toast(tr("Phone verified", "ফোন যাচাই হয়েছে"), "success"); } else if (code) toast(tr("Wrong code", "ভুল কোড"), "error"); }
           }}>{otp === "ok" ? tr("Phone verified", "ফোন যাচাই হয়েছে") : otp === "sent" ? tr("Enter OTP", "ওটিপি দিন") : tr("Verify by OTP", "ওটিপি দিয়ে যাচাই")}</Button>
           {onAskAdvance && <Button size="sm" variant="secondary" icon="banknote" onClick={onAskAdvance}>{tr("Ask for an advance", "অগ্রিম চান")}</Button>}
           {writable && (blocked

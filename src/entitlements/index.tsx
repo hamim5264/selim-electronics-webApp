@@ -6,7 +6,7 @@ import { FEATURES, LIMITS, UNLIMITED, type FeatureKey, type LimitKey } from "./c
 import { can as canFn, resolveEntitlements, usageState, within, type Effective, type UsageState } from "./resolver";
 import { mockNow, useMockDb } from "../data/mock/store";
 import { fallbackTenant } from "../data/mock/seed";
-import type { Addon, Plan, PlanVersion, Tenant } from "../data/types";
+import type { Addon, CatalogueEdit, FeaturePause, Plan, PlanVersion, Tenant } from "../data/types";
 
 export * from "./catalogue";
 export * from "./resolver";
@@ -26,6 +26,8 @@ export type EntitlementCtx = {
   /** add-ons that grant a feature */
   addonsWith: (f: FeatureKey) => Addon[];
   trialDaysLeft: number | null;
+  /** set when Super Admin paused this feature for every shop */
+  pausedInfo: (f: FeatureKey) => FeaturePause | null;
 };
 
 const Ctx = createContext<EntitlementCtx | null>(null);
@@ -36,6 +38,7 @@ export function EntitlementProvider({ tenantSlug, children }: { tenantSlug: stri
   const versions = useMockDb(db => db.planVersions);
   const addons = useMockDb(db => db.addons);
   const clock = useMockDb(db => db.settings.clockOffsetDays);
+  const catalogue = useMockDb(db => db.platform.catalogue) as Record<string, CatalogueEdit>;
   // Re-resolve every 15 s so overrides and add-ons expire without a reload (acceptance §8).
   const [tick, setTick] = useState(0);
   useEffect(() => { const id = setInterval(() => setTick(x => x + 1), 15000); return () => clearInterval(id); }, []);
@@ -56,6 +59,7 @@ export function EntitlementProvider({ tenantSlug, children }: { tenantSlug: stri
           ? { kind: "feature" as const, key: o.key as FeatureKey, value: Boolean(o.value), expiresAt: o.expiresAt, revokedAt: o.revokedAt }
           : { kind: "limit" as const, key: o.key as LimitKey, value: Number(o.value), expiresAt: o.expiresAt, revokedAt: o.revokedAt },
       ),
+      paused: Object.keys(catalogue).filter(k => catalogue[k]?.paused) as FeatureKey[],
       status: tenant.status,
       now,
     });
@@ -75,13 +79,14 @@ export function EntitlementProvider({ tenantSlug, children }: { tenantSlug: stri
       canAdd: (k, n = 1) => effective.mode === "full" && within(effective, k, tenant.usage[k] ?? 0, n),
       plansWith: f => plans.filter(p => p.visibility === "public" && latest(p.id)?.features.includes(f)).sort((a, b) => a.sort - b.sort),
       addonsWith: f => addons.filter(a => a.grantsFeatures.includes(f)),
+      pausedInfo: f => catalogue[f]?.paused ?? null,
       trialDaysLeft:
         tenant.status === "trialing" && tenant.trialEndsAt
           ? Math.max(0, Math.ceil((new Date(tenant.trialEndsAt).getTime() - now.getTime()) / 86400000))
           : null,
     };
     // clock is a dependency so changing the demo clock re-evaluates expiries
-  }, [tenantRow, tenantSlug, plans, versions, addons, clock, tick]);
+  }, [tenantRow, tenantSlug, plans, versions, addons, catalogue, clock, tick]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

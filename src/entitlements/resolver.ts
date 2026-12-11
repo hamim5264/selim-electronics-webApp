@@ -35,6 +35,8 @@ export type OverrideInput =
 
 export type Effective = {
   features: Set<FeatureKey>;
+  /** features Super Admin paused for every shop; already removed from `features` */
+  paused: Set<FeatureKey>;
   limits: Record<LimitKey, number>;
   mode: AccessMode;
   status: LifecycleStatus;
@@ -54,6 +56,8 @@ export function resolveEntitlements(input: {
   planVersion: PlanVersionInput;
   addons?: readonly AddonInput[];
   overrides?: readonly OverrideInput[];
+  /** globally paused features: win over plan, add-ons and overrides */
+  paused?: readonly FeatureKey[];
   status: LifecycleStatus;
   now?: Date;
 }): Effective {
@@ -81,7 +85,9 @@ export function resolveEntitlements(input: {
     }
   }
 
-  return { features, limits, mode: modeFor(input.status), status: input.status };
+  const paused = new Set<FeatureKey>((input.paused ?? []).filter(k => features.has(k)));
+  paused.forEach(k => features.delete(k));
+  return { features, paused, limits, mode: modeFor(input.status), status: input.status };
 }
 
 export function can(eff: Effective, feature: FeatureKey, opts: { write?: boolean } = {}): boolean {

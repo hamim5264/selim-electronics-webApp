@@ -11,11 +11,14 @@ import { useToast } from "../../ui/Toast";
 import { shopStore } from "../../data/shop/store";
 import { useShopRun } from "../../data/shop/actions";
 import { verifyStock } from "../../data/shop/stock";
-import { autoCancelTx, courierEventTx } from "../../data/shop/orders";
+import { autoCancelTx, courierEventTx, expirePendingTx } from "../../data/shop/orders";
 import { nextEvents } from "../../data/shop/couriers";
 import { dispatchDueTx, verifyLedgers } from "../../data/shop/ledger";
 import { expirePointsTx } from "../../data/shop/money";
 import { statementUrl, useSmsLimit } from "../money/shared";
+import { scanNoticesTx } from "../../data/shop/config";
+import { useShop } from "../../data/shop/store";
+import { useActor } from "../access";
 
 const STATUSES: LifecycleStatus[] = ["trialing", "active", "past_due", "restricted", "suspended", "pending_review"];
 
@@ -29,6 +32,9 @@ export default function DemoControls({ open, onClose }: { open: boolean; onClose
   const plans = useMockDb(db => db.plans);
   const versions = useMockDb(db => db.planVersions);
   const mock = useMockDb(db => db.settings);
+  const { member, setActing } = useActor();
+  const members = useShop(d => d.members);
+  const roles = useShop(d => d.roles);
   const options = plans
     .slice()
     .sort((a, b) => a.sort - b.sort)
@@ -52,6 +58,12 @@ export default function DemoControls({ open, onClose }: { open: boolean; onClose
           value={tenant.status}
           onChange={v => mockStore.updateTenant(tenant.slug, x => ({ ...x, status: v as LifecycleStatus, trialEndsAt: v === "trialing" ? new Date(Date.now() + 5 * 86400000).toISOString() : x.trialEndsAt }))}
           options={STATUSES.map(s => ({ value: s, label: s.replace("_", " ") }))}
+        />
+        <Select
+          label={bn ? "যে হিসেবে ব্যবহার করছেন" : "Act as"}
+          value={member.id}
+          onChange={v => { setActing(v); toast(bn ? "সদস্য বদলানো হয়েছে" : "Now acting as another member"); }}
+          options={members.filter(m => m.status === "active").map(m => { const r = roles.find(x => x.id === m.roleId); return { value: m.id, label: `${m.name} · ${m.owner ? (bn ? "মালিক" : "Owner") : r ? (bn ? r.nameBn || r.name : r.name) : ""}` }; })}
         />
         <div className="divide-y divide-neutral-100 rounded-2xl border border-neutral-200 px-4">
           <Toggle label={t("demo.latency")} checked={mock.latencyMs[0] >= 1000} onChange={v => mockStore.update(db => ({ ...db, settings: { ...db.settings, latencyMs: v ? [1000, 2000] : [150, 400] } }))} />
@@ -78,7 +90,9 @@ export default function DemoControls({ open, onClose }: { open: boolean; onClose
                 const a = dispatchDueTx(d, ctx, { smsLimit, payLink: c => { const l = d.shareLinks.find(x => x.customerId === c.id && !x.revokedAt && new Date(x.expiresAt) > ctx.now); return l ? statementUrl(tenant.slug, l.token) : ""; } });
                 const b = expirePointsTx(a.db, ctx);
                 const c = autoCancelTx(b.db, ctx);
-                return { db: c.db, released: a.released, reminded: a.reminded, expired: b.expired, cancelled: c.cancelled };
+                const e = expirePendingTx(c.db, ctx);
+                const n = scanNoticesTx(e.db, ctx);
+                return { db: n.db, released: a.released, reminded: a.reminded, expired: b.expired, cancelled: c.cancelled + e.expired };
               });
               toast(bn ? `${r.released}টি SMS ছাড়া হয়েছে · ${r.reminded}টি রিমাইন্ডার · ${r.expired} পয়েন্ট মেয়াদোত্তীর্ণ · ${r.cancelled}টি পুরোনো অর্ডার বাতিল` : `Released ${r.released} held SMS · sent ${r.reminded} reminders · expired ${r.expired} points · cancelled ${r.cancelled} stale orders`, "success");
             } catch (e) { toast(e instanceof Error ? e.message : "Failed", "error"); }

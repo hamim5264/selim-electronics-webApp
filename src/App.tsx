@@ -1,20 +1,22 @@
 import { LocaleProvider } from "./i18n";
+import { ConfirmProvider } from "./ui/Confirm";
 import { ToastProvider } from "./ui/Toast";
 import { AuditCategory, AuditEntry, PlatformState, clearPlatformState, loadPlatformState, savePlatformState } from "./platform/platformState";
 import { BASE_PATH, DEFAULT_TENANT, RouteState, getAppPath, readRoute, setPageMetadata } from "./router/legacyRoute";
 import { GuestAppConfig } from "./marketing/brand";
-import { LandingPage, PublicInfoPage } from "./marketing/LandingPage";
-import { PasswordRecoveryFlow } from "./marketing/PasswordRecoveryFlow";
-import { submitApplication } from "./workspace/actions";
-import { StartTrialPage } from "./marketing/registration";
-import { TenantWorkspaceSignInV2 } from "./marketing/auth";
 import { Suspense, lazy, useEffect, useState } from "react";
 
 // Code-split the three big surfaces so the marketing site stays light.
 const MerchantShell = lazy(() => import("./merchant/shell/MerchantShell"));
 const WorkspaceApp = lazy(() => import("./workspace/WorkspaceApp"));
 const StatementPage = lazy(() => import("./storefront/StatementPage"));
-const TenantStorefront = lazy(() => import("./storefront/TenantStorefront").then(m => ({ default: m.TenantStorefront })));
+const StorefrontApp = lazy(() => import("./storefront/StorefrontApp"));
+// The marketing pages load on their own too, so a shop's storefront visitors don't download them.
+const LandingPage = lazy(() => import("./marketing/LandingPage").then(m => ({ default: m.LandingPage })));
+const PublicInfoPage = lazy(() => import("./marketing/LandingPage").then(m => ({ default: m.PublicInfoPage })));
+const PasswordRecoveryFlow = lazy(() => import("./marketing/PasswordRecoveryFlow").then(m => ({ default: m.PasswordRecoveryFlow })));
+const StartTrialPage = lazy(() => import("./marketing/registration").then(m => ({ default: m.StartTrialPage })));
+const TenantWorkspaceSignInV2 = lazy(() => import("./marketing/auth").then(m => ({ default: m.TenantWorkspaceSignInV2 })));
 
 function ScreenLoader() {
   return (
@@ -113,6 +115,7 @@ export default function App() {
   return (
     <LocaleProvider>
     <ToastProvider>
+    <ConfirmProvider>
     <Suspense fallback={<ScreenLoader />}>
     <div className={route.view === "landing" || route.view === "public" ? "landing-canvas" : "min-h-dvh"} style={{ fontFamily: "var(--font-inter)" }}>
       {route.view === "landing" && (
@@ -136,7 +139,7 @@ export default function App() {
           livePlans={platformState.plans}
           onRegisterTenant={(createdTenant) => {
             // phase B: the application lands in the Super Admin verification queue
-            submitApplication({ businessName: createdTenant.name, slug: createdTenant.slug, ownerName: createdTenant.owner, phone: createdTenant.phone, email: createdTenant.email, address: createdTenant.city, planId: `plan_${String(createdTenant.plan ?? "growth").toLowerCase()}` });
+            void import("./workspace/actions").then(({ submitApplication }) => submitApplication({ businessName: createdTenant.name, slug: createdTenant.slug, ownerName: createdTenant.owner, phone: createdTenant.phone, email: createdTenant.email, address: createdTenant.city, planId: `plan_${String(createdTenant.plan ?? "growth").toLowerCase()}` }));
             updatePlatformState(
               prev => ({
                 ...prev,
@@ -168,13 +171,7 @@ export default function App() {
       )}
       {route.view === "storefront" && route.workspacePage === "s" && <StatementPage slug={route.tenant} token={getAppPath().split("/").filter(Boolean)[2] ?? ""} />}
       {route.view === "storefront" && route.workspacePage !== "s" && (
-        <TenantStorefront
-          tenant={route.tenant}
-          page={route.workspacePage}
-          onNavigate={navigateTo}
-          tenantRecord={matchedTenant}
-          sslEnvironment={platformState.gateway.environment}
-        />
+        <StorefrontApp slug={route.tenant} />
       )}
       {(route.view === "platformAuth" || route.view === "platform") && (
         <WorkspaceApp
@@ -186,9 +183,10 @@ export default function App() {
           legacy={{ state: platformState, onUpdateState: updatePlatformState, onResetState: resetPlatformState }}
         />
       )}
-      <PasswordRecoveryFlow open={passwordRecoveryOpen} onClose={() => setPasswordRecoveryOpen(false)} />
+      {passwordRecoveryOpen && <PasswordRecoveryFlow open onClose={() => setPasswordRecoveryOpen(false)} />}
     </div>
     </Suspense>
+    </ConfirmProvider>
     </ToastProvider>
     </LocaleProvider>
   );
