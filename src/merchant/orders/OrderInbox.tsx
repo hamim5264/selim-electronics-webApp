@@ -1,5 +1,6 @@
 // Online orders inbox (docs/phase-E §3.1): tabs by status with counts, search and filters, bulk confirm, pack,
 // book and print. Long-press a card on a phone to start selecting.
+import { DISTRICT_BN } from "../../data/bdAddress";
 import { useMemo, useRef, useState } from "react";
 import { mockNow } from "../../data/mock/store";
 import { errorText, useShopRun } from "../../data/shop/actions";
@@ -77,8 +78,8 @@ export default function OrderInbox() {
 
   const columns: Column<Order>[] = [
     { key: "sel", header: "", width: "36px", render: o => <input type="checkbox" aria-label={tr("Select", "বাছুন")} checked={selected.has(o.id)} onClick={e => e.stopPropagation()} onChange={() => toggle(o.id)} className="h-4 w-4 accent-black" /> },
-    { key: "no", header: tr("Order", "অর্ডার"), render: o => <span><span className="block font-semibold text-black">{o.orderNo}</span><span className="block text-[12px] text-neutral-500">{relTime(o.createdAt, now)} · {sourceLabel(o.source, bn)}</span></span> },
-    { key: "c", header: tr("Customer", "গ্রাহক"), render: o => <span className="min-w-0"><span className="block truncate font-medium text-black">{o.shipTo.name}</span><span className="block truncate text-[12px] tabular-nums text-neutral-500">{o.shipTo.phone} · {o.shipTo.district}</span></span> },
+    { key: "no", header: tr("Order", "অর্ডার"), render: o => <span><span className="block font-semibold text-black">{o.orderNo}</span><span className="block text-[12px] text-neutral-500">{relTime(o.createdAt, now, bn, num)} · {sourceLabel(o.source, bn)}</span></span> },
+    { key: "c", header: tr("Customer", "গ্রাহক"), render: o => <span className="min-w-0"><span className="block truncate font-medium text-black">{o.shipTo.name}</span><span className="block truncate text-[12px] tabular-nums text-neutral-500">{o.shipTo.phone} · {bn ? DISTRICT_BN[o.shipTo.district] ?? o.shipTo.district : o.shipTo.district}</span></span> },
     { key: "r", header: tr("Risk", "ঝুঁকি"), hideMd: true, render: o => <RiskBadge risk={o.risk} compact /> },
     { key: "i", header: tr("Items", "পণ্য"), hideMd: true, render: o => <span className="block max-w-[220px] truncate text-neutral-600">{o.items.map(l => `${l.qty}× ${l.nameSnapshot}`).join(", ")}</span> },
     { key: "s", header: tr("Status", "অবস্থা"), render: o => <span className="flex flex-col items-start gap-1"><OrderStatusBadge status={o.status} />{o.shipment && <span className="text-[11.5px] text-neutral-500">{courierMeta(o.shipment.courier).name} · {o.shipment.consignmentId}</span>}{o.tags.includes("needs_advance") && <span className="text-[11.5px] font-semibold text-amber-700">{tr("Needs advance", "অগ্রিম দরকার")}</span>}</span> },
@@ -138,7 +139,7 @@ export default function OrderInbox() {
             {selected.size > 0 ? <input type="checkbox" readOnly checked={selected.has(o.id)} className="mt-1 h-4 w-4 accent-black" /> : <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-neutral-100"><Icon name={SOURCES.find(x => x.value === o.source)?.icon ?? "orders"} size={16} /></span>}
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-2"><span className="truncate text-[14px] font-semibold text-black">{o.shipTo.name}</span><RiskBadge risk={o.risk} compact /></span>
-              <span className="block truncate text-[12px] text-neutral-500">{o.orderNo} · {o.shipTo.district} · {relTime(o.createdAt, now)}</span>
+              <span className="block truncate text-[12px] text-neutral-500">{o.orderNo} · {bn ? DISTRICT_BN[o.shipTo.district] ?? o.shipTo.district : o.shipTo.district} · {relTime(o.createdAt, now, bn, num)}</span>
               <span className="mt-1 flex items-center gap-2"><OrderStatusBadge status={o.status} />{o.shipment && <span className="truncate text-[11.5px] text-neutral-500">{courierMeta(o.shipment.courier).name}</span>}</span>
             </span>
             <span className="shrink-0 text-right text-[14px] font-semibold tabular-nums text-black">{money(o.payment.codAmount)}</span>

@@ -63,7 +63,7 @@ export default function KhataHome() {
         <div className="rounded-2xl border border-cyan-200 bg-cyan-50 p-4 sm:p-5">
           <div className="text-[12px] font-semibold uppercase tracking-[0.1em] text-cyan-800">{tr("You will get", "পাবেন")}</div>
           <div className="mt-1 text-[24px] font-bold tabular-nums text-cyan-800 sm:text-[30px]">{money(totals.get)}</div>
-          <div className="text-[12px] text-cyan-800/80">{tr(`${totals.owing} customers`, `${num(totals.owing)} জন গ্রাহক`)}</div>
+          <div className="text-[12px] text-cyan-800">{tr(`${totals.owing} customers`, `${num(totals.owing)} জন গ্রাহক`)}</div>
         </div>
         <div className="rounded-2xl border border-red-200 bg-red-50 p-4 sm:p-5">
           <div className="text-[12px] font-semibold uppercase tracking-[0.1em] text-red-700">{tr("You will give", "দেবেন")}</div>
@@ -105,7 +105,7 @@ export default function KhataHome() {
                   <Avatar name={c.nameEn} size={40} />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2 truncate text-[14px] font-semibold text-black">{nm(c)}{overdueIds.has(c.id) && <StatusBadge tone="danger">{tr("Overdue", "মেয়াদোত্তীর্ণ")}</StatusBadge>}</span>
-                    <span className="block truncate text-[12px] text-neutral-500">{last ? relTime(last, now) : "—"} · {c.phone}</span>
+                    <span className="block truncate text-[12px] text-neutral-500">{last ? relTime(last, now, bn, num) : "—"} · {c.phone}</span>
                   </span>
                   <BalanceText paisa={c.due} className="shrink-0 text-[15px]" />
                 </button>

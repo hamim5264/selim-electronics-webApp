@@ -233,14 +233,16 @@ Phase A defines the **whole catalogue** in `catalogue.ts`, so later phases only 
 
 ## 8. Acceptance checklist
 
-- [ ] `App.tsx` < 200 lines; no file in `src/` over 800 lines (except seed data).
-- [ ] All existing routes still work. Before and after screenshots are compared for landing, sign-in, workspace overview, merchant dashboard, POS and storefront.
-- [ ] The shell works at 390, 768, 1280 and 1600 px: bottom tabs, rail and sidebar as specified, and no horizontal scroll at any width.
-- [ ] The language switch flips nav and dashboard to Bangla with the correct font; digits follow the setting; money shows `৳১,২৫,০০০` or `৳1,25,000`.
-- [ ] Resolver unit tests pass (`npx vitest run`).
-- [ ] Switching the demo tenant to a plan without `promo.coupons` shows a lock in the nav and an UpgradeCard on the page.
-- [ ] The mock error toggle shows the error states, and the latency shows skeletons.
-- [ ] `npx tsc --noEmit -p .` and `npm run build` pass; `pnpm-lock.yaml` is removed.
+- [x] `App.tsx` < 200 lines; no file in `src/` over 800 lines (except seed data).
+- [x] All existing routes still work. Before and after screenshots are compared for landing, sign-in, workspace overview, merchant dashboard, POS and storefront.
+- [x] The shell works at 390, 768, 1280 and 1600 px: bottom tabs, rail and sidebar as specified, and no horizontal scroll at any width.
+- [x] The language switch flips nav and dashboard to Bangla with the correct font; digits follow the setting; money shows `৳১,২৫,০০০` or `৳1,25,000`.
+- [x] Resolver unit tests pass (`npx vitest run`).
+- [x] Switching the demo tenant to a plan without `promo.coupons` shows a lock in the nav and an UpgradeCard on the page.
+- [x] The mock error toggle shows the error states, and the latency shows skeletons.
+- [x] `npx tsc --noEmit -p .` and `npm run build` pass; `pnpm-lock.yaml` is removed.
+
+*Re-checked 11 Dec 2026 in the UI finish pass (phase G §10.6): `App.tsx` is 193 lines, no file over 800 lines, all routes load at 4 widths in both languages.*
 
 ## 9. Open questions and risks
 

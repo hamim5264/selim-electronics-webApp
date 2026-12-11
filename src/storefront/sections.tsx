@@ -40,6 +40,7 @@ export function Section({ s }: { s: SectionInstance }) {
 }
 
 function Announcement({ s }: { s: S }) {
+  const { tr } = useLocale();
   const bi = useBi();
   const [shut, setShut] = useState(false);
   if (shut || !bi(s, "text")) return null;
@@ -47,7 +48,7 @@ function Announcement({ s }: { s: S }) {
   return (
     <div className="relative px-10 py-2 text-center text-[0.8em] font-medium" style={{ background: str(s, "bg") || "#000", color: str(s, "fg") || "#fff" }}>
       {str(s, "link") ? <A to={str(s, "link")} className="underline-offset-2 hover:underline">{body}</A> : body}
-      <button aria-label="Close" onClick={() => setShut(true)} className="absolute right-3 top-1/2 -translate-y-1/2 opacity-70"><Icon name="x" size={14} /></button>
+      <button aria-label={tr("Close", "বন্ধ করুন")} onClick={() => setShut(true)} className="absolute right-3 top-1/2 -translate-y-1/2 opacity-70"><Icon name="x" size={14} /></button>
     </div>
   );
 }
@@ -141,7 +142,7 @@ function FlashSale({ s }: { s: S }) {
     <Wrap>
       <div className="rounded-[calc(var(--sf-radius)*1.5)] bg-[color-mix(in_srgb,var(--sf-accent)_12%,white)] p-4 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="flex items-center gap-2 text-[1.35em] font-bold"><Icon name="zap" size={20} className="text-[var(--sf-accent)]" />{bi(s, "title")}</h2>
+          <h2 className="flex items-center gap-2 text-[1.35em] font-bold"><Icon name="zap" size={20} className="text-[var(--sf-accent-ink)]" />{bi(s, "title")}</h2>
           <span className="flex items-center gap-1.5 text-[0.85em] font-semibold">{tr("Ends in", "শেষ হবে")}{[h, m, sec].map((x, i) => <span key={i} className="rounded bg-[var(--sf-text)] px-1.5 py-0.5 font-mono tabular-nums text-white">{num(x).padStart(2, "0")}</span>)}</span>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{list.map(p => <ProductCard key={p.id} p={p} />)}</div>
@@ -185,7 +186,7 @@ function Testimonials({ s }: { s: S }) {
   return (
     <Wrap>
       <Title>{bi(s, "title")}</Title>
-      <div className="grid gap-3 sm:grid-cols-3">{quotes.map((q, i) => <figure key={i} className="sf-card rounded-[var(--sf-radius)] border border-black/5 bg-white p-5"><div className="text-[var(--sf-accent)]">★★★★★</div><blockquote className="mt-2 text-[0.92em] leading-relaxed">“{q.text}”</blockquote><figcaption className="mt-3 text-[0.8em] font-semibold text-neutral-500">{q.name}</figcaption></figure>)}</div>
+      <div className="grid gap-3 sm:grid-cols-3">{quotes.map((q, i) => <figure key={i} className="sf-card rounded-[var(--sf-radius)] border border-black/5 bg-white p-5"><div className="text-[var(--sf-accent-ink)]">★★★★★</div><blockquote className="mt-2 text-[0.92em] leading-relaxed">“{q.text}”</blockquote><figcaption className="mt-3 text-[0.8em] font-semibold text-neutral-500">{q.name}</figcaption></figure>)}</div>
     </Wrap>
   );
 }
@@ -218,7 +219,7 @@ function WhatsApp({ s }: { s: S }) {
     <Wrap>
       <div className="flex flex-col items-start justify-between gap-4 rounded-[calc(var(--sf-radius)*1.5)] bg-[#e9fbe9] p-6 sm:flex-row sm:items-center">
         <div><h2 className="text-[1.25em] font-bold">{bi(s, "heading")}</h2><p className="mt-1 text-[0.9em] text-neutral-600">{bi(s, "text")}</p></div>
-        <a href={`https://wa.me/88${wa}?text=${encodeURIComponent(str(s, "message"))}`} target="_blank" rel="noreferrer" className="rounded-full bg-[#25d366] px-5 py-3 text-[0.9em] font-semibold text-white">{tr("Chat on WhatsApp", "হোয়াটসঅ্যাপে লিখুন")}</a>
+        <a href={`https://wa.me/88${wa}?text=${encodeURIComponent(str(s, "message"))}`} target="_blank" rel="noreferrer" className="rounded-full bg-[#25d366] px-5 py-3 text-[0.9em] font-semibold text-black">{tr("Chat on WhatsApp", "হোয়াটসঅ্যাপে লিখুন")}</a>
       </div>
     </Wrap>
   );

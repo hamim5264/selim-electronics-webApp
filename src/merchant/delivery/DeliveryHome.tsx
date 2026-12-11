@@ -12,7 +12,7 @@ import { Card, useMerchantNav } from "../kit";
 import { OrderStatusBadge } from "../orders/shared";
 
 export default function DeliveryHome() {
-  const { tr, money, num } = useLocale();
+  const { tr, bn, money, num } = useLocale();
   const { go } = useMerchantNav();
   const db = useShop(d => d);
   const now = mockNow();
@@ -39,7 +39,7 @@ export default function DeliveryHome() {
             <ul className="divide-y divide-neutral-100">
               {onRoad.slice(0, 8).map(o => (
                 <li key={o.id}><button className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-neutral-50" onClick={() => go(`orders/${o.id}`)}>
-                  <span className="min-w-0 flex-1"><span className="block truncate text-[13.5px] font-semibold text-black">{o.orderNo} · {o.shipTo.name}</span><span className="block truncate text-[12px] text-neutral-500">{courierMeta(o.shipment!.courier).name} · {o.shipment!.status.replace(/_/g, " ")} · {relTime(o.shipment!.events[o.shipment!.events.length - 1].at, now)}</span></span>
+                  <span className="min-w-0 flex-1"><span className="block truncate text-[13.5px] font-semibold text-black">{o.orderNo} · {o.shipTo.name}</span><span className="block truncate text-[12px] text-neutral-500">{courierMeta(o.shipment!.courier).name} · {o.shipment!.status.replace(/_/g, " ")} · {relTime(o.shipment!.events[o.shipment!.events.length - 1].at, now, bn, num)}</span></span>
                   <span className="text-[13px] font-semibold tabular-nums">{money(o.payment.codAmount)}</span>
                 </button></li>
               ))}

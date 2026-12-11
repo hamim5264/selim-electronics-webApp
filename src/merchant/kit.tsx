@@ -19,7 +19,14 @@ import { ProductThumb } from "../ui/Avatar";
 import { Dialog } from "../ui/Sheet";
 import { WRITE_PERMISSION, useRoleAllows } from "./access";
 
-export { Card, ExportMenu, FilterSelect, KV, SearchBox, Tabs, Textarea } from "../workspace/kit";
+export { Card, FilterSelect, KV, SearchBox, Tabs, Textarea } from "../workspace/kit";
+import { ExportMenu as BaseExportMenu } from "../workspace/kit";
+
+/** The shared export menu with a Bangla/English default label. */
+export function ExportMenu(props: React.ComponentProps<typeof BaseExportMenu>) {
+  const { tr } = useLocale();
+  return <BaseExportMenu {...props} label={props.label ?? tr("Export", "এক্সপোর্ট")} />;
+}
 
 // ── navigation ──────────────────────────────────────────────────────────────────
 export type MerchantNavCtx = {
@@ -127,7 +134,7 @@ export function PinDialog({ open, onClose, reason, permission, onApprove }: { op
         <p className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-[13px] text-neutral-800">{reason}</p>
         <label className="block">
           <span className="mb-1.5 block text-[12.5px] font-semibold text-neutral-800">{tr("Approver's PIN", "অনুমোদনকারীর পিন")}</span>
-          <input data-autofocus type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={v} aria-label="Manager PIN"
+          <input data-autofocus type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={v} aria-label={tr("Manager PIN", "ম্যানেজার পিন")}
             onChange={e => { setV(toAsciiDigits(e.target.value).replace(/\D/g, "")); setErr(false); }}
             onKeyDown={e => { if (e.key === "Enter" && v.length >= 4) submit(); }}
             className={`h-14 w-full rounded-xl border px-4 text-center font-mono text-[24px] tracking-[0.5em] focus:outline-none focus:ring-4 focus:ring-black/5 ${err ? "border-red-400" : "border-neutral-200 focus:border-black"}`} />

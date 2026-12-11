@@ -1,3 +1,4 @@
+import { useLocale } from "../i18n";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import Icon from "./Icon";
@@ -34,6 +35,7 @@ function useEscAndLock(open: boolean, onClose: () => void, ref: React.RefObject<
 
 /** Bottom sheet on phones, right-side drawer on tablet and up. */
 export default function Sheet({ open, onClose, title, children, footer, width = 420 }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; footer?: React.ReactNode; width?: number }) {
+  const { tr } = useLocale();
   const ref = useRef<HTMLDivElement>(null);
   useEscAndLock(open, onClose, ref);
   if (!open) return null;
@@ -51,7 +53,7 @@ export default function Sheet({ open, onClose, title, children, footer, width = 
         <div className="mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-neutral-200 sm:hidden" />
         <div className="flex items-center justify-between gap-3 border-b border-neutral-100 px-5 py-4">
           <h2 className="text-[16px] font-bold text-black">{title}</h2>
-          <button onClick={onClose} aria-label="Close" className="flex h-9 w-9 items-center justify-center rounded-xl text-neutral-500 hover:bg-neutral-100 hover:text-black">
+          <button onClick={onClose} aria-label={tr("Close", "বন্ধ করুন")} className="flex h-9 w-9 items-center justify-center rounded-xl text-neutral-500 hover:bg-neutral-100 hover:text-black">
             <Icon name="x" size={18} />
           </button>
         </div>
@@ -65,6 +67,7 @@ export default function Sheet({ open, onClose, title, children, footer, width = 
 
 /** Centred dialog on ≥640px, full-height sheet on phones. */
 export function Dialog({ open, onClose, title, children, footer, size = "md" }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; footer?: React.ReactNode; size?: "sm" | "md" | "lg" }) {
+  const { tr } = useLocale();
   const ref = useRef<HTMLDivElement>(null);
   useEscAndLock(open, onClose, ref);
   if (!open) return null;
@@ -75,7 +78,7 @@ export function Dialog({ open, onClose, title, children, footer, size = "md" }: 
       <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={`ui-pop relative flex max-h-[92dvh] w-full flex-col rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl ${w}`}>
         <div className="flex items-center justify-between gap-3 px-5 pb-2 pt-5">
           <h2 className="text-[17px] font-bold text-black">{title}</h2>
-          <button onClick={onClose} aria-label="Close" className="flex h-9 w-9 items-center justify-center rounded-xl text-neutral-500 hover:bg-neutral-100 hover:text-black">
+          <button onClick={onClose} aria-label={tr("Close", "বন্ধ করুন")} className="flex h-9 w-9 items-center justify-center rounded-xl text-neutral-500 hover:bg-neutral-100 hover:text-black">
             <Icon name="x" size={18} />
           </button>
         </div>

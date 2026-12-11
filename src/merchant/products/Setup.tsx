@@ -236,12 +236,12 @@ function Units() {
               {edit.conversions.map((c, i) => (
                 <div key={i} className="flex items-center gap-2 text-[13px]">
                   <span className="shrink-0">1 {edit.name || "…"} =</span>
-                  <input aria-label="Factor" inputMode="decimal" value={c.factor || ""} onChange={e => setEdit({ ...edit, conversions: edit.conversions.map((x, j) => (j === i ? { ...x, factor: Number(numIn(e.target.value)) || 0 } : x)) })} className="h-10 w-20 rounded-xl border border-neutral-200 px-2 text-right tabular-nums" />
-                  <select aria-label="Unit" value={c.unitId} onChange={e => setEdit({ ...edit, conversions: edit.conversions.map((x, j) => (j === i ? { ...x, unitId: e.target.value } : x)) })} className="h-10 min-w-0 flex-1 rounded-xl border border-neutral-200 bg-white px-2">
+                  <input aria-label={tr("Factor", "গুণক")} inputMode="decimal" value={c.factor || ""} onChange={e => setEdit({ ...edit, conversions: edit.conversions.map((x, j) => (j === i ? { ...x, factor: Number(numIn(e.target.value)) || 0 } : x)) })} className="h-10 w-20 rounded-xl border border-neutral-200 px-2 text-right tabular-nums" />
+                  <select aria-label={tr("Unit", "একক")} value={c.unitId} onChange={e => setEdit({ ...edit, conversions: edit.conversions.map((x, j) => (j === i ? { ...x, unitId: e.target.value } : x)) })} className="h-10 min-w-0 flex-1 rounded-xl border border-neutral-200 bg-white px-2">
                     <option value="">—</option>
                     {units.filter(u => u.id !== edit.id).map(u => <option key={u.id} value={u.id}>{label(u)}</option>)}
                   </select>
-                  <button aria-label="Remove" onClick={() => setEdit({ ...edit, conversions: edit.conversions.filter((_, j) => j !== i) })} className="p-1 text-neutral-400 hover:text-red-600"><Icon name="trash" size={16} /></button>
+                  <button aria-label={tr("Remove", "সরান")} onClick={() => setEdit({ ...edit, conversions: edit.conversions.filter((_, j) => j !== i) })} className="p-1 text-neutral-400 hover:text-red-600"><Icon name="trash" size={16} /></button>
                 </div>
               ))}
               <Button size="sm" variant="secondary" icon="plus" onClick={() => setEdit({ ...edit, conversions: [...edit.conversions, { unitId: "", factor: 1 }] })}>{tr("Add conversion", "রূপান্তর যোগ")}</Button>

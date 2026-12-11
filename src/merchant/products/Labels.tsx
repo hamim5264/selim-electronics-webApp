@@ -168,7 +168,7 @@ export default function Labels({ grnId }: { grnId?: string }) {
                     <span className="block truncate text-[12px] text-neutral-500">{p.barcode || p.sku} · {money(p.price)}{!p.barcode ? ` · ${tr("no barcode, SKU used", "বারকোড নেই, SKU")}` : ""}</span>
                   </span>
                   <QtyInput size="sm" min={0} max={999} value={q.qty} label={`Labels for ${p.nameEn}`} onChange={n => setQueue(qs => qs.map(x => (x.productId === q.productId ? { ...x, qty: n } : x)))} />
-                  <button aria-label="Remove" disabled={!writable} onClick={() => setQueue(qs => qs.filter(x => x.productId !== q.productId))} className="p-1 text-neutral-400 hover:text-red-600"><Icon name="trash" size={16} /></button>
+                  <button aria-label={tr("Remove", "সরান")} disabled={!writable} onClick={() => setQueue(qs => qs.filter(x => x.productId !== q.productId))} className="p-1 text-neutral-400 hover:text-red-600"><Icon name="trash" size={16} /></button>
                 </li>
               ))}
             </ul>

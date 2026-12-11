@@ -18,32 +18,30 @@ DevEngine POS is a multi-tenant SaaS for Bangladeshi retailers. Each shop is a *
                 │  ├─ Merchant admin + POS      /:shop/admin/*             │
                 │  └─ Storefront                /:shop/*  (or custom domain)│
                 └───────────────┬──────────────────────────────────────────┘
-                                │ HTTPS JSON  (/api/v1/*)   Bearer JWT
+                                │ HTTPS JSON  (/api/v1/*)   Bearer JWT · SSE for live updates
                 ┌───────────────▼──────────────────────────────────────────┐
- Edge           │  Cloudflare Worker "api"  (Hono router)                  │
-                │  ├─ auth middleware (Supabase JWT verify)                │
-                │  ├─ tenant resolver (slug / custom domain → tenant_id)   │
-                │  ├─ entitlement guard (feature + limit checks)           │
-                │  ├─ route handlers  → Postgres (RLS) via service layer   │
-                │  └─ webhooks: SSLCommerz IPN, bKash, couriers, SMS DLR   │
-                │  Cloudflare Queues + Cron Triggers (jobs)                │
-                │  Cloudflare R2 (images, documents, exports)              │
+ Edge           │  Cloudflare: DNS, proxy, WAF, cache, Turnstile; R2 files │
                 └───────────────┬──────────────────────────────────────────┘
-                                │
                 ┌───────────────▼──────────────────────────────────────────┐
- Data           │  Supabase Postgres  (RLS on every tenant table)          │
-                │  Supabase Auth (email/phone OTP), Realtime (optional)    │
+ VPS (Docker    │  Caddy (TLS, on-demand certs for shops' own domains)     │
+ Compose)       │  ├─ api ×2   NestJS: auth → tenant → entitlement →       │
+                │  │           lifecycle → permission guards → services    │
+                │  │           webhooks: SSLCommerz, bKash, couriers, SMS  │
+                │  ├─ worker   NestJS + BullMQ (queues and schedules)      │
+                │  ├─ storefront  Next.js (server-rendered shop pages)     │
+                │  ├─ postgres 17 (RLS forced on every tenant table)       │
+                │  └─ redis 7  (queues, rate limits, pub/sub)              │
                 └──────────────────────────────────────────────────────────┘
  External: SSLCommerz, bKash Tokenized, Nagad, SMS aggregator (BD), Steadfast,
-           Pathao, RedX, eCourier, Paperfly, FCM (push), email (Resend/SES)
+           Pathao, RedX, eCourier, Paperfly, FCM (push), email (Resend/SES), Sentry
 ```
 
-**Why this stack:**
-- Workers are cheap, fast, and have points of presence near Bangladesh.
-- Postgres row-level security (RLS) gives a second layer of tenant isolation.
-- R2 has no egress fees.
+**Why this stack** (ADR-005, details in [phase-H](phase-H-backend-go-live.md)):
+- One TypeScript code base: the admin, the storefront and the API share types and business rules (`packages/core`).
+- Postgres row-level security gives a second layer of tenant isolation under the API's checks.
+- A VPS with Docker Compose is cheap for the first hundreds of shops and has a clear scaling path; R2 has no egress fees.
 
-All of this was chosen in the original implementation plan. Do not change it without writing a decision record (§14).
+Do not change it without writing a decision record (§14).
 
 ## 3. Repository layout (target after phase A)
 
@@ -66,8 +64,10 @@ src/
   components/              legacy shared pieces (move into ui/ over time)
   platform/platformState.ts  legacy; merged into data/mock in phase A
 docs/                      this handbook
-api/                       (phase H) Cloudflare Worker source
-supabase/migrations/       (phase H) SQL migrations
+apps/api/                  (phase H) NestJS API + worker, prisma/ schema and migrations
+apps/storefront/           (phase H) Next.js storefront
+packages/core, contracts/  (phase H) shared business rules and API schemas
+infra/                     (phase H) Docker Compose, Caddy, backups
 ```
 
 **Rule:** a module folder owns its screens, local components and hooks. Cross-module imports go only through `ui/`, `data/`, `entitlements/`, `i18n/` and `router/`.
@@ -97,12 +97,12 @@ Routing uses the History API with a hand-written route table (no react-router, t
 ## 5. Multi-tenancy model
 
 - **`tenant`** = one business (shop owner account). It has 1..n **branches** (outlets / warehouses), and each branch has 0..n **registers** (POS terminals).
-- **Users** are global (`auth.users`). A user joins a tenant through `tenant_members` (role and branch scope). One person can belong to several shops.
+- **Users** are global (`users`). A user joins a tenant through `tenant_members` (role and branch scope). One person can belong to several shops.
 - **Platform staff** live in `platform_members` with roles `owner | finance | support | reviewer | viewer`.
 - **Every tenant-owned table** has `tenant_id uuid not null`. RLS policy:
-  `tenant_id = any (auth_tenant_ids())`. The function reads the user's memberships from a JWT claim or a security-definer lookup.
+  `tenant_id = current_setting('app.tenant_id', true)::uuid`, set per transaction by the API's `TenantDb` wrapper after it has checked the membership (phase H §5).
 - **Branch-scoped data** (stock, sales, registers) also has `branch_id`. Role scope decides which branches a user sees.
-- **Storefront visitors** never get direct table access. The Worker serves public data through views and endpoints that use the service role, and it always filters by the resolved tenant.
+- **Storefront visitors** never get direct table access. The API serves public data through store endpoints that run as the resolved shop, and it always filters by the resolved tenant.
 
 ## 6. Data conventions
 
@@ -181,7 +181,7 @@ Grace days, restriction days and retention days are platform settings that Super
 
 ## 8. Auth and roles
 
-- **Auth:** Supabase Auth.
+- **Auth:** the API's own auth module (phase H §7): phone + password with OTP, rotating refresh tokens, argon2id hashes.
   - Shop staff sign in with phone OTP or email + password. Super Admin requires email + password + TOTP 2FA.
   - POS cashiers can switch with a **4–6 digit PIN** on a terminal that is already signed in. The PIN is a per-member hash, valid only on registers of that tenant.
 - **Tenant roles:**
@@ -260,7 +260,8 @@ Facts marked "unverified" in the research (retail VAT rate, gateway fees, courie
 
 Record any architectural change as `docs/adr/NNN-title.md` with these sections: context, decision, consequences. Existing decisions:
 
-- **ADR-001:** Cloudflare Workers + Supabase + R2 (from the original implementation plan).
+- **ADR-001:** Cloudflare Workers + Supabase + R2 (from the original implementation plan). **Superseded by ADR-005.**
 - **ADR-002:** money in paisa (bigint).
 - **ADR-003:** entitlements are data-driven, using plan versions + add-ons + overrides.
 - **ADR-004:** hand-written router (no react-router).
+- **ADR-005 (11 Dec 2026):** backend is NestJS + PostgreSQL 17 + Prisma + Redis/BullMQ, run with Docker Compose on a Hostinger VPS behind Caddy and Cloudflare, files in R2, errors in Sentry. The admin stays a React + Vite SPA; the public storefront moves to Next.js; the first Flutter app is for shops. Tenant isolation: RLS forced on every tenant table, set per transaction. Reason: one TypeScript code base, predictable cost, full control of the database. See [phase-H](phase-H-backend-go-live.md).

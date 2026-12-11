@@ -5,8 +5,8 @@
 DevEngine POS is a multi-tenant SaaS retail platform for Bangladesh, owned by DevEngine. Selim Electronics is one example shop (tenant), not the platform's identity. The platform has three parts:
 
 - A **React + Vite + Tailwind CSS web app** in this repository: marketing site, shop admin with POS, Super Admin console and per-shop storefronts.
-- A future **Flutter customer app** for Android and iOS.
-- One secure shared backend (Cloudflare Workers + Supabase), planned for phase H.
+- A future **Flutter app**: for shops and cashiers first, for customers later.
+- One secure shared backend (NestJS + PostgreSQL + Prisma + Redis on a VPS), planned for phase H. See [docs/phase-H-backend-go-live.md](docs/phase-H-backend-go-live.md).
 
 > **This is a UI prototype.** Every screen runs in the browser with demo data saved in `localStorage`. There is no backend, real login or payment yet, so any email and password work on the sign-in pages.
 
@@ -110,7 +110,7 @@ Demo tips:
 
 ## Work progress
 
-**7 of 8 phases are done (all 7 UI phases).** Phases A to G build the UI with demo data; phase H adds the real backend.
+**7 of 8 phases are done: the UI is complete (phases A to G, including the accessibility, Bangla and plan checks of the finish pass).** Phase H adds the real backend.
 
 | Phase | What it covers | Status |
 |---|---|---|
@@ -121,7 +121,7 @@ Demo tips:
 | E. Orders and delivery | Order inbox, smart paste, courier booking, COD risk, COD reconciliation, delivery zones, disputes | ✅ Done |
 | F. Storefront | Public shop website, theme builder (8 themes, 8 templates, 16 palettes, plan-managed by Super Admin), checkout, tracking, customer accounts, SEO, domains | ✅ Done |
 | G. Settings and polish | Tax, payments, SMS, printers and labels, staff and roles with manager PIN, staff management (attendance, leave, salary, payroll), merchant billing, notifications | ✅ Done |
-| H. Backend and go-live | Infrastructure, database, APIs, jobs, integrations, testing, launch | ⏳ Next |
+| H. Backend and go-live | NestJS + PostgreSQL + Prisma + Redis on a VPS: database with row-level security, auth, APIs, offline POS sync, jobs, integrations, Next.js storefront, testing, launch | ⏳ Next (plan ready) |
 
 Each phase's status section (§10 of its document in [docs/](docs/README.md)) lists what was built and how it was checked. Quality checks so far: TypeScript has no errors, 242 unit tests pass, the production build passes, and browser sweeps at 390, 768, 1280 and 1600 px wide (every phase C, D, E, F and G route, all 37 reports; see each phase's §10 for which shops and widths) showed no layout or page errors.
 
@@ -174,23 +174,25 @@ Use the following prompt as the starting instruction for every implementation ph
 >
 > **Approved architecture:**
 >
-> - React + Vite + Tailwind CSS for the existing POS web frontend, hosted on Cloudflare Pages.
-> - Flutter for the Android and iOS customer frontend.
-> - Cloudflare Workers as the single versioned backend API (`/api/v1`).
-> - Supabase PostgreSQL as the shared relational source of truth.
-> - Supabase Auth for email/password, Google OAuth, verification, and password reset.
-> - Supabase HTTPS Data API and PostgreSQL RPC functions for the initial Worker-to-database integration. Evaluate Cloudflare Hyperdrive only later; do not assume it is available on a free plan.
+> - React + Vite + Tailwind CSS for the existing admin, POS and Super Admin web app (single-page app).
+> - Next.js for the public storefront (server-rendered shop pages), reusing the existing storefront components.
+> - Flutter for mobile: a shop/POS app first, a customer app later.
+> - NestJS + TypeScript as the single versioned backend API (`/api/v1`), with a BullMQ worker for background jobs.
+> - PostgreSQL as the shared relational source of truth, accessed through Prisma; row-level security forced on every tenant table.
+> - Redis for queues, rate limits and live-update fan-out.
+> - The API's own auth module: phone + password with OTP, rotating refresh tokens, staff PINs on registered devices, 2FA for Super Admin.
 > - Cloudflare R2 for product photos, logos, invoices, and documents.
 > - Firebase Cloud Messaging (FCM) for mobile and web push notifications.
-> - SSLCommerz for online payments, beginning with sandbox checkout and server-side validation.
+> - SSLCommerz and bKash for online payments, beginning with sandbox checkout and server-side validation.
+> - Docker Compose on a Hostinger VPS behind Caddy and Cloudflare; Sentry for errors; offsite backups with point-in-time recovery.
 >
 > **Non-negotiable rules:**
 >
 > - Never put service-role keys, database passwords, R2 credentials, FCM credentials, SSLCommerz secrets, or other privileged credentials in React or Flutter code.
-> - Never give the browser or mobile client privileged database access. Workers must authenticate, authorize, validate, and execute protected business operations.
-> - Do not trust a client-supplied role. Enforce authorization in Workers and PostgreSQL Row Level Security (RLS).
+> - Never give the browser or mobile client database access. The API must authenticate, authorize, validate, and execute protected business operations.
+> - Do not trust a client-supplied role. Enforce authorization in the API and PostgreSQL Row Level Security (RLS).
 > - Manage schema changes with versioned migrations. Do not rely on manual database-only changes.
-> - Use PostgreSQL transactions/RPC for atomic sales, purchase receiving, stock changes, returns, and payments.
+> - Use PostgreSQL transactions for atomic sales, purchase receiving, stock changes, returns, and payments.
 > - Maintain append-only inventory movements. Do not mutate stock history.
 > - Keep customer receivables separate from supplier payables. Keep operational expenses separate from stock purchases.
 > - Preserve the historical unit cost captured on each purchase item.
@@ -212,20 +214,17 @@ Use the following prompt as the starting instruction for every implementation ph
 ## Target architecture
 
 ```text
-React POS web app ────────┐
-                           ├── HTTPS ──> Cloudflare Workers API (/api/v1)
-Flutter customer app ─────┘                    │
-                                                ├── validate Supabase JWT / authorize role
-                                                ├── Supabase REST + PostgreSQL RPC
-                                                ├── private Cloudflare R2 files
-                                                ├── FCM HTTP v1 notification requests
-                                                └── SSLCommerz payment callbacks/verification
-
-Supabase Auth ──> short-lived client access token ──> Worker validation
-Supabase PostgreSQL ──> shared source of truth for staff and customers
+Admin web app (React + Vite) ──┐
+Storefront (Next.js) ──────────┼── HTTPS ──> Cloudflare ──> Caddy ──> NestJS API (/api/v1) ×2
+Flutter apps ──────────────────┘                                        │
+                                                                         ├── auth, tenant, entitlement, permission guards
+                                                                         ├── PostgreSQL (Prisma, RLS per tenant)
+                                                                         ├── Redis + BullMQ worker (jobs, schedules, SSE fan-out)
+                                                                         ├── Cloudflare R2 (files)
+                                                                         └── SSLCommerz / bKash / couriers / SMS / FCM
 ```
 
-The UI may use Supabase only for its public authentication configuration where necessary. All business data and privileged actions flow through Workers. Workers must independently validate the access token and permissions on every protected request.
+All business data and privileged actions flow through the API, which validates the access token and permissions on every protected request. The full plan, build order and launch checklist are in [docs/phase-H-backend-go-live.md](docs/phase-H-backend-go-live.md).
 
 ## SaaS and multi-tenant expansion
 
@@ -233,7 +232,7 @@ Selim Electronics is now designed as a product that can serve many independent b
 
 ### Required tenant boundaries
 
-- Every business is an `organisation` (tenant). Every protected business record carries an `organisation_id` and is filtered by it in both Workers authorization and PostgreSQL RLS.
+- Every business is an `organisation` (tenant). Every protected business record carries an `organisation_id` and is filtered by it in both API authorization and PostgreSQL RLS.
 - A tenant can own many `branches` / inventory locations, POS registers, employees, stock balances, cash accounts, subscriptions, and settings.
 - A staff member is granted a tenant role plus a location scope. A location manager must not automatically see other branches, organisation-wide finance, subscription administration, or Super Admin data.
 - Platform Super Admin is a separate platform-level role and UI. It must never be inferred from a tenant owner account or selected through public sign-up.
@@ -252,7 +251,7 @@ Selim Electronics is now designed as a product that can serve many independent b
 - Plans define feature entitlements and measurable limits such as locations, registers, staff accounts, usage and support tier.
 - Subscription status (`trialing`, `active`, `past_due`, `paused`, `canceled`) is server-controlled and audit logged.
 - Customer-facing billing must support invoices, payment methods, upgrades, downgrades, cancellations and payment-retry communication.
-- The billing provider sends verified webhooks to Workers; the browser must never be the authority for payment or plan status.
+- The billing provider sends verified webhooks to the API; the browser must never be the authority for payment or plan status.
 - Entitlements are checked on every protected capability, not only when the user visits the billing screen.
 
 The UI direction follows established POS patterns: location-scoped roles and device controls, origin-to-destination stock transfer workflows, and self-service subscription billing. See Shopify's [POS permissions](https://help.shopify.com/en/manual/your-account/users/roles/permissions/pos-permissions) and [transfer workflow](https://help.shopify.com/en/manual/sell-in-person/shopify-pos/inventory-management/fulfilling-and-receiving-transfers), Lightspeed's [multi-location role guidance](https://retail-support.lightspeedhq.com/hc/en-us/articles/229129608-Setting-up-employee-roles-and-access), and Stripe's [billing portal overview](https://support.stripe.com/questions/billing-customer-portal?locale=en-GB).
@@ -285,7 +284,7 @@ Before generating the first migration, review and approve the ERD, naming conven
 
 ## API contract direction
 
-Workers expose JSON endpoints under `/api/v1`. Route handlers remain thin: validate input, verify token, authorize, call a service/RPC, then return a consistent error or success shape. Generate or share typed contracts between the web and Flutter clients where practical.
+The API exposes JSON endpoints under `/api/v1`. Route handlers remain thin: validate input, verify token, authorize, call a service, then return a consistent error or success shape. Generate or share typed contracts between the web and Flutter clients where practical.
 
 | Module | Initial endpoints / operations |
 | --- | --- |
@@ -318,76 +317,8 @@ Employee roles are assigned by an authorized owner/administrator; public sign-up
 
 ## Environment and secret policy
 
-Do not create or commit real environment files during review. When implementation starts, create a documented `.env.example` that contains placeholders only, and configure privileged values in Cloudflare Worker secrets.
+Never commit real secrets or `.env` files. When implementation starts, add a placeholder-only `.env.example`. Real values live in a root-only `.env` on each server (staging and production have separate values). Shop gateway and courier credentials are stored encrypted in the database (phase H §11.1). Browser and Flutter code only ever hold public configuration (API URL, Sentry DSN, Turnstile site key).
 
-| Variable / setting | Location | Rule |
-| --- | --- | --- |
-| `SUPABASE_URL` | Worker config; public client config only if required for Auth | Project URL, not a password. |
-| `SUPABASE_ANON_KEY` or publishable key | Client config when required for Auth | Public key only; RLS remains mandatory. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Worker secret only, if needed | Never expose to a client. |
-| Google OAuth client ID / secret | Supabase and Google Cloud configuration | Protect client secret and configure exact redirects. |
-| R2 account ID / bucket name | Worker config | Identifiers only; bucket stays private by default. |
-| R2 access key / secret | Worker secret | Never expose to a client. |
-| FCM credentials | Worker secret or secure service identity | Use FCM HTTP v1; never ship a private key. |
-| SSLCommerz store ID / password | Worker secret | Sandbox first, production credentials only after onboarding. |
-| `APP_ORIGIN` / allowed CORS origins | Worker config | Allow known origins only. |
+## Delivery plan, decisions and deployment
 
-## Phased delivery plan
-
-| Phase | Deliverables | Approval / acceptance gate |
-| --- | --- | --- |
-| 0. Accounts and environments | Cloudflare, Supabase, Firebase, Google OAuth; local and staging configuration plan | Secrets are safely located; intended environments can connect. |
-| 1. Database foundation | ERD, migrations, constraints, indexes, seed data, RLS matrix, and test roles | Migrations are repeatable; unauthorized roles cannot read/write protected data. |
-| 2. Authentication | Email/password, Google OAuth, verification, reset, profile creation, staff provisioning | Customer and employee sign-in work; role assignment is server-controlled. |
-| 3. Worker API foundation | Routing, JWT validation, CORS, error format, logs, Supabase access | Valid protected requests succeed; invalid or unauthorized requests fail safely. |
-| 4. POS integration | Products, customers, purchasing, stock, POS sales, payments | A test sale updates inventory and payment/due records atomically. |
-| 5. Customer app integration | Catalog, search, cart, checkout, addresses, order history | Customers see live data and cannot reach staff-only records. |
-| 6. Storage | R2 authorization, image validation, metadata, controlled delivery URLs | Authorized upload works; private assets cannot be overwritten/read without access. |
-| 7. Notifications | FCM token registration and event-triggered messages | Test events reach only correct test devices. |
-| 8. Payments | SSLCommerz sandbox initiation, callback validation, reconciliation, idempotency | Success, failure, cancel, timeout, duplicate callback, and mismatch cases reconcile correctly. |
-| 9. QA and launch readiness | Security, concurrency, backup/restore, monitoring, production configuration | Critical flows pass, restoration is tested, domain and runbook are ready. |
-
-## Test strategy
-
-Every phase includes automated tests and a human acceptance checklist for:
-
-- Authentication: registration, verification, login, Google sign-in, reset, expired token, and logout.
-- Authorization: customer vs. POS, cashier vs. owner settings, delivery staff vs. unassigned orders, and RLS policy checks.
-- Inventory: purchase receiving, POS sale, online order, return, adjustment, and concurrent-sale scenarios.
-- Finance: partial payment, customer dues, supplier payables, collections, expenses, and report reconciliation.
-- Payments: SSLCommerz success, failure, cancellation, timeout, invalid callback, duplicate callback, and amount mismatch.
-- Notifications: intended recipient, denied permission, stale token, duplicate event, and preferences.
-- Storage: unsupported type, oversized asset, private access, replacement, deletion, and unauthorized request.
-- Reliability: API retries, network loss, database error, duplicate submission, recovery, backup, and restore.
-
-## Decisions required before implementation
-
-The following must be explicitly confirmed in review before Phase 0/1 begins:
-
-1. Supabase region after measuring availability and latency from Bangladesh.
-2. Production domain and subdomains, for example `pos.example.com` and `api.example.com`.
-3. Staff onboarding model and secure first-owner provisioning process.
-4. Inventory model: a single location first or multiple locations from day one.
-5. Bangladesh tax/VAT, invoice, receipt, and reporting requirements.
-6. SSLCommerz merchant onboarding, production callback URLs, and refund/settlement expectations.
-7. Data retention, audit log access, backup frequency, restore objective, and production support expectations.
-8. Which reports and finance rules need accountant review before launch.
-
-## Immediate next task after approval
-
-Do not build business features yet. The first reviewed implementation package should contain only:
-
-1. Repository and UI integration assessment.
-2. Infrastructure setup checklist for Cloudflare, Supabase, Firebase, and Google OAuth.
-3. Placeholder-only `.env.example` and environment ownership documentation.
-4. Initial ERD/schema proposal, RLS/permissions matrix, enum/status proposal, and migration convention.
-5. Versioned API contract including response format, validation, authentication, authorization, pagination, errors, and idempotency behavior.
-6. Phase 1 migration/test plan and rollback procedure.
-
-Implementation begins only after that package is reviewed and approved.
-
-## Deployment and cost posture
-
-The project starts free-tier-first for development and controlled testing. Provider limits, pricing, regional availability, and feature eligibility must be checked immediately before each deployment decision. Free plans are not a substitute for production uptime, reliable backups, support, or financial-system safeguards.
-
-Upgrade before production when database availability/backups, Worker capacity, Pages deployment needs, R2 usage, or business risk exceeds the selected free-tier guarantees. Review Cloudflare, Supabase, Firebase, and SSLCommerz documentation before production configuration.
+The backend is built in steps H0–H10 (foundation, identity and platform, catalogue and stock, sales and offline POS, money, orders and delivery, storefront, settings and HR, billing, reports and VAT, hardening). The steps, their exit criteria, the test strategy, backups, monitoring, the launch checklist and the open decisions (domain, Hostinger region, SMS provider, merchant accounts) are all in [docs/phase-H-backend-go-live.md](docs/phase-H-backend-go-live.md).

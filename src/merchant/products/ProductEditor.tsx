@@ -284,7 +284,7 @@ export default function ProductEditor({ id }: { id?: string }) {
                   <div key={i} className="grid gap-2 sm:grid-cols-[160px_minmax(0,1fr)_auto] sm:items-end">
                     <TextInput label={tr("Option", "অপশন")} value={o.name} placeholder={i === 0 ? "Size" : "Colour"} onChange={e => setOptions(os => os.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
                     <TextInput label={tr("Values (comma separated)", "মান (কমা দিয়ে)")} value={o.text} placeholder="S, M, L, XL" onChange={e => setOptions(os => os.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))} />
-                    <Button variant="ghost" icon="trash" aria-label="Remove option" className="h-11" onClick={() => setOptions(os => os.filter((_, j) => j !== i))} />
+                    <Button variant="ghost" icon="trash" aria-label={tr("Remove option", "অপশন সরান")} className="h-11" onClick={() => setOptions(os => os.filter((_, j) => j !== i))} />
                   </div>
                 ))}
                 {options.length < 3 && <Button variant="secondary" size="sm" icon="plus" onClick={() => setOptions(os => [...os, { name: "", text: "" }])}>{tr("Add option", "অপশন যোগ")}</Button>}
@@ -301,11 +301,11 @@ export default function ProductEditor({ id }: { id?: string }) {
                               <input type="checkbox" checked={r.on} onChange={e => setRow(a, { on: e.target.checked })} className="h-4 w-4 accent-black" />
                               <span className="truncate">{Object.values(a).join(" / ")}</span>
                             </label>
-                            <input aria-label="Variant SKU" value={r.sku} onChange={e => setRow(a, { sku: e.target.value.toUpperCase() })} className="h-9 min-w-0 rounded-lg border border-neutral-200 px-2 text-[12.5px]" />
-                            <input aria-label="Variant barcode" value={r.barcode} placeholder={tr("Barcode", "বারকোড")} onChange={e => setRow(a, { barcode: toAsciiDigits(e.target.value) })} className="h-9 min-w-0 rounded-lg border border-neutral-200 px-2 text-[12.5px]" />
-                            <input aria-label="Variant price" inputMode="decimal" value={r.price / 100} onChange={e => setRow(a, { price: Math.round((Number(toAsciiDigits(e.target.value).replace(/[^0-9.]/g, "")) || 0) * 100) })} className="h-9 min-w-0 rounded-lg border border-neutral-200 px-2 text-right text-[12.5px] tabular-nums" />
+                            <input aria-label={tr("Variant SKU", "ভ্যারিয়েন্টের SKU")} value={r.sku} onChange={e => setRow(a, { sku: e.target.value.toUpperCase() })} className="h-9 min-w-0 rounded-lg border border-neutral-200 px-2 text-[12.5px]" />
+                            <input aria-label={tr("Variant barcode", "ভ্যারিয়েন্টের বারকোড")} value={r.barcode} placeholder={tr("Barcode", "বারকোড")} onChange={e => setRow(a, { barcode: toAsciiDigits(e.target.value) })} className="h-9 min-w-0 rounded-lg border border-neutral-200 px-2 text-[12.5px]" />
+                            <input aria-label={tr("Variant price", "ভ্যারিয়েন্টের দাম")} inputMode="decimal" value={r.price / 100} onChange={e => setRow(a, { price: Math.round((Number(toAsciiDigits(e.target.value).replace(/[^0-9.]/g, "")) || 0) * 100) })} className="h-9 min-w-0 rounded-lg border border-neutral-200 px-2 text-right text-[12.5px] tabular-nums" />
                             {f.trackStock && f.tracking === "none"
-                              ? <input aria-label="Opening quantity" inputMode="numeric" value={r.qty} onChange={e => setRow(a, { qty: Number(toAsciiDigits(e.target.value).replace(/\D/g, "")) || 0 })} title={tr("Opening stock at {b}", "{b}-এ শুরুর স্টক", { b: branchLabel(activeBranch, bn) })} className="h-9 min-w-0 rounded-lg border border-neutral-200 px-2 text-right text-[12.5px] tabular-nums" />
+                              ? <input aria-label={tr("Opening quantity", "শুরুর পরিমাণ")} inputMode="numeric" value={r.qty} onChange={e => setRow(a, { qty: Number(toAsciiDigits(e.target.value).replace(/\D/g, "")) || 0 })} title={tr("Opening stock at {b}", "{b}-এ শুরুর স্টক", { b: branchLabel(activeBranch, bn) })} className="h-9 min-w-0 rounded-lg border border-neutral-200 px-2 text-right text-[12.5px] tabular-nums" />
                               : <span />}
                           </div>
                         );
@@ -348,7 +348,7 @@ export default function ProductEditor({ id }: { id?: string }) {
                         <ProductThumb src={p?.img} name={p?.nameEn ?? "?"} size={36} className="rounded-lg" />
                         <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{productName(db, p, bn)}</span>
                         <QtyInput size="sm" min={1} value={bi.qty} onChange={n => set("bundleItems", (f.bundleItems ?? []).map(x => (x.productId === bi.productId ? { ...x, qty: Math.max(1, n) } : x)))} />
-                        <button aria-label="Remove" onClick={() => set("bundleItems", (f.bundleItems ?? []).filter(x => x.productId !== bi.productId))} className="p-1 text-neutral-400 hover:text-red-600"><Icon name="trash" size={16} /></button>
+                        <button aria-label={tr("Remove", "সরান")} onClick={() => set("bundleItems", (f.bundleItems ?? []).filter(x => x.productId !== bi.productId))} className="p-1 text-neutral-400 hover:text-red-600"><Icon name="trash" size={16} /></button>
                       </li>
                     );
                   })}

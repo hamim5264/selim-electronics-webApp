@@ -24,7 +24,7 @@ export function ProductImage({ p, className = "" }: { p: Product; className?: st
   if (img && broken !== img) return <img src={img} alt={p.nameEn} loading="lazy" onError={() => setBroken(img)} className={`h-full w-full object-cover ${className}`} />;
   return (
     <span className={`grid h-full w-full place-items-center bg-[color-mix(in_srgb,var(--sf-primary)_8%,white)] ${className}`}>
-      <span className="text-[1.6em] font-black tracking-tight text-[color-mix(in_srgb,var(--sf-primary)_45%,white)]">{initials(p.nameEn)}</span>
+      <span className="text-[1.6em] font-black tracking-tight text-[color-mix(in_srgb,var(--sf-primary)_70%,white)]">{initials(p.nameEn)}</span>
     </span>
   );
 }
@@ -37,7 +37,7 @@ export function Price({ p, big }: { p: Product; big?: boolean }) {
     <span className="flex flex-wrap items-baseline gap-x-2">
       <span className={`font-bold ${big ? "text-[1.6em]" : "text-[1em]"}`}>{r.min !== r.max ? `${tr("From", "শুরু")} ${money(r.min)}` : money(r.min)}</span>
       {r.mrp && <span className="text-[0.85em] text-neutral-400 line-through">{money(r.mrp)}</span>}
-      {r.mrp && r.min === r.max && <span className="text-[0.8em] font-semibold text-[var(--sf-accent)]">−{Math.round((1 - r.min / r.mrp) * 100)}%</span>}
+      {r.mrp && r.min === r.max && <span className="text-[0.8em] font-semibold text-[var(--sf-accent-ink)]">−{Math.round((1 - r.min / r.mrp) * 100)}%</span>}
     </span>
   );
 }
@@ -45,7 +45,7 @@ export function Price({ p, big }: { p: Product; big?: boolean }) {
 export function StockBadge({ state, qty }: { state: StockState; qty: number }) {
   const { tr, num } = useLocale();
   if (state === "out") return <span className="text-[0.78em] font-semibold text-neutral-500">{tr("Out of stock", "স্টক নেই")}</span>;
-  if (state === "low") return <span className="text-[0.78em] font-semibold text-[var(--sf-accent)]">{tr(`Only ${qty} left`, `মাত্র ${num(qty)}টি আছে`)}</span>;
+  if (state === "low") return <span className="text-[0.78em] font-semibold text-[var(--sf-accent-ink)]">{tr(`Only ${qty} left`, `মাত্র ${num(qty)}টি আছে`)}</span>;
   return <span className="text-[0.78em] font-semibold text-emerald-700">{tr("In stock", "স্টকে আছে")}</span>;
 }
 
@@ -184,7 +184,7 @@ export function ContactButtons() {
     <div className="fixed bottom-4 right-4 z-30 flex flex-col gap-2">
       {s.messengerUrl && <a href={s.messengerUrl} target="_blank" rel="noreferrer" aria-label="Messenger" className="grid h-12 w-12 place-items-center rounded-full bg-[#0866ff] text-white shadow-lg"><Icon name="send" size={20} /></a>}
       {s.phone && <a href={`tel:${s.phone}`} aria-label={tr("Call", "কল")} className="grid h-12 w-12 place-items-center rounded-full bg-black text-white shadow-lg"><Icon name="phone" size={20} /></a>}
-      {s.whatsapp && <a href={`https://wa.me/88${s.whatsapp}`} target="_blank" rel="noreferrer" aria-label="WhatsApp" className="grid h-12 w-12 place-items-center rounded-full bg-[#25d366] text-white shadow-lg"><Icon name="phone" size={20} /></a>}
+      {s.whatsapp && <a href={`https://wa.me/88${s.whatsapp}`} target="_blank" rel="noreferrer" aria-label="WhatsApp" className="grid h-12 w-12 place-items-center rounded-full bg-[#25d366] text-black shadow-lg"><Icon name="phone" size={20} /></a>}
     </div>
   );
 }
@@ -209,7 +209,7 @@ export function CartDrawer() {
                     <span className="min-w-0 flex-1">
                       <span className="line-clamp-2 text-[0.88em] font-semibold">{pName(parent, bn)}{l.product?.attributes ? ` · ${Object.values(l.product.attributes).join(" / ")}` : ""}</span>
                       <span className="block text-[0.85em] text-neutral-600">{money(l.unitPrice)}</span>
-                      {l.issue && <span className="block text-[0.75em] font-semibold text-[var(--sf-accent)]">{l.issue === "unavailable" ? tr("No longer available", "আর পাওয়া যাচ্ছে না") : l.issue === "reduced" ? tr(`Only ${l.max} left`, `মাত্র ${l.max}টি আছে`) : tr("Price changed", "দাম বদলেছে")}</span>}
+                      {l.issue && <span className="block text-[0.75em] font-semibold text-[var(--sf-accent-ink)]">{l.issue === "unavailable" ? tr("No longer available", "আর পাওয়া যাচ্ছে না") : l.issue === "reduced" ? tr(`Only ${l.max} left`, `মাত্র ${l.max}টি আছে`) : tr("Price changed", "দাম বদলেছে")}</span>}
                       <span className="mt-1.5 flex items-center gap-2"><QtyStepper value={Math.max(1, l.qty)} max={l.max} onChange={n => setQty(l.item.productId, n)} /><button className="text-[0.78em] text-neutral-500 underline" onClick={() => setQty(l.item.productId, 0)}>{tr("Remove", "সরান")}</button></span>
                     </span>
                   </li>

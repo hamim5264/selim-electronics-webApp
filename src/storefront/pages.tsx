@@ -157,7 +157,7 @@ export function ProductPage({ slug }: { slug: string }) {
           <H1>{pName(p, bn)}</H1>
           <div className="mt-3 flex flex-wrap items-baseline gap-x-3">
             <span className="text-[1.7em] font-bold">{money(price)}</span>
-            {mrp && <><span className="text-neutral-400 line-through">{money(mrp)}</span><span className="text-[0.9em] font-semibold text-[var(--sf-accent)]">−{Math.round((1 - price / mrp) * 100)}%</span></>}
+            {mrp && <><span className="text-neutral-400 line-through">{money(mrp)}</span><span className="text-[0.9em] font-semibold text-[var(--sf-accent-ink)]">−{Math.round((1 - price / mrp) * 100)}%</span></>}
           </div>
           <div className="mt-2"><StockBadge {...st} /></div>
           {options.map(o => (
@@ -179,7 +179,7 @@ export function ProductPage({ slug }: { slug: string }) {
           )}
           <div className="mt-3 flex flex-wrap gap-2">
             {wa && <a className={`${btn2} flex-1 text-center`} target="_blank" rel="noreferrer" href={`https://wa.me/88${wa}?text=${encodeURIComponent(`${tr("I want to order", "অর্ডার করতে চাই")}: ${p.nameEn}${variant?.attributes ? ` (${Object.values(variant.attributes).join(" / ")})` : ""} × ${qty}`)}`}>{tr("Order on WhatsApp", "হোয়াটসঅ্যাপে অর্ডার")}</a>}
-            {db.store.settings.accounts && <button className={btn2} aria-label={tr("Wishlist", "পছন্দের তালিকা")} onClick={() => { if (!session) { toast(tr("Sign in to save items", "সেভ করতে সাইন ইন করুন"), "info"); return; } run(d => toggleWishlistTx(d, session, p.id)); }}><Icon name="star" size={16} className={wished ? "text-[var(--sf-accent)]" : ""} /></button>}
+            {db.store.settings.accounts && <button className={btn2} aria-label={tr("Wishlist", "পছন্দের তালিকা")} onClick={() => { if (!session) { toast(tr("Sign in to save items", "সেভ করতে সাইন ইন করুন"), "info"); return; } run(d => toggleWishlistTx(d, session, p.id)); }}><Icon name="star" size={16} className={wished ? "text-[var(--sf-accent-ink)]" : ""} /></button>}
           </div>
           <div className="mt-6 space-y-3 rounded-[var(--sf-radius)] bg-white p-4 text-[0.88em]">
             {p.warrantyMonths ? <div className="flex items-center gap-2"><Icon name="shield" size={16} />{tr(`${p.warrantyMonths} months warranty`, `${num(p.warrantyMonths)} মাস ওয়ারেন্টি`)}</div> : null}
@@ -217,7 +217,7 @@ export function CartPage() {
                   {parent ? <A to={`p/${parent.online.slug}`} className="font-semibold hover:underline">{pName(parent, bn)}</A> : <span className="font-semibold">{tr("Removed item", "সরানো পণ্য")}</span>}
                   {l.product?.attributes && <div className="text-[0.82em] text-neutral-500">{Object.values(l.product.attributes).join(" / ")}</div>}
                   <div className="text-[0.9em]">{money(l.unitPrice)}{l.item.price !== l.unitPrice && <span className="ml-2 text-neutral-400 line-through">{money(l.item.price)}</span>}</div>
-                  {l.issue && <div className="text-[0.8em] font-semibold text-[var(--sf-accent)]">{l.issue === "unavailable" ? tr("No longer available: remove it to continue", "আর পাওয়া যাচ্ছে না: সরিয়ে দিন") : l.issue === "reduced" ? tr(`Only ${l.max} left: quantity lowered`, `মাত্র ${l.max}টি আছে`) : tr("The price has changed", "দাম বদলেছে")}</div>}
+                  {l.issue && <div className="text-[0.8em] font-semibold text-[var(--sf-accent-ink)]">{l.issue === "unavailable" ? tr("No longer available: remove it to continue", "আর পাওয়া যাচ্ছে না: সরিয়ে দিন") : l.issue === "reduced" ? tr(`Only ${l.max} left: quantity lowered`, `মাত্র ${l.max}টি আছে`) : tr("The price has changed", "দাম বদলেছে")}</div>}
                   <div className="mt-2 flex items-center gap-3"><QtyStepper value={Math.max(1, l.qty)} max={Math.max(1, l.max)} onChange={n => setQty(l.item.productId, n)} /><button className="text-[0.82em] text-neutral-500 underline" onClick={() => setQty(l.item.productId, 0)}>{tr("Remove", "সরান")}</button></div>
                 </div>
                 <div className="text-right font-semibold">{money(l.unitPrice * l.qty)}</div>
@@ -367,7 +367,7 @@ export function CheckoutPage() {
             <input className={field} value={coupon} onChange={e => setCoupon(e.target.value.toUpperCase())} placeholder={tr("Coupon code", "কুপন কোড")} />
             <button className={btn2}>{tr("Apply", "প্রয়োগ")}</button>
           </form>
-          {quote.couponOk === false && <p className="text-[0.8em] font-semibold text-[var(--sf-accent)]">{tr("That coupon can't be used on this order.", "এই অর্ডারে কুপনটি চলবে না।")}</p>}
+          {quote.couponOk === false && <p className="text-[0.8em] font-semibold text-[var(--sf-accent-ink)]">{tr("That coupon can't be used on this order.", "এই অর্ডারে কুপনটি চলবে না।")}</p>}
           <div className="space-y-1.5 border-t border-black/5 pt-3 text-[0.9em]">
             <Row k={tr("Subtotal", "সাবটোটাল")} v={money(quote.subtotal)} />
             {quote.promos.map(x => <Row key={x.id} k={x.name} v={`−${money(x.amount)}`} />)}
@@ -377,7 +377,7 @@ export function CheckoutPage() {
             <div className="flex justify-between border-t border-black/5 pt-2 text-[1.05em] font-bold"><span>{tr("Total", "মোট")}</span><span>{money(quote.total)}</span></div>
             {quote.payNow > 0 && <><Row k={tr("Pay now", "এখন দিন")} v={money(quote.payNow)} /><Row k={tr("On delivery", "ডেলিভারিতে")} v={money(quote.cod)} /></>}
           </div>
-          {underMin && <p className="text-[0.82em] font-semibold text-[var(--sf-accent)]">{tr(`The minimum order is ${money(s.checkout.minOrder!)}`, `সর্বনিম্ন অর্ডার ${money(s.checkout.minOrder!)}`)}</p>}
+          {underMin && <p className="text-[0.82em] font-semibold text-[var(--sf-accent-ink)]">{tr(`The minimum order is ${money(s.checkout.minOrder!)}`, `সর্বনিম্ন অর্ডার ${money(s.checkout.minOrder!)}`)}</p>}
           <button className={`${btn} w-full`} disabled={!valid || busy || underMin || !ruleMet(rule, verified, pay)} onClick={place}>{quote.payNow > 0 ? tr(`Pay ${money(quote.payNow)}`, `${money(quote.payNow)} পেমেন্ট করুন`) : tr("Place order", "অর্ডার করুন")}</button>
           {!valid && <p className="text-center text-[0.78em] text-neutral-500">{tr("Fill in your name, phone and full address.", "নাম, ফোন ও পুরো ঠিকানা দিন।")}</p>}
         </aside>

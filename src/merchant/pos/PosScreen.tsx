@@ -327,7 +327,7 @@ export default function PosScreen() {
                 <button key={c.id} onClick={() => setCat(c.id)} aria-pressed={on}
                   className={`flex h-10 shrink-0 items-center gap-2 rounded-xl pl-1.5 pr-3.5 text-[13px] font-medium transition-colors ${on ? "bg-black text-white" : "bg-white text-neutral-700 ring-1 ring-neutral-200 hover:text-black hover:ring-black"}`}>
                   <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${on ? "bg-brand text-black" : "bg-neutral-100 text-neutral-700"}`}><Icon name={c.icon} size={14} /></span>
-                  {c.label}<span className={`text-[11.5px] ${on ? "text-neutral-400" : "text-neutral-500"}`}>{num(c.n)}</span>
+                  {c.label}<span className={`text-[11.5px] ${on ? "text-neutral-300" : "text-neutral-500"}`}>{num(c.n)}</span>
                 </button>
               );
             })}

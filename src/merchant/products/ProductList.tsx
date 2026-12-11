@@ -113,10 +113,10 @@ export default function ProductList() {
 
       <div className="flex flex-wrap gap-2">
         <SearchBox value={q} onChange={setQ} placeholder={tr("Name, SKU or barcode", "নাম, SKU বা বারকোড")} />
-        <FilterSelect label="Category" value={cat} onChange={setCat} options={[{ value: "all", label: tr("All categories", "সব ক্যাটাগরি") }, ...db.categories.filter(c => !c.archivedAt).map(c => ({ value: c.id, label: bn ? c.nameBn : c.nameEn }))]} />
-        {db.brands.length > 0 && <FilterSelect label="Brand" value={brand} onChange={setBrand} options={[{ value: "all", label: tr("All brands", "সব ব্র্যান্ড") }, ...db.brands.filter(b => !b.archivedAt).map(b => ({ value: b.id, label: b.name }))]} />}
-        <FilterSelect label="Stock" value={stock} onChange={setStock} options={[{ value: "all", label: tr("Any stock", "সব স্টক") }, { value: "low", label: tr("Low stock", "কম স্টক") }, { value: "out", label: tr("Out of stock", "স্টক শেষ") }]} />
-        <FilterSelect label="Type" value={kind} onChange={setKind} options={[{ value: "all", label: tr("All types", "সব ধরন") }, ...(Object.keys(KIND_LABEL) as Product["kind"][]).map(k => ({ value: k, label: tr(KIND_LABEL[k][0], KIND_LABEL[k][1]) }))]} />
+        <FilterSelect label={tr("Category", "ক্যাটাগরি")} value={cat} onChange={setCat} options={[{ value: "all", label: tr("All categories", "সব ক্যাটাগরি") }, ...db.categories.filter(c => !c.archivedAt).map(c => ({ value: c.id, label: bn ? c.nameBn : c.nameEn }))]} />
+        {db.brands.length > 0 && <FilterSelect label={tr("Brand", "ব্র্যান্ড")} value={brand} onChange={setBrand} options={[{ value: "all", label: tr("All brands", "সব ব্র্যান্ড") }, ...db.brands.filter(b => !b.archivedAt).map(b => ({ value: b.id, label: b.name }))]} />}
+        <FilterSelect label={tr("Stock", "স্টক")} value={stock} onChange={setStock} options={[{ value: "all", label: tr("Any stock", "সব স্টক") }, { value: "low", label: tr("Low stock", "কম স্টক") }, { value: "out", label: tr("Out of stock", "স্টক শেষ") }]} />
+        <FilterSelect label={tr("Type", "ধরন")} value={kind} onChange={setKind} options={[{ value: "all", label: tr("All types", "সব ধরন") }, ...(Object.keys(KIND_LABEL) as Product["kind"][]).map(k => ({ value: k, label: tr(KIND_LABEL[k][0], KIND_LABEL[k][1]) }))]} />
         <button onClick={() => { setArchived(a => !a); setSel([]); }} aria-pressed={archived} className={`h-10 rounded-xl border px-3 text-[13px] font-medium ${archived ? "border-black bg-black text-white" : "border-neutral-200 bg-white text-black"}`}>{tr("Archived", "আর্কাইভ")}</button>
       </div>
 
@@ -135,7 +135,7 @@ export default function ProductList() {
         onRowClick={p => go(`products/${p.id}`)}
         empty={<EmptyState icon="products" title={archived ? tr("No archived products", "আর্কাইভ করা পণ্য নেই") : tr("No products match", "কোনো পণ্য মেলেনি")} body={!archived && !db.products.length ? tr("Add your first product or import a list.", "প্রথম পণ্য যোগ করুন বা তালিকা ইমপোর্ট করুন।") : undefined} action={!archived && writable && !limit.full ? <Button icon="plus" onClick={() => go("products/new")}>{tr("New product", "নতুন পণ্য")}</Button> : undefined} />}
         columns={[
-          { key: "sel", header: "", width: "40px", render: p => <input type="checkbox" aria-label={`Select ${p.nameEn}`} checked={sel.includes(p.id)} onClick={e => e.stopPropagation()} onChange={() => toggle(p.id)} className="h-4 w-4 accent-black" /> },
+          { key: "sel", header: "", width: "40px", render: p => <input type="checkbox" aria-label={tr(`Select ${p.nameEn}`, `${p.nameBn || p.nameEn} বাছাই`)} checked={sel.includes(p.id)} onClick={e => e.stopPropagation()} onChange={() => toggle(p.id)} className="h-4 w-4 accent-black" /> },
           {
             key: "n", header: tr("Product", "পণ্য"), render: p => (
               <span className="flex min-w-0 items-center gap-3">
@@ -155,7 +155,7 @@ export default function ProductList() {
         ]}
         renderCard={p => (
           <div className="flex items-center gap-3">
-            <input type="checkbox" aria-label={`Select ${p.nameEn}`} checked={sel.includes(p.id)} onClick={e => e.stopPropagation()} onChange={() => toggle(p.id)} className="h-4 w-4 shrink-0 accent-black" />
+            <input type="checkbox" aria-label={tr(`Select ${p.nameEn}`, `${p.nameBn || p.nameEn} বাছাই`)} checked={sel.includes(p.id)} onClick={e => e.stopPropagation()} onChange={() => toggle(p.id)} className="h-4 w-4 shrink-0 accent-black" />
             <ProductThumb src={p.img} name={p.nameEn} size={48} className="rounded-xl" />
             <div className="min-w-0 flex-1">
               <div className="truncate font-semibold text-black">{productName(db, p, bn)}</div>

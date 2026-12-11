@@ -2,6 +2,8 @@
 
 Status: UI foundation complete with dummy data; no production backend has been created or connected.
 
+> **Note (11 Dec 2026):** the backend plan here (Supabase + Cloudflare Workers) is superseded by ADR-005. The current plan is [phase-H-backend-go-live.md](phase-H-backend-go-live.md) (NestJS + PostgreSQL + Prisma on a VPS).
+
 ## Phase 1 UI delivery
 
 - A public DevEngine POS marketing experience, plan comparison, multi-step business registration and pending-verification hand-off are present as prototype UI.

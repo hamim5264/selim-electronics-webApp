@@ -37,43 +37,45 @@
   --color-ink: #000000;
 
   --color-slate-50: #fafafa; --color-slate-100: #f5f5f5; --color-slate-200: #e5e5e5; --color-slate-300: #d4d4d4;
-  --color-slate-400: #a3a3a3; --color-slate-500: #737373; --color-slate-600: #525252; --color-slate-700: #404040;
+  --color-slate-400: #707070; --color-slate-500: #5e5e5e; --color-slate-600: #525252; --color-slate-700: #404040;
   --color-slate-800: #262626; --color-slate-900: #171717; --color-slate-950: #000000;
   --color-gray-50: #fafafa; --color-gray-100: #f5f5f5; --color-gray-200: #e5e5e5; --color-gray-300: #d4d4d4;
-  --color-gray-400: #a3a3a3; --color-gray-500: #737373; --color-gray-600: #525252; --color-gray-700: #404040;
+  --color-gray-400: #707070; --color-gray-500: #5e5e5e; --color-gray-600: #525252; --color-gray-700: #404040;
   --color-gray-800: #262626; --color-gray-900: #171717; --color-gray-950: #000000;
   --color-zinc-50: #fafafa; --color-zinc-100: #f5f5f5; --color-zinc-200: #e5e5e5; --color-zinc-300: #d4d4d4;
-  --color-zinc-400: #a3a3a3; --color-zinc-500: #737373; --color-zinc-600: #525252; --color-zinc-700: #404040;
+  --color-zinc-400: #707070; --color-zinc-500: #5e5e5e; --color-zinc-600: #525252; --color-zinc-700: #404040;
   --color-zinc-800: #262626; --color-zinc-900: #171717; --color-zinc-950: #000000;
+  /* 400 and 500 are darkened so secondary text meets WCAG AA (4.5:1) on white, #fafafa and #f5f5f5 */
+  --color-neutral-400: #707070; --color-neutral-500: #5e5e5e;
   --color-neutral-950: #000000;
 
   --color-cyan-50: #ecfcff; --color-cyan-100: #cff8fe; --color-cyan-200: #a2f0fc; --color-cyan-300: #5ee5f8;
-  --color-cyan-400: #00d4f0; --color-cyan-500: #00bfdf; --color-cyan-600: #00a9cc; --color-cyan-700: #0087a6;
-  --color-cyan-800: #006f87; --color-cyan-900: #0b5a6f; --color-cyan-950: #023b4b;
+  --color-cyan-400: #00d4f0; --color-cyan-500: #00bfdf; --color-cyan-600: #00a9cc; --color-cyan-700: #00748c;
+  --color-cyan-800: #005f73; --color-cyan-900: #0b5a6f; --color-cyan-950: #023b4b;
   --color-sky-50: #ecfcff; --color-sky-100: #cff8fe; --color-sky-200: #a2f0fc; --color-sky-300: #5ee5f8;
-  --color-sky-400: #00d4f0; --color-sky-500: #00bfdf; --color-sky-600: #00a9cc; --color-sky-700: #0087a6;
-  --color-sky-800: #006f87; --color-sky-900: #0b5a6f; --color-sky-950: #023b4b;
+  --color-sky-400: #00d4f0; --color-sky-500: #00bfdf; --color-sky-600: #00a9cc; --color-sky-700: #00748c;
+  --color-sky-800: #005f73; --color-sky-900: #0b5a6f; --color-sky-950: #023b4b;
   --color-blue-50: #ecfcff; --color-blue-100: #cff8fe; --color-blue-200: #a2f0fc; --color-blue-300: #5ee5f8;
-  --color-blue-400: #00d4f0; --color-blue-500: #00bfdf; --color-blue-600: #00a9cc; --color-blue-700: #0087a6;
-  --color-blue-800: #006f87; --color-blue-900: #0b5a6f; --color-blue-950: #023b4b;
+  --color-blue-400: #00d4f0; --color-blue-500: #00bfdf; --color-blue-600: #00a9cc; --color-blue-700: #00748c;
+  --color-blue-800: #005f73; --color-blue-900: #0b5a6f; --color-blue-950: #023b4b;
   --color-teal-50: #ecfcff; --color-teal-100: #cff8fe; --color-teal-200: #a2f0fc; --color-teal-300: #5ee5f8;
-  --color-teal-400: #00d4f0; --color-teal-500: #00bfdf; --color-teal-600: #00a9cc; --color-teal-700: #0087a6;
-  --color-teal-800: #006f87; --color-teal-900: #0b5a6f; --color-teal-950: #023b4b;
+  --color-teal-400: #00d4f0; --color-teal-500: #00bfdf; --color-teal-600: #00a9cc; --color-teal-700: #00748c;
+  --color-teal-800: #005f73; --color-teal-900: #0b5a6f; --color-teal-950: #023b4b;
   --color-emerald-50: #ecfcff; --color-emerald-100: #cff8fe; --color-emerald-200: #a2f0fc; --color-emerald-300: #5ee5f8;
-  --color-emerald-400: #00d4f0; --color-emerald-500: #00bfdf; --color-emerald-600: #00a9cc; --color-emerald-700: #0087a6;
-  --color-emerald-800: #006f87; --color-emerald-900: #0b5a6f; --color-emerald-950: #023b4b;
+  --color-emerald-400: #00d4f0; --color-emerald-500: #00bfdf; --color-emerald-600: #00a9cc; --color-emerald-700: #00748c;
+  --color-emerald-800: #005f73; --color-emerald-900: #0b5a6f; --color-emerald-950: #023b4b;
   --color-green-50: #ecfcff; --color-green-100: #cff8fe; --color-green-200: #a2f0fc; --color-green-300: #5ee5f8;
-  --color-green-400: #00d4f0; --color-green-500: #00bfdf; --color-green-600: #00a9cc; --color-green-700: #0087a6;
-  --color-green-800: #006f87; --color-green-900: #0b5a6f; --color-green-950: #023b4b;
+  --color-green-400: #00d4f0; --color-green-500: #00bfdf; --color-green-600: #00a9cc; --color-green-700: #00748c;
+  --color-green-800: #005f73; --color-green-900: #0b5a6f; --color-green-950: #023b4b;
   --color-indigo-50: #ecfcff; --color-indigo-100: #cff8fe; --color-indigo-200: #a2f0fc; --color-indigo-300: #5ee5f8;
-  --color-indigo-400: #00d4f0; --color-indigo-500: #00bfdf; --color-indigo-600: #00a9cc; --color-indigo-700: #0087a6;
-  --color-indigo-800: #006f87; --color-indigo-900: #0b5a6f; --color-indigo-950: #023b4b;
+  --color-indigo-400: #00d4f0; --color-indigo-500: #00bfdf; --color-indigo-600: #00a9cc; --color-indigo-700: #00748c;
+  --color-indigo-800: #005f73; --color-indigo-900: #0b5a6f; --color-indigo-950: #023b4b;
   --color-violet-50: #ecfcff; --color-violet-100: #cff8fe; --color-violet-200: #a2f0fc; --color-violet-300: #5ee5f8;
-  --color-violet-400: #00d4f0; --color-violet-500: #00bfdf; --color-violet-600: #00a9cc; --color-violet-700: #0087a6;
-  --color-violet-800: #006f87; --color-violet-900: #0b5a6f; --color-violet-950: #023b4b;
+  --color-violet-400: #00d4f0; --color-violet-500: #00bfdf; --color-violet-600: #00a9cc; --color-violet-700: #00748c;
+  --color-violet-800: #005f73; --color-violet-900: #0b5a6f; --color-violet-950: #023b4b;
   --color-purple-50: #ecfcff; --color-purple-100: #cff8fe; --color-purple-200: #a2f0fc; --color-purple-300: #5ee5f8;
-  --color-purple-400: #00d4f0; --color-purple-500: #00bfdf; --color-purple-600: #00a9cc; --color-purple-700: #0087a6;
-  --color-purple-800: #006f87; --color-purple-900: #0b5a6f; --color-purple-950: #023b4b;
+  --color-purple-400: #00d4f0; --color-purple-500: #00bfdf; --color-purple-600: #00a9cc; --color-purple-700: #00748c;
+  --color-purple-800: #005f73; --color-purple-900: #0b5a6f; --color-purple-950: #023b4b;
 }
 
 :root {
@@ -269,6 +271,7 @@ body {
 }
 
 .landing-page {
+  position: relative; /* so overflow-x: clip also clips the decorative orbs */
   min-height: 100dvh;
   background-image: linear-gradient(rgba(0, 0, 0, 0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 0, 0, 0.04) 1px, transparent 1px);
   background-size: 48px 48px;
@@ -731,3 +734,16 @@ main:has(.registration-journey) > div > div.grid > aside > .mt-8 { margin-top: 2
 .sf-root[data-sf-header="dark"] .sf-header input { background: rgb(255 255 255 / 0.12); border-color: transparent; color: #fff; }
 .sf-root[data-sf-header="dark"] .sf-header input::placeholder { color: rgb(255 255 255 / 0.65); }
 .sf-root[data-sf-header="dark"] .sf-header .sf-lang:hover { background: rgb(255 255 255 / 0.12); }
+
+/* Touch targets (phase G §8): on touch screens every control gets a hit area of at least 44×44 px,
+   centred on the control, without changing its size or the layout. Dense data grids opt out with
+   .tap-dense (their cells are already ≥ 32 px and spaced). Checkboxes and radios grow to 22 px. */
+@media (pointer: coarse) {
+  :where(button, a[href], [role="button"], [role="tab"], [role="switch"], [role="menuitem"], summary) { position: relative; }
+  :where(button, a[href], [role="button"], [role="tab"], [role="switch"], [role="menuitem"], summary):not(.tap-dense)::after {
+    content: ""; position: absolute; left: 50%; top: 50%;
+    width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
+  }
+  :where(input[type="checkbox"], input[type="radio"]) { width: 22px; height: 22px; }
+  :where(select) { min-height: 44px; }
+}

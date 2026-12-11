@@ -258,11 +258,19 @@ export function duration(mins: number): string {
   return `${Math.floor(m / 1440)}d`;
 }
 
-export function relTime(iso: string, now: Date): string {
+/** "3d ago" / "৩ দিন আগে". Super Admin passes no language (English); shop screens pass `bn` and their digit formatter. */
+export function relTime(iso: string, now: Date, bn = false, num: (n: number) => string = String): string {
   const mins = (now.getTime() - new Date(iso).getTime()) / 60000;
-  if (mins < -1) return `in ${duration(-mins)}`;
-  if (mins < 1) return "just now";
-  return `${duration(mins)} ago`;
+  if (!bn) {
+    if (mins < -1) return `in ${duration(-mins)}`;
+    if (mins < 1) return "just now";
+    return `${duration(mins)} ago`;
+  }
+  const m = Math.abs(Math.round(mins));
+  const span = m < 60 ? `${num(m)} মিনিট` : m < 60 * 48 ? `${num(Math.floor(m / 60))} ঘণ্টা ${num(m % 60)} মিনিট` : `${num(Math.floor(m / 1440))} দিন`;
+  if (mins < -1) return `${span} পরে`;
+  if (mins < 1) return "এইমাত্র";
+  return `${span} আগে`;
 }
 
 export const VERTICAL_LABEL: Record<string, string> = { electronics: "Electronics", fashion: "Fashion", pharmacy: "Pharmacy", grocery: "Grocery", wholesale: "Wholesale", general: "General" };

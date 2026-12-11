@@ -1,197 +1,586 @@
 # Phase H: Backend, integrations and go-live
 
 > Depends on: phases A to G (a feature-complete UI on the mock data layer).
-> Read first: all of [00-architecture.md](00-architecture.md), plus the "Backend design" section of every phase file. Those sections hold the tables, endpoints and jobs; this file covers **how to build, connect, test and launch** them.
+> Read first: [00-architecture.md](00-architecture.md), plus the "Backend design" section (§6) of every phase file. Those sections list the tables, endpoints and jobs each module needs. This file says **which stack builds them, how the pieces fit, in what order to connect them, and how to launch**.
+> Decision: [ADR-005](00-architecture.md#14-decision-records) (11 Dec 2026) replaces the earlier Cloudflare Workers + Supabase plan with NestJS + PostgreSQL + Prisma on a VPS. Where an older phase document mentions Supabase Auth, RPCs, pgTAP or the "Worker", read it through the mapping in §16.
+
+---
 
 ## 1. Goal and outcome
 
-Replace the mock data source with the real API, one module at a time, without breaking the UI. At the end:
-- real shops can sign up, be approved, pay, sell, ship and get paid;
-- tenant isolation is enforced by the API **and** by Postgres RLS;
-- money paths are idempotent and audited;
-- monitoring and backups are in place.
+Replace the mock data layer with a real API, one module at a time, without changing how the UI looks or behaves. At the end:
 
-## 2. Infrastructure
+- real shops can sign up, be approved, pay DevEngine, sell in the shop and online, ship, and get paid;
+- one shop can never see or change another shop's data: the API checks it **and** Postgres row-level security (RLS) enforces it;
+- every money action can be retried safely (idempotent) and is audited;
+- the POS keeps selling when the internet drops and syncs later;
+- backups, monitoring and runbooks exist and a restore has been tested.
 
-| Piece | Service | Notes |
+The GitHub Pages demo keeps running on mock data (`VITE_DATA_SOURCE=mock`) for sales demos and the landing page tour.
+
+---
+
+## 2. Final stack
+
+| Layer | Choice | Why |
 |---|---|---|
-| Frontend | Cloudflare Pages (or Workers static assets) | `npm run build` → `dist/`. SPA fallback to `index.html`. GitHub Pages today; move to Cloudflare before launch (custom domains, edge) |
-| API | Cloudflare Worker `api` (TypeScript, **Hono**) | Routes `/api/v1/*`. `wrangler.toml` per environment |
-| Jobs | Cloudflare Queues + Cron Triggers | Queues: `webhooks`, `notifications`, `exports`, `courier`, `billing` |
-| DB | Supabase Postgres (Singapore region `ap-southeast-1`, closest to Bangladesh) | Connect via Supabase pooler (transaction mode) or Hyperdrive |
-| Auth | Supabase Auth | Phone OTP needs an SMS provider hook (use the BD SMS aggregator through a Supabase "send SMS" hook) |
-| Files | Cloudflare R2 | Buckets: `public-media` (product images, logos), `private-docs` (KYC, exports). Presigned PUT/GET |
-| Cache/KV | Workers KV | Domain → tenant map, public catalogue snapshots, rate-limit counters (or Durable Objects for strict limits) |
-| Email | Resend / Amazon SES | Transactional only |
-| Push | FCM web push | Later |
-| Monitoring | Sentry (frontend + Worker), Cloudflare analytics, Supabase logs; uptime checks (Better Stack / UptimeRobot) | Public status page (a promise from the plan) |
-| Secrets | `wrangler secret` per environment; tenant secrets envelope-encrypted in the `secrets` table | Never in git, never in the frontend |
+| Runtime | **Node.js 24 LTS**, TypeScript (strict) everywhere | One language across admin, API and storefront; shared types and business rules |
+| API | **NestJS 11** (Express adapter), REST under `/api/v1` | Modules map one-to-one onto our ~20 business areas; guards and interceptors fit our auth → tenant → entitlement → permission pipeline; easy to hire for |
+| Validation and contracts | **Zod** schemas in `packages/contracts`, used by NestJS (`nestjs-zod`) and the web app; OpenAPI generated from them | One schema checks input on both sides; OpenAPI gives the Flutter app a generated Dart client |
+| Database | **PostgreSQL 17** | Transactions for money, exact `bigint` sums, RLS for tenant isolation, built-in full-text search |
+| ORM and migrations | **Prisma** (current major) | Fast to learn for a mixed team, typed client, migration history, Prisma Studio. RLS is handled once in a shared wrapper (§5). Raw SQL (`$queryRaw` with typed results) is allowed for reports and locking |
+| Cache, queues, rate limits | **Redis 7** + **BullMQ** | Background jobs with retries and schedules; throttling counters; pub/sub for live updates |
+| Live updates | **Server-Sent Events** (SSE) from NestJS, fanned out through Redis pub/sub | Order inbox, notifications and POS sync status are one-way pushes; SSE is simpler than WebSockets and works in Flutter |
+| Admin and Super Admin app | **Existing React 19 + Vite SPA** (this repo), plus **TanStack Query** for server data and **Dexie** (IndexedDB) for the offline POS | Already built and tested; no SEO needed behind a login; a SPA suits offline POS |
+| Public storefront | **Next.js** (App Router), reusing the existing storefront React components | Server-rendered pages give Google ranking and Facebook/WhatsApp link previews, which matter most for F-commerce sellers |
+| Mobile | **Flutter**: a **shop/POS app first** (owner, cashier), customer app later | Offline POS, Bluetooth printers, camera barcode scanning, push alerts for new orders |
+| Files | **Cloudflare R2** (S3 API) | No egress fees; product images served through Cloudflare's cache |
+| Image processing | **sharp** in a background job | Re-encode uploads to WebP in 3 sizes; strip metadata |
+| Web server and TLS | **Caddy 2** | Automatic HTTPS, including **on-demand certificates for shops' own domains** |
+| Edge | **Cloudflare** (DNS, proxy, WAF, cache, Turnstile) | Free DDoS protection and CDN; Turnstile stops OTP and checkout abuse |
+| Hosting | **Docker Compose** on a **Hostinger KVM VPS** (one for staging, one for production) | Low cost for the first hundreds of shops; clear path to scale (§14.6) |
+| Errors | **Sentry** (web, storefront, API, jobs) | Stack traces with request and tenant tags (no personal data) |
+| Uptime and metrics | External uptime checks (Better Stack or UptimeRobot) + host metrics (Netdata or Grafana Cloud free tier) + `pg_stat_statements` | Alerts when the site, the disk, memory or a queue goes wrong |
+| Email | Resend or Amazon SES | Transactional only (receipts, invoices, password reset) |
+| SMS | One Bangladeshi SMS aggregator (to be chosen, §17) | OTP, receipts, reminders; masking sender IDs later |
+| Push | Firebase Cloud Messaging (HTTP v1) | Flutter app and web push |
+| Tests | **Vitest** (core, web and API), **Testcontainers** (real Postgres + Redis in tests), **Playwright** (end to end), **k6** (load) | Same runner everywhere; tests run against real databases, not mocks |
+| CI/CD | GitHub Actions → Docker images in GHCR → deploy over SSH | Every merge to `main` deploys to staging; production is a manual approval |
 
-**Environments:**
+**Not using:** Supabase, Cloudflare Workers, Hono, microservices, Kubernetes, GraphQL. One API process (scaled to several copies) and one worker process are enough for years.
 
-| Env | Frontend | API | DB | Notes |
-|---|---|---|---|---|
-| `dev` | Local Vite | `wrangler dev` | Supabase local (`supabase start`) | Seeded with the demo tenants |
-| `staging` | Preview domain | Worker | Staging project | All gateways and couriers in **sandbox** |
-| `prod` | Production domain | Worker | Prod project | Point-in-time recovery on; daily logical backup to R2 |
+---
 
-## 3. Repository additions
+## 3. System picture
 
 ```
-api/
-  src/index.ts                Hono app, middleware chain
-  src/middleware/             auth.ts tenant.ts entitlements.ts rateLimit.ts idempotency.ts errors.ts audit.ts
-  src/routes/                 platform/* merchant/* store/* hooks/*   (mirrors phase docs)
-  src/services/               one per domain: sales.ts orders.ts khata.ts billing.ts …  (business logic, no HTTP)
-  src/adapters/               payments/{sslcommerz,bkash,nagad}.ts couriers/{steadfast,pathao,redx,ecourier,paperfly}.ts sms/*.ts
-  src/jobs/                   cron + queue consumers
-  src/shared/                 ← entitlement resolver + posMath + promotions engine copied/shared from src/ (single source)
-  wrangler.toml
-supabase/
-  migrations/NNNN_*.sql       one migration per phase area (see §4)
-  seed.sql                    demo tenants for dev/staging
-  tests/                      pgTAP tests for RLS and RPCs
-.github/workflows/            ci.yml (typecheck, vitest, build, pgTAP, deploy staging), deploy-prod.yml (manual)
+                         Cloudflare  (DNS · proxy · WAF · cache · Turnstile)
+   app.<domain>   api.<domain>   <shop>.<domain>   cdn.<domain>        shop's own domain
+        │              │               │                 │             (DNS only, not proxied)
+        └──────────────┴───────┬───────┘                 │                    │
+                               ▼                         ▼                    │
+ Hostinger VPS (prod)   ┌──────────────────────────┐   Cloudflare R2          │
+                        │ Caddy :80/:443           │◄──────────────────────────┘
+                        │  ├─ app.*   → static SPA (built admin + Super Admin)
+                        │  ├─ api.*   → api ×2 (NestJS, health-checked)
+                        │  ├─ store   → storefront (Next.js)
+                        │  └─ on-demand TLS for verified custom domains ("ask" → api)
+                        ├──────────────────────────┤
+                        │ api ×2      NestJS HTTP + SSE
+                        │ worker      NestJS + BullMQ processors and schedules
+                        │ storefront  Next.js server
+                        │ postgres    17, private network only, WAL archived to R2
+                        │ redis       7, private network only, AOF on
+                        └──────────────────────────┘
+   Outside: SSLCommerz · bKash · Nagad · couriers (Steadfast, Pathao, RedX, eCourier, Paperfly)
+            · SMS aggregator · FCM · email · Sentry · uptime monitor
 ```
 
-**Share logic, don't duplicate it.** Turn `src/entitlements/resolver.ts`, `src/merchant/pos/posMath.ts` and `src/merchant/promotions/engine.ts` into a workspace package (`packages/core`) that both the SPA and the Worker import. The UI preview and the server result must never disagree.
+- **Admin app** (`app.<domain>`): today's React SPA, built to static files and served by Caddy (Cloudflare caches the assets). It calls `api.<domain>`.
+- **Storefronts**: `<shop>.<domain>` on our wildcard subdomain, or the shop's own domain (§11.3). The path-based `/:shop` routes of the prototype keep working as a redirect.
+- **Flutter apps** call the same `/api/v1`.
+- Postgres and Redis are **never** reachable from the internet. Docker publishes only Caddy's ports.
 
-## 4. Build order (connect modules one by one)
+---
 
-Each step follows this pattern:
-1. Write the migration and RLS.
-2. Add pgTAP tests.
-3. Build the service and routes.
-4. Add the `apiSource` implementation for the resource.
-5. Switch that resource from mock to API behind the env flag `VITE_DATA_SOURCE=api`.
-6. Run end-to-end tests.
-7. Deploy to staging.
+## 4. Repository layout (npm workspaces monorepo)
 
-| Step | Area | Migrations / work | Exit criteria |
+The current app moves into `apps/web` in step H0. `npm run dev` at the root keeps starting it.
+
+```
+apps/
+  web/                 the existing React + Vite app (admin, Super Admin, marketing, prototype storefront)
+  api/                 NestJS
+    src/main.ts
+    src/app.module.ts
+    src/common/        guards, interceptors, filters, decorators, CLS (request context), pagination, errors
+    src/db/            PrismaService, TenantDb (§5.3), PlatformDb, raw-SQL helpers, locking helpers
+    src/modules/       one folder per area: auth, platform, tenants, billing, catalogue, stock, purchases,
+                       sales, cash, khata, suppliers, promotions, giftcards, loyalty, expenses, orders,
+                       delivery, storefront, settings, team, hr, notifications, sms, files, reports, vat,
+                       search, exports, webhooks, realtime
+                       (each: *.module.ts, *.controller.ts, *.service.ts, *.repo.ts, dto via contracts, *.spec.ts)
+    src/adapters/      payments/{sslcommerz,bkash,nagad}  couriers/{steadfast,pathao,redx,ecourier,paperfly}
+                       sms/{provider}  email/  push/fcm  storage/r2
+    src/jobs/          BullMQ processors and schedules (run by the worker entry point)
+    src/worker.ts      worker entry point (same code base, no HTTP routes)
+    prisma/
+      schema.prisma
+      migrations/      Prisma migrations + hand-written SQL for RLS, grants, triggers, functions
+      seed.ts          demo tenants (same as the mock seed) for dev and staging
+    test/              integration, isolation and concurrency suites (Testcontainers)
+  storefront/          Next.js (added in step H6)
+packages/
+  core/                pure business rules shared by web, storefront and api (no React, no I/O)
+  contracts/           Zod request/response schemas, error codes, permission and feature keys
+  config/              shared tsconfig, eslint, prettier
+infra/
+  compose.yaml         production stack;  compose.staging.yaml  compose.dev.yaml (postgres + redis for local)
+  caddy/Caddyfile
+  backup/              WAL-G config, nightly dump script, restore script
+  scripts/             deploy.sh, migrate.sh, healthcheck.sh
+docs/runbooks/         one file per incident type (§14.5)
+.github/workflows/     ci.yml, deploy-staging.yml, deploy-prod.yml
+```
+
+### 4.1 `packages/core`: write the rules once
+
+These files are already pure TypeScript in `src/` and move into `packages/core` unchanged (their tests move with them):
+
+| Rule | From |
+|---|---|
+| Entitlement resolver (plans, add-ons, overrides, global pause, lifecycle) | `src/entitlements/resolver.ts`, `catalogue.ts` |
+| POS maths (VAT, SD, rounding, discounts) | `src/data/shop/posMath.ts` |
+| Promotions engine | `src/data/shop/promotions.ts` |
+| Order pricing, delivery charges, COD risk score | `orders.ts` (`priceOrder`), `delivery.ts`, `risk.ts` |
+| Smart paste (Facebook/WhatsApp order text) | `smartPaste.ts` |
+| Khata balance and ageing, loyalty points, gift card checks | `ledger.ts`, `money.ts` (pure parts) |
+| Payroll maths, attendance day state, leave balance | `hr.ts` (`computeLine`, `dayState`, `leaveBalance`) |
+| VAT and Mushak calculations, turnover thresholds | `vat.ts` |
+| Proration, scale barcodes, receipt encoders (ESC/POS, TSPL) | `workspace/logic.ts`, `config.ts`, `src/hardware/*` |
+
+**Rule:** the server calculates the final price, tax, discount and total, using the same function the UI used for the preview. If the client's total differs from the server's, the server answers `409 price_changed` with the new total, and the UI shows it. The UI preview and the stored result can never disagree.
+
+The `*Tx(db, input, ctx)` functions in `src/data/shop/` work on a whole in-memory shop and **do not** move to the server as they are. They are the reference behaviour: each server service is written against Prisma, and the existing tests (`core.test.ts`, `phaseD–G.test.ts`, `hr.test.ts`) become **fixtures** that the server service must pass too (same input → same result).
+
+---
+
+## 5. Multi-tenancy and row-level security
+
+### 5.1 Data shape
+
+- One database, one schema (`public`), shared tables. **No schema per shop** (thousands of schemas make every migration slow and risky).
+- Every shop-owned table has `tenant_id uuid not null` as the **first column of its primary key or of a unique index**: `primary key (tenant_id, id)` or `unique (tenant_id, id)`.
+- Foreign keys between shop tables include the tenant: `foreign key (tenant_id, product_id) references products (tenant_id, id)`. A row can't point at another shop's row even through a bug.
+- Branch-scoped rows (stock, sales, sessions, registers) also carry `branch_id`; the member's branch scope is checked in the API (§7.5).
+
+### 5.2 Database roles
+
+| Role | Used by | Rights |
+|---|---|---|
+| `devengine_owner` | migrations only (CI/CD step) | owns all tables; never used by the running app |
+| `devengine_app` | API and worker | `NOSUPERUSER NOBYPASSRLS`; `select/insert/update` on business tables; **no `update`/`delete` on ledger tables** (§6.3); no DDL |
+| `devengine_readonly` | reports replica later, support queries | `select` only, RLS applies |
+| `devengine_backup` | WAL-G / dumps | replication + read |
+
+Postgres skips RLS for table owners and superusers. That is why the app **never** connects as the owner, and every shop table also gets `ALTER TABLE … FORCE ROW LEVEL SECURITY`.
+
+### 5.3 How the tenant reaches Postgres
+
+1. A request comes in. Guards resolve the user, the tenant (from `/t/:slug`, the store host, or the token) and the membership. They put `{ requestId, userId, tenantId, memberId, branchIds, isPlatform }` into the request context (**nestjs-cls**, built on AsyncLocalStorage).
+2. Services never import `PrismaClient`. They call `TenantDb`:
+
+   ```ts
+   // apps/api/src/db/tenant-db.ts
+   async run<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>, opts?: { isolation?: Prisma.TransactionIsolationLevel }) {
+     const { tenantId, userId } = this.cls.get();          // throws if missing
+     return this.prisma.$transaction(async tx => {
+       await tx.$executeRaw`select set_config('app.tenant_id', ${tenantId}, true),
+                                   set_config('app.user_id',   ${userId ?? ''}, true)`;
+       return fn(tx);
+     }, opts);
+   }
+   ```
+
+   `set_config(…, true)` lasts only for that transaction, so a pooled connection can't carry one shop's ID into the next request.
+3. Every shop table gets the same policy (generated by a migration helper):
+
+   ```sql
+   alter table products enable row level security;
+   alter table products force row level security;
+   create policy tenant_isolation on products
+     using      (tenant_id = current_setting('app.tenant_id', true)::uuid)
+     with check (tenant_id = current_setting('app.tenant_id', true)::uuid);
+   ```
+
+   If `app.tenant_id` isn't set, `current_setting(…, true)` returns null and the policy matches **no rows**. Forgetting the wrapper fails closed.
+4. **Super Admin** work that must cross shops (lists of tenants, platform reports) uses `PlatformDb`, which sets `app.platform = 'on'`. Only platform tables and a few named views (`v_tenant_summary`, `v_usage`) have a policy that accepts it, and every `PlatformDb` call is audited. Viewing one shop's data from Super Admin goes through support access (§7.4), which uses `TenantDb` with that shop's ID.
+5. **Jobs** carry `tenantId` in their payload and call `TenantDb.runAs(tenantId, fn)`.
+6. **Public storefront** requests resolve the shop from the host name, then use `TenantDb` with that tenant. They read only published data, using store-specific queries.
+
+### 5.4 Guard rails
+
+- ESLint rule: `PrismaClient` and `prisma.` may be imported only inside `apps/api/src/db/`.
+- A CI check fails the build if any table with a `tenant_id` column lacks `relrowsecurity` **and** `relforcerowsecurity`, or lacks the policy.
+- **Isolation test suite:** it seeds two shops, then for **every** table tries to read, insert, update and delete shop B's rows while acting as shop A, and expects zero rows or an error. It runs in CI on every pull request.
+- `$queryRawUnsafe` is banned. Use `$queryRaw` with tagged templates.
+
+---
+
+## 6. Data model and integrity
+
+### 6.1 Where the tables come from
+
+Each phase document's §6 lists its tables. Build them in the order of §12. Conventions from [00-architecture §6](00-architecture.md#6-data-conventions) apply:
+
+- IDs: UUID v7, generated in the API (time-sortable; offline POS can create them too).
+- Money: `bigint` paisa. Prisma maps it to `BigInt`; the contracts package converts to `number` at the edge, because amounts stay far below 2^53.
+- Quantity: `numeric(14,3)`. Percent: `numeric(6,3)`. Time: `timestamptz`. Business dates are calculated in `Asia/Dhaka`.
+- Every table has `created_at`, `created_by`, `updated_at`, `updated_by`. Editable records have `version int` for optimistic locking (`If-Match`).
+- Soft delete with `archived_at`. Business records are never hard-deleted.
+
+### 6.2 Document numbers
+
+`doc_sequences (tenant_id, branch_id, kind, prefix, next_value)`. The API takes the next number with `update … set next_value = next_value + 1 returning next_value` inside the same transaction as the document. That makes VAT invoice numbers gapless per branch. Offline POS uses its own register-prefixed series (§9.3).
+
+### 6.3 Ledgers are append-only
+
+`stock_movements`, `khata_entries`, `supplier_ledger`, `cash_movements`, `payments`, `gift_card_txns`, `loyalty_txns`, `sms_credit_ledger`, `audit_log`:
+
+- `devengine_app` has **no** `update` or `delete` grant on them. Corrections are reversing entries, as the UI already does.
+- Balances (`stock_levels`, `customer_balances`, `supplier_balances`) are kept in summary tables **updated in the same transaction** as the ledger row. A nightly job recomputes them from the ledgers and alerts on any difference (this replaces the "Verify ledgers" button in Demo controls).
+
+### 6.4 Selling the last unit (concurrency)
+
+`completeSale` runs at `READ COMMITTED` inside `TenantDb.run`. It:
+
+1. locks the needed `stock_levels` rows with `select … for update`, **sorted by product id** so two sales can't deadlock;
+2. checks quantities (unless the shop allows negative stock), serials and batches;
+3. writes the sale, lines, payments, movements, khata entry and cash movement;
+4. updates the summary rows, and commits.
+
+Exit test for H3: 50 parallel requests for the last 10 units → exactly 10 succeed, the other 40 get `409 out_of_stock`, and stock ends at 0.
+
+### 6.5 Search
+
+Postgres full-text search (`tsvector` with `simple` config, so Bangla and English both work) plus `pg_trgm` for typo-tolerant product, customer and phone search. No separate search server.
+
+---
+
+## 7. Identity, sessions and permissions
+
+### 7.1 Who signs in
+
+| Who | Table | Sign-in | Session |
 |---|---|---|---|
-| H1 | Core platform | tenants, branches, registers, members, roles, user_prefs, platform_members, audit_log, features, plans, plan_versions, addons, tenant_addons, tenant_overrides, subscriptions, subscription_events | Sign-up → application → approve → tenant created with a trial; `/t/:slug/context` returns entitlements; RLS tests pass |
-| H2 | Catalogue and stock | categories … stock_movements, serials, batches, triggers, `doc_sequences` | Products CRUD, GRN, transfers, counts; stock = Σ movements test |
-| H3 | Sales | sales, lines, payments, returns, `rpc_complete_sale`, `rpc_return_sale` | Concurrency test: 50 parallel sales of the last 10 units → exactly 10 succeed; idempotent retry returns the same sale |
-| H4 | Money | customers, khata, suppliers, promotions, gift cards, loyalty, sessions, cash, expenses, vat_settings | Khata balance view; Z-report numbers match fixtures |
-| H5 | Reports and VAT | aggregates, report RPCs, export jobs | Reports match hand-calculated fixtures; Mushak exports reviewed by an accountant |
-| H6 | Orders and delivery | orders, shipments, zones, geo, courier map, risk stats, webhook_events | Sandbox booking with ≥ 2 couriers; webhook → status; payout match |
-| H7 | Storefront | storefronts, theme_versions, pages, domains, store_customers, otp, payment_sessions | Public catalogue cached; checkout COD + SSLCommerz sandbox; OTP rate limits |
-| H8 | Billing (SaaS) | platform invoices, payments, coupons, renewal/dunning jobs | Full lifecycle in staging with the mock clock: trial → past_due → restricted → paid → active |
-| H9 | Settings, SMS, notifications, search, exports | tenant_settings, secrets, sms tables, notifications, search indexes | SMS via a real provider in staging (test numbers) |
-| H10 | Hardening | Rate limits, audit coverage, load test, backups, runbooks | §7 launch checklist green |
+| Shop owners and staff | `users` (global, one per person) + `tenant_members` (one per shop) | Phone + password; phone OTP for sign-up, reset and new devices. Email + password optional | Access token (JWT, 15 min) + refresh token (30 days, rotated on use, stored hashed) |
+| Cashier switching on a shared till | `tenant_members.pin_hash` | 4–6 digit PIN on a **registered device** (§7.3) | Short "acting member" token bound to that device, 12 h |
+| Super Admin team | `platform_users` (separate from `users`) | Email + password + **TOTP 2FA required** | Access 15 min, refresh 12 h (`settings.security.sessionHours`), optional IP allowlist (`ipAllowlist`) |
+| Storefront customers | `store_customers` (per shop) | Phone OTP (Turnstile-protected) | Refresh cookie scoped to that store's host |
 
-## 5. Request pipeline (Worker middleware order)
+- Passwords and PINs are hashed with **argon2id**. PIN: 5 wrong tries locks it for 15 minutes; the owner can reset it.
+- The web app keeps the refresh token in an `httpOnly; Secure; SameSite=Lax` cookie on `api.<domain>` (same site as `app.<domain>`, so no third-party cookie problems), and the access token only in memory. Flutter stores the refresh token in secure storage.
+- OTP: 6 digits, 5-minute expiry, 1 send per 60 s and 5 per hour per phone, a per-IP cap, and Turnstile on the web. Codes are stored hashed.
+
+### 7.2 Request pipeline (NestJS order)
 
 ```
-errors → requestId/logging → CORS (allow app + store origins) → rateLimit (per IP / per user / per tenant)
-→ auth (verify Supabase JWT via JWKS; public store routes skip) → tenant (slug or host → tenant row; membership check;
-  platform routes: platform_members check) → entitlements (route declares required feature/limit; 403 feature_locked / limit_reached)
-→ lifecycle (writes blocked in read_only) → permission (role check: route declares permission key)
-→ idempotency (for POST with Idempotency-Key: store key+hash+response in `idempotency_keys` for 24h; replay on duplicate)
-→ handler → service (DB transaction / RPC) → audit (for routes flagged auditable) → response
+Caddy (TLS, request size limit) → Helmet + CORS (app, store hosts only) → request id + logger
+→ ThrottlerGuard (Redis; per IP, per user, per tenant)
+→ AuthGuard        verify JWT; public routes are marked @Public()
+→ TenantGuard      slug or host → tenant; membership + branch scope; platform routes → platform_users
+→ EntitlementGuard route's @Requires({ feature, limit }) through packages/core resolver → 403 feature_locked / feature_paused / limit_reached
+→ LifecycleGuard   writes blocked when the shop is read_only or locked
+→ PermissionGuard  route's permission key, checked against the member's role
+→ IdempotencyInterceptor (POSTs marked idempotent)
+→ ValidationPipe   Zod schema from packages/contracts
+→ controller → service → TenantDb.run(...)
+→ AuditInterceptor (routes marked auditable) → response / ExceptionFilter (standard error shape)
 ```
 
-**Route declaration example:**
+Route declaration:
 
 ```ts
-route.post("/t/:slug/sales",
-  requires({ feature: "pos.core", permission: "sales.create", write: true, idempotent: true, audit: "sale.create" }),
-  async (c) => c.json(await sales.complete(c.var.ctx, await c.req.json())));
+@Post('t/:slug/sales')
+@Requires({ feature: 'pos.core', permission: 'sales.create', write: true, idempotent: true, audit: 'sale.create' })
+complete(@Body(new ZodPipe(CompleteSaleInput)) body: CompleteSaleInput) {
+  return this.sales.complete(body);
+}
 ```
 
-## 6. Integrations
+### 7.3 Registered POS devices
 
-All of these must be verified with the provider before go-live; the research marked many details **unverified**.
+The owner registers a till once (`devices` table: tenant, branch, register, name, last seen). The device gets a long-lived device credential. Cashiers then switch with a PIN on that device only. This matches the "Act as" PIN switching already in the UI and keeps PINs useless anywhere else.
 
-### 6.1 Payments for shop orders (each shop's own gateway account)
+### 7.4 Support access ("log in as shop")
 
-- **SSLCommerz (v4):**
-  1. `init`: create a session with `tran_id = payment_session.id` and the success, fail, cancel and IPN URLs.
-  2. On IPN, **always** call the Validation API with `val_id`.
-  3. Check that the amount, currency and `tran_id` match.
-  4. `risk_level=1` → order `on_hold` for review.
-  5. Store the raw payload.
-- **bKash Tokenized Checkout:** grant token → create → execute → query. Use agreement mode for SaaS auto-renew, but only with merchant consent. Tokens are cached in KV until they expire.
-- **Nagad:** checkout API (signature with RSA keys stored as tenant secrets).
-- **Manual MFS** (no API): a TrxID text field with duplicate detection only. This is the default for small shops.
+As in phase B §5.8: Super Admin asks, the owner consents (or an emergency override with a reason), and a token valid for 60 minutes is issued. While it is active the shop sees a banner, every request is tagged `support_session_id` in `audit_log`, and money actions are blocked unless the override allows them.
 
-### 6.2 Payments for SaaS billing (the platform's own account)
+### 7.5 Permissions
 
-The platform's own SSLCommerz and bKash merchant accounts. Invoices → pay link → webhook → `platform_payments` → `subscriptions` update.
+The permission keys, system roles and `PERMISSION_FEATURE` map in `src/data/shop/team.ts` move to `packages/contracts`. The rule doesn't change: **allowed = role allows it AND the plan includes the feature AND the shop's status allows it**. Branch scope (`memberBranches`) is applied in queries for branch-scoped data.
 
-### 6.3 Couriers
+---
 
-- **Adapters:** implement the phase E `CourierAdapter` interface per courier.
-- **Credentials:** stored as tenant secrets.
-- **Webhook URLs:** per tenant, using a random `tenantToken` (no tenant id in the URL).
-- **Polling fallback:** the `courier.poll` job.
+## 8. API conventions
 
-### 6.4 SMS
+These follow [00-architecture §9](00-architecture.md#9-api-conventions-phase-h-but-the-ui-is-shaped-to-match-now), with these specifics:
 
-- **Provider:** one BD aggregator to start (non-masking for OTP and transactional; masking when a shop registers a sender ID).
-- **Billing:** credits are debited in `sms_credit_ledger` **before** sending and refunded on failure.
+- **Paths:** `/api/v1/t/:slug/…` (shop), `/api/v1/platform/…` (Super Admin), `/api/v1/store/…` (public storefront; shop from host), `/api/v1/hooks/:provider/:token` (webhooks), `/api/v1/auth/…`.
+- **Errors:** `{ error: { code, message, details?, requestId } }`. Codes are an enum in `packages/contracts`, and the UI maps each to Bangla and English text.
+- **Lists:** cursor pagination (`?cursor=&limit=`) for ledgers, sales and orders; page pagination for small settings lists.
+- **Idempotency:** required on sales, returns, payments, khata entries, cash movements, order creation, courier booking and checkout. Stored in `idempotency_keys (tenant_id, key, request_hash, response, status, created_at)` **in the same transaction** as the action. The same key with a different body → `422 idempotency_mismatch`. Kept for 7 days (longer than the longest offline period we support).
+- **Optimistic locking:** `If-Match: <version>` on updates → `409 version_conflict` with the current record.
+- **OpenAPI:** generated at build time and published at `/api/v1/docs` (staging only). The Flutter client is generated from it.
+- **Live updates:** `GET /api/v1/t/:slug/events` (SSE) streams `order.created`, `order.updated`, `notice.created`, `sync.done`, `stock.low`. The worker publishes to Redis; each API instance forwards to its connected clients.
 
-### 6.5 Address data
+---
 
-- Load `geo_areas` from `nuhil/bangladesh-geocode` (MIT, keep attribution).
-- Build `courier_area_map` from each courier's area API and review the mismatches by hand.
+## 9. Connecting the web app
 
-## 7. Security, testing and launch checklist
+### 9.1 Data source switch
+
+- `VITE_DATA_SOURCE=mock|api`, and per module during the migration: `VITE_API_MODULES=catalogue,stock,sales`. A module not yet listed keeps using mock data, so the app stays usable at every step.
+- In API mode, screens read through **TanStack Query** hooks (`useProducts`, `useSale`, …) and write through mutations that call the API, then invalidate the affected queries. The existing `useShop(selector)` and `useShopRun(tx)` calls are replaced module by module; screen components and their markup don't change.
+- Every API error code maps to the existing UI states: `feature_locked` → `UpgradeCard`, `feature_paused` → the "temporarily unavailable" card, `limit_reached` → `LimitGate`, `version_conflict` → reload prompt, network → retry.
+
+### 9.2 Auth in the web app
+
+The sign-in pages become real (phone + password, OTP). Until the auth module is live, the API module flag is off and the demo sign-in stays.
+
+### 9.3 Offline POS
+
+| Part | Design |
+|---|---|
+| Local data | Dexie (IndexedDB) caches the catalogue, prices, promotions, customers (name, phone, credit limit), the open register session and settings for the device's branch. Refreshed on open and every 5 minutes; delta sync by `updated_at` |
+| Selling offline | The sale is priced with `packages/core` on the device, saved to an **outbox** with a client UUID and an `Idempotency-Key`, and the receipt prints with an offline number `R<register>-<local seq>` |
+| Sync | When online, the outbox sends sales in order. Each returns the server sale (same ID). Retries are safe because of the idempotency key |
+| Conflicts | Stock that went negative because of offline sales is accepted and flagged on the Inventory page. A changed price keeps the price the customer actually paid, flagged in the sale. Credit-limit overruns are flagged for the owner. Nothing is silently dropped |
+| Limits | Card, bKash and Nagad payments that need a live call are disabled offline (cash, manual MFS with TrxID, and khata still work). Offline mode is allowed for 72 h; then the till asks to reconnect |
+| UI | The existing offline banner shows the outbox count and the last sync time |
+
+---
+
+## 10. Background jobs (BullMQ)
+
+The worker container runs these queues. Every job is idempotent, retried with backoff, and moved to a dead-letter queue after the last try. **Bull Board** (behind Super Admin login) shows the queues.
+
+| Queue / schedule | Does | Replaces in the prototype |
+|---|---|---|
+| `webhooks` | Process stored payment, courier and SMS delivery events | — |
+| `payments.expire` (every minute) | Cancel unpaid online orders after 30 min | `expirePendingTx` |
+| `orders.autocancel` (hourly) | Auto-cancel stale orders per shop settings | `autoCancelTx` |
+| `courier.poll` (every 15 min) | Status for couriers without webhooks | Demo courier events |
+| `sms.send` | Send through the aggregator; debit credits first, refund on failure; quiet hours | `queueSms` |
+| `notify.scan` (every 15 min) | Low stock, overdue khata, cash variance, leave requests, plan usage | `scanNoticesTx` / `useNoticeScanner` |
+| `loyalty.expire`, `giftcards.expire` (nightly) | Expire points and cards | `expirePointsTx` |
+| `khata.remind` (daily, 10:00 Dhaka) | Reminders per shop rules | Reminder buttons |
+| `billing.renew`, `billing.dunning` (hourly) | Renewals, grace, restriction, suspension | Lifecycle simulator |
+| `reports.rollup` (nightly) | Daily sales, profit and VAT aggregates | Reports computed in the browser |
+| `ledgers.verify` (nightly) | Recompute balances from ledgers, alert on drift | "Verify ledgers" button |
+| `images.process` | Re-encode uploads, generate sizes | — |
+| `exports` | CSV and PDF exports to R2, emailed link | Client-side CSV |
+| `hr.attendance.close` (nightly) | Mark absences, lock past days | Computed in the UI |
+
+---
+
+## 11. Integrations
+
+Verify every detail with the provider's current documentation and sandbox before go-live. The earlier research marked several as unverified.
+
+### 11.1 Payments for shop orders (each shop's own gateway account)
+
+- **Credentials:** stored per shop in `tenant_secrets`, encrypted with AES-256-GCM using a data key. The data key is encrypted with a master key held only in the server's environment (envelope encryption). Rotation is supported by keeping the key version on each row.
+- **SSLCommerz (v4):** start a session with `tran_id = payment_session.id` → customer pays → on IPN **always** call the Validation API with `val_id` → check amount, currency and `tran_id` → `risk_level=1` puts the order `on_hold`. The raw payload is stored. The browser redirect is never trusted.
+- **bKash Tokenized Checkout:** grant token (cached in Redis until expiry) → create → execute → query. Agreement mode only with the shop's consent.
+- **Nagad:** checkout API with RSA signature keys from `tenant_secrets`.
+- **Manual MFS** (no API): TrxID field with duplicate detection. The default for small shops.
+
+### 11.2 Payments for DevEngine's own billing
+
+DevEngine's own SSLCommerz and bKash merchant accounts. Invoice → pay link → webhook → `platform_payments` → subscription updated. **At launch, manual payment is enough:** Super Admin records a bKash payment and the plan extends. The entitlement and lifecycle rules are enforced by the server from day one either way.
+
+### 11.3 Shops' own domains
+
+1. The shop adds its domain in Online store → Domain, and we show a CNAME target (`stores.<domain>`) and a TXT record.
+2. A job checks DNS; when both match, the domain is marked `verified`.
+3. The shop's DNS points directly at the VPS (not through our Cloudflare). Caddy's **on-demand TLS** asks `GET /api/v1/internal/domains/allow?domain=…`, which answers 200 only for verified domains, then issues the certificate.
+4. Later, if many shops use their own domains, move to Cloudflare for SaaS (custom hostnames) to put them behind Cloudflare too.
+
+Our own wildcard `*.<domain>` stays proxied by Cloudflare, with a Cloudflare Origin certificate in Caddy and SSL mode **Full (strict)**.
+
+### 11.4 Couriers
+
+- Implement the phase E `CourierAdapter` interface per courier. Credentials go in `tenant_secrets`.
+- Webhook URLs are per shop with a random token (`/hooks/steadfast/:token`), never the tenant ID.
+- Polling fallback through `courier.poll`.
+- `courier_area_map` is built from each courier's area API, with mismatches reviewed by hand.
+
+### 11.5 SMS, email, push
+
+- **SMS:** one aggregator to start (non-masking for OTP and transactional; masking when a shop registers a sender ID). Credits are debited in `sms_credit_ledger` before sending.
+- **Email:** Resend or SES; only receipts, invoices, exports and password reset.
+- **Push:** FCM HTTP v1 for the Flutter app; device tokens per member, removed when stale.
+
+### 11.6 Address data
+
+`geo_areas` loaded from `nuhil/bangladesh-geocode` (MIT, keep the attribution).
+
+---
+
+## 12. Build order
+
+Each step follows the same pattern:
+
+1. Prisma schema + SQL migration (RLS, grants, constraints).
+2. Isolation and integrity tests.
+3. Service + controller + contracts, passing the prototype's fixtures (§4.1).
+4. Web module switched to API mode (flag) and checked at 390 / 768 / 1280 / 1600 px.
+5. Playwright flow for the module.
+6. Deploy to staging and demo it.
+
+| Step | Area | Main work | Exit criteria |
+|---|---|---|---|
+| **H0** | Foundation | Monorepo (`apps/web`, `apps/api`, `packages/core`, `packages/contracts`); move pure logic into `core` with its tests; NestJS skeleton (CLS, guards, error filter, health, Sentry, logging); Prisma + `TenantDb`; DB roles; Docker Compose for dev; CI; **staging VPS** with Caddy, Cloudflare, backups and monitoring | `npm run dev` still starts the web app; CI green; staging answers `/health` over HTTPS; a backup of the empty DB restores |
+| **H1** | Identity and platform | users, auth (password, OTP, refresh, PIN, devices), platform users + 2FA, tenants, branches, registers, members, roles, plans, plan versions, add-ons, overrides, feature pause, applications → approval → trial, audit log, Super Admin screens on API | Sign-up → approve → owner signs in → `/t/:slug/context` returns entitlements; isolation suite passes; Super Admin works on real data |
+| **H2** | Catalogue and stock | categories, brands, units, products, variants, price lists, stock levels and movements, serials, batches, purchases (POs, GRN), transfers, counts, adjustments, labels, CSV import, R2 uploads | Stock always equals the sum of movements; product images upload and show through `cdn.` |
+| **H3** | Sales and POS | sales, returns, exchanges, voids, receipts, doc sequences, register sessions and cash, **offline outbox** | The last-unit concurrency test passes; an offline sale syncs once even after 3 retries; the Z-report matches fixtures |
+| **H4** | Money and customers | customers, khata, suppliers and payables, promotions, coupons, gift cards, store credit, loyalty, expenses | Khata and supplier balances match the ledgers; promotions results match the `core` engine tests |
+| **H5** | Orders and delivery | orders, smart paste, risk, shipments, zones, courier adapters (≥ 2 in sandbox), webhooks, COD payouts and matching, disputes | Sandbox booking with 2 couriers; webhook → status; payout statement matches |
+| **H6** | Storefront | Public store API, **Next.js storefront** reusing the current storefront components, themes and templates, checkout (COD + OTP, SSLCommerz sandbox), custom domains | Product pages render on the server with correct Open Graph tags; Lighthouse mobile ≥ 90; COD and online checkout work in staging |
+| **H7** | Settings, staff and HR, notifications | All 14 settings sections, staff and roles, attendance, leave, payroll, advances, payslips, notification centre + SSE, SMS through the real aggregator (test numbers) | Payroll results match `hr.test.ts` fixtures; notifications arrive live in two browsers |
+| **H8** | DevEngine billing | Platform invoices, payments (manual first, then gateway), coupons, renewals, dunning, lifecycle | Full lifecycle in staging with a shifted clock: trial → past_due → restricted → paid → active |
+| **H9** | Reports and VAT | Nightly rollups, the 37 reports on the server, Mushak registers, exports | Reports match hand-calculated fixtures; an accountant signs off the Mushak forms |
+| **H10** | Hardening and launch | Load test, security review, runbooks, restore drill, production VPS, legal pages, beta onboarding | §15 checklist all ticked |
+
+After launch: **Flutter shop/POS app** (phase I), then the Flutter customer app if shops ask for it.
+
+---
+
+## 13. Servers and environments
+
+| Env | Where | Data | Notes |
+|---|---|---|---|
+| `dev` | Developer laptop: Vite + `nest start --watch`, Postgres and Redis from `compose.dev.yaml` | `prisma/seed.ts` (the same demo shops as the mock seed) | Gateways and couriers in sandbox or stubbed |
+| `staging` | Hostinger VPS, 2 vCPU / 8 GB (KVM 2 class) | Seed + test shops | Every merge to `main` deploys here. All providers in sandbox. Same Compose file as prod |
+| `prod` | Hostinger VPS, 4 vCPU / 16 GB (KVM 4 class), NVMe | Real shops | Manual approval in GitHub Actions. Resize up before CPU or memory sits above 60 % |
+
+- **Region:** the Hostinger data centre closest to Bangladesh. Measure latency from Dhaka (target under 80 ms to the API) before buying.
+- **Memory limits per container** (prod start point): Postgres 6 GB (`shared_buffers` 2 GB), Redis 1 GB (`maxmemory` with `noeviction` for queues), api 1 GB × 2, worker 1.5 GB, storefront 1 GB, Caddy 256 MB. The rest is the OS page cache.
+
+---
+
+## 14. Operations
+
+### 14.1 Deploys
+
+GitHub Actions: tests → build images (`api`, `worker`, `storefront`, `web` static bundle) → push to GHCR → SSH to the server → `docker compose pull` → run `prisma migrate deploy` as `devengine_owner` (one-off container) → restart `api` one copy at a time behind Caddy health checks → `worker` → `storefront`. **Migrations must be backward compatible** (add first, remove one release later) so a running old copy never breaks. Rollback = redeploy the previous image tag; migrations are never rolled back automatically.
+
+### 14.2 Backups (the most important part)
+
+| What | How | Where | Kept |
+|---|---|---|---|
+| Postgres continuous | **WAL-G**: base backup nightly + WAL archived every 60 s (point-in-time recovery, data loss under 5 min) | R2 bucket `backups` (separate API token, write-only from the server) | 14 days of PITR |
+| Postgres daily dump | `pg_dump -Fc`, encrypted with `age` | R2 **and** a second provider (Backblaze B2) | 30 daily, 12 monthly |
+| Redis | AOF + daily RDB copy | R2 | 7 days (queues can be rebuilt; nothing financial lives only in Redis) |
+| Files | R2 versioning on `private-docs` | R2 | 30 days of versions |
+| Config | `infra/` in git; server `.env` in a password manager | — | — |
+
+**Restore drill:** before launch, then monthly: restore the latest backup to a fresh VPS, run the ledger verification, and record the time taken. Target: back online within 2 hours.
+
+### 14.3 Server security
+
+- SSH keys only, no root login, a non-default SSH port, `fail2ban`, automatic security updates.
+- Firewall allows 80, 443 and SSH only. **Docker publishes only Caddy's ports.** Docker bypasses `ufw` rules for published ports, so Postgres and Redis are never published at all; they live on an internal Docker network.
+- Secrets: a root-only `.env` (mode 600) on the server, never in git. Separate values for staging and prod.
+- Cloudflare WAF managed rules on; rate-limit rules on `/auth/*`, `/store/*/otp` and checkout.
+
+### 14.4 Monitoring and alerts
+
+Sentry (errors and slow transactions, tagged with tenant ID and request ID, no personal data); uptime checks on `app.`, `api.`, a storefront and `/health` every minute; alerts for disk over 75 %, memory over 85 %, a queue with more than 100 waiting jobs or any dead-letter job, payment validation failures, webhook failure rate over 5 %, backup age over 26 hours, and ledger drift. A public status page (a promise in the plans).
+
+### 14.5 Runbooks (`docs/runbooks/`)
+
+Gateway outage · courier outage · SMS outage · stuck queue · disk full · database restore · server lost (rebuild from scratch) · tenant data export and deletion · security incident · pausing a feature for every shop (Super Admin → Catalogue → Pause).
+
+### 14.6 When to scale, in order
+
+1. Move Postgres to its own VPS (or a managed Postgres in the region) when the database needs more than half the server's memory.
+2. Add PgBouncer (transaction mode) when connections exceed about 200.
+3. Add a second app VPS behind Cloudflare load balancing (the API is stateless; sessions live in Postgres and Redis).
+4. A read replica for reports and exports.
+
+---
+
+## 15. Security, testing and launch checklist
 
 **Security:**
-- [ ] RLS enabled on every tenant table (a CI query fails the build if `relrowsecurity = false` on any table with a `tenant_id` column).
-- [ ] pgTAP: user A of tenant X cannot select, insert or update any row of tenant Y (for every table).
-- [ ] The service role key exists only in the Worker. The frontend uses only the anon key + JWT.
-- [ ] Rate limits on:
-  - OTP send: 1 per 60 s and 5 per hour per phone, plus a per-IP cap;
-  - login;
-  - checkout;
-  - tracking;
-  - statement links.
-- [ ] Webhooks: signature or validation call, dedupe, replay-safe.
-- [ ] Uploads: MIME and size checks; KYC in a private bucket; image re-encoding for public media.
-- [ ] Super Admin 2FA enforced; support sessions time-boxed and audited.
-- [ ] Dependency audit (`npm audit`) in CI; Content Security Policy for app and store.
-- [ ] PII: phone hashing for network risk; data export and deletion flow for a closed shop.
+- [ ] RLS enabled **and forced** on every shop table; CI check in place; the app role can't bypass RLS.
+- [ ] Isolation suite: shop A can't read, insert, update or delete any row of shop B, for every table.
+- [ ] No `update`/`delete` grants on ledger tables for the app role.
+- [ ] Rate limits: OTP send (1 per 60 s, 5 per hour per phone, per-IP cap), login, PIN, checkout, tracking, statement links.
+- [ ] Webhooks: signature or validation call, stored raw, de-duplicated, safe to replay.
+- [ ] Uploads: MIME sniffing and size checks, re-encoding of public images, KYC files in the private bucket, short-lived signed URLs.
+- [ ] Super Admin: 2FA required, short sessions, support sessions time-boxed and audited.
+- [ ] Tenant secrets encrypted (envelope); master key only on the server.
+- [ ] `npm audit` and Dependabot in CI; Content Security Policy for app and store; Helmet headers.
+- [ ] Personal data: phone hashing for the shared risk network; export and deletion flow for a closed shop.
 
 **Testing:**
-- [ ] Unit tests (Vitest): resolver, posMath, promotions engine, smart paste, delivery charge, proration.
-- [ ] Integration (Worker + local Supabase): each service's happy path and its failure paths.
-- [ ] End-to-end tests (Playwright) at phone and desktop sizes:
+- [ ] Unit (Vitest): everything in `packages/core`, with the prototype tests moved over.
+- [ ] Integration (Testcontainers): each service's success and failure paths, with real Postgres and Redis.
+- [ ] Concurrency: last-unit sale, double-submit of payments, parallel GRN and sale.
+- [ ] Offline: outbox survives a reload; three retries create one sale; conflicts are flagged.
+- [ ] End to end (Playwright) at phone and desktop sizes:
   - sign-up → approve → onboarding → POS sale → return;
+  - offline sale → reconnect → synced;
   - storefront COD order → courier booking (sandbox) → delivered webhook → COD payout;
-  - khata credit sale → reminder → pay link;
-  - plan downgrade blocked by usage;
-  - restricted mode.
-- [ ] Load test (k6):
-  - POS sale endpoint, 100 RPS sustained per region with p95 < 400 ms;
-  - storefront catalogue served at the edge with p95 < 150 ms.
-- [ ] Accountant review of the Mushak 6.3 receipt and the registers using real sample data.
+  - khata credit sale → reminder → payment;
+  - payroll run → pay → salary expenses;
+  - plan downgrade blocked by usage; restricted mode; paused feature.
+- [ ] Load (k6) on the prod-sized staging server: POS sale endpoint at 50 requests per second sustained with p95 under 300 ms; storefront product page p95 under 200 ms (cached).
+- [ ] An accountant reviews the Mushak 6.3 receipt and the VAT registers with real sample data.
 
 **Operations:**
-- [ ] Backups: Supabase PITR plus a nightly `pg_dump` to R2 (encrypted), with a restore drill done once.
-- [ ] Monitoring: Sentry alerts, queue depth alerts, webhook failure rate, payment validation failures, and a public status page.
-- [ ] Runbooks in `docs/runbooks/`: gateway outage, courier outage, SMS outage, stuck job, data restore, tenant data export, security incident.
-- [ ] Legal pages: terms (including the network risk data clause), privacy, refund policy. Review by a lawyer.
+- [ ] Backups running; one full restore drill done and timed.
+- [ ] Alerts firing to the team's phones (test each one once).
+- [ ] Runbooks written and read by everyone on call.
+- [ ] Legal pages: terms (including the risk-network data clause), privacy, refund policy, reviewed by a lawyer.
 
 **Launch plan:**
-1. **Private beta:** 5–10 friendly shops (including Selim Electronics), on the Growth plan free for 3 months. Weekly feedback call, no sales calls.
-2. **Public launch:** Lite is free. Paid plans open, and a referral coupon is created in Super Admin.
-3. **Data migration helper:** a CSV import from Hishabee/TallyKhata exports (products and customer dues), so shops can switch easily.
+1. **Private beta:** 5–10 friendly shops (including Selim Electronics) on the Growth plan, free for 3 months, with a weekly feedback call.
+2. **Public launch:** Lite is free; paid plans open; a referral coupon created in Super Admin.
+3. **Switching helper:** CSV import from Hishabee and TallyKhata exports (products and customer dues).
 
-## 8. Data migration from the prototype
+---
 
-The mock `localStorage` data is demo-only and is **not** migrated. Real shops start fresh through sign-up and import. Keep the mock source for demos and the landing page tour (`VITE_DATA_SOURCE=mock`).
+## 16. Mapping from the older phase documents
 
-## 9. Team and handover notes
+The phase documents' §6 sections were written for the earlier stack. Read them like this:
 
-- **Suggested team:**
-  - 1 full-stack lead (Worker + Postgres);
-  - 1 frontend developer (phases A–G polish, storefront performance);
-  - part-time QA;
-  - an accountant consultant for VAT.
-- **Weekly:** merge only through PRs with CI green. Update the phase doc and `00-architecture.md` with any decision (ADR).
-- **When something isn't covered here:**
-  1. Follow the patterns in the closest phase document.
-  2. Write an ADR.
-  3. Keep the golden rules in `README.md`.
+| Older text says | Build it as |
+|---|---|
+| `auth.users`, Supabase Auth, JWT claims | `users` table + the auth module (§7) |
+| `rpc_complete_sale`, `rpc_return_sale`, other `rpc_*` | A NestJS service method inside `TenantDb.run` (§6.4). Use a SQL function only where it clearly helps (e.g. a stock-locking helper) |
+| `auth_tenant_ids()` in RLS policies | `current_setting('app.tenant_id', true)` set by `TenantDb` (§5.3) |
+| Service role for public storefront reads | `TenantDb` with the store's tenant, read-only store queries |
+| pgTAP tests | Vitest + Testcontainers isolation suite (§5.4) |
+| Cloudflare Queues, Cron Triggers | BullMQ queues and repeatable jobs (§10) |
+| Workers KV (domain map, rate limits, catalogue cache) | Redis |
+| Worker middleware | NestJS guards and interceptors (§7.2) |
+| `wrangler secret` | Server `.env` (root-only) + `tenant_secrets` table |
+| Supabase PITR | WAL-G to R2 (§14.2) |
+
+Table names, columns, endpoints and business rules in those sections stay valid.
+
+---
+
+## 17. Data from the prototype
+
+The `localStorage` demo data is not migrated. Real shops start fresh through sign-up and the CSV import. The demo shops are recreated by `prisma/seed.ts` for dev and staging only.
+
+---
+
+## 18. Open decisions (needed before the step that uses them)
+
+| Decision | Needed by | Notes |
+|---|---|---|
+| Product domain name (for `app.`, `api.`, `cdn.`, shop subdomains) | H0 | Register it on Cloudflare |
+| Hostinger data centre | H0 | Pick by measured latency from Dhaka |
+| SMS aggregator | H1 (OTP) | Compare OTP delivery speed, non-masking price and API quality with test numbers |
+| SSLCommerz and bKash merchant accounts (DevEngine's own) | H6 / H8 | Sandbox first; production approval takes time, so apply early |
+| Courier sandbox accounts (Steadfast, Pathao first) | H5 | |
+| Accountant for Mushak review | H9 | |
+| Lawyer for terms and privacy | H10 | |
+
+---
+
+## 19. Team and working rules
+
+- **Suggested team:** 1 backend lead (NestJS + Postgres), 1 full-stack developer (web on API, Next.js storefront), part-time QA, an accountant consultant for VAT; a Flutter developer from phase I.
+- Merge only through pull requests with CI green. Every architectural change gets an ADR in `docs/adr/` and a line in [00-architecture §14](00-architecture.md#14-decision-records).
+- When something isn't covered here: follow the closest phase document's patterns, write an ADR, and keep the golden rules in `README.md`.
+
+## 20. Status
+
+Planning only (11 Dec 2026). Nothing in this phase is built yet. The next step is **H0**, after the domain name and Hostinger region are chosen.

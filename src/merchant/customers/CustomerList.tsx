@@ -67,7 +67,7 @@ export default function CustomerList() {
     ) },
     { key: "p", header: tr("Phone", "ফোন"), render: c => <span className="tabular-nums text-neutral-700">{c.phone}</span> },
     { key: "g", header: tr("Group", "গ্রুপ"), hideMd: true, render: c => (groupName(c.groupId) ? <StatusBadge tone="brand" dot={false}>{groupName(c.groupId)}</StatusBadge> : <span className="text-neutral-400">—</span>) },
-    { key: "l", header: tr("Last purchase", "শেষ কেনা"), hideMd: true, render: c => <span className="text-neutral-600">{last.get(c.id) ? relTime(last.get(c.id)!, now) : "—"}</span> },
+    { key: "l", header: tr("Last purchase", "শেষ কেনা"), hideMd: true, render: c => <span className="text-neutral-600">{last.get(c.id) ? relTime(last.get(c.id)!, now, bn, num) : "—"}</span> },
     ...(can("promo.loyalty") ? [{ key: "pt", header: tr("Points", "পয়েন্ট"), align: "right" as const, hideMd: true, render: (c: Customer) => <span className="tabular-nums">{num(c.loyaltyPoints)}</span> }] : []),
     { key: "d", header: tr("Due", "বাকি"), align: "right", render: c => (
       <span className="flex items-center justify-end gap-2">{overdue.has(c.id) && <StatusBadge tone="danger">{tr("Overdue", "মেয়াদোত্তীর্ণ")}</StatusBadge>}<BalanceText paisa={c.due} /></span>
@@ -104,7 +104,7 @@ export default function CustomerList() {
             <Avatar name={c.nameEn} size={40} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] font-semibold text-black">{name(c)}</span>
-              <span className="block truncate text-[12px] text-neutral-500">{c.phone}{groupName(c.groupId) ? ` · ${groupName(c.groupId)}` : ""}{last.get(c.id) ? ` · ${relTime(last.get(c.id)!, now)}` : ""}</span>
+              <span className="block truncate text-[12px] text-neutral-500">{c.phone}{groupName(c.groupId) ? ` · ${groupName(c.groupId)}` : ""}{last.get(c.id) ? ` · ${relTime(last.get(c.id)!, now, bn, num)}` : ""}</span>
             </span>
             <span className="shrink-0 text-right"><BalanceText paisa={c.due} className="block text-[14px]" />{overdue.has(c.id) && <span className="text-[11px] font-semibold text-red-600">{tr("Overdue", "মেয়াদোত্তীর্ণ")}</span>}</span>
           </div>

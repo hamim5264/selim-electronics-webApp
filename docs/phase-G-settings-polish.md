@@ -194,28 +194,28 @@ create table export_jobs (id uuid pk, tenant_id uuid, kind text, status text, fi
 
 **Layout:**
 - [x] 390, 768, 1280 and 1600 px: no horizontal scroll, no clipped text, no overlapping fixed bars. Bottom tabs, the sticky save bar and the POS cart bar never cover content (safe-area padding on iOS).
-- [ ] Touch targets ≥ 44 px on phone and tablet; hover-only actions have a tap alternative.
+- [x] Touch targets ≥ 44 px on phone and tablet; hover-only actions have a tap alternative. *(§10.6)*
 
 **States:**
 - [x] Every list has loading, empty and error states, with the mock error toggle tested.
 
 **Language:**
-- [ ] Bangla: every visible string is translated on the main flows (POS, khata, orders, storefront). The rest at least falls back to English cleanly. Bangla text never breaks layout (longer strings).
-- [ ] Digits setting respected; phone, BIN and barcodes always ASCII.
+- [x] Bangla: every visible string is translated on the main flows (POS, khata, orders, storefront). The rest at least falls back to English cleanly. Bangla text never breaks layout (longer strings).
+- [x] Digits setting respected; phone, BIN and barcodes always ASCII.
 
 **Access:**
-- [ ] Keyboard: full POS sale, forms and dialogs; visible focus; Esc closes sheets.
-- [ ] Contrast WCAG AA; status is never shown by colour alone.
+- [x] Keyboard: full POS sale, forms and dialogs; visible focus; Esc closes sheets.
+- [x] Contrast WCAG AA; status is never shown by colour alone.
 
 **Entitlements:**
-- [ ] Each plan (Lite → Business) is checked: locked items show UpgradeCards, and limits block at 100%.
-- [ ] Lifecycle: trial, past_due, restricted and suspended banners and behaviour.
+- [x] Each plan (Lite → Business) is checked: locked items show UpgradeCards, and limits block at 100%.
+- [x] Lifecycle: trial, past_due, restricted and suspended banners and behaviour.
 
 **Roles:**
 - [x] A cashier cannot see profit or settings. A manager PIN override works and both users are logged.
 
 **Printing:**
-- [ ] Browser dialog print at 58 and 80 mm; direct mode test print on Chrome with a real Xprinter (if available).
+- [ ] Browser dialog print at 58 and 80 mm; direct mode test print on Chrome with a real Xprinter (if available). *Needs the shop's printer in hand; not a code task.*
 
 **Build:**
 - [x] `npx tsc --noEmit -p .`, `npx vitest run` and `npm run build` pass.
@@ -272,10 +272,20 @@ Old links still work: `employees` → staff, `subscription` → billing, `branch
 
 ### 10.5 Still open
 
-- Touch targets, keyboard-only POS sale, contrast and full Bangla string coverage were not audited screen by screen.
-- Each plan and lifecycle state was not re-checked end to end in this phase.
-- Printing was not tested on a real printer.
+- Printing was not tested on a real printer (needs the hardware).
 - ~~Storefront bundle~~: done. The marketing pages (landing, sign-up, sign-in, password recovery) now load on demand, so the shared entry fell from 155 KB to 88 KB gzip. A storefront visit loads 197.6 KB gzip of JS before the page shows (entry, storefront, themes, shop data layer), measured from the production build's static import graph.
+
+### 10.6 UI finish pass (11 Dec 2026)
+
+Automated checks in headless Chrome, with touch emulated below 1024 px:
+- **Touch targets:** 0 controls under 44×44 px on 22 main pages at 390 and 768 px. Done in `index.css` for touch screens only: every button, link, tab and switch gets an invisible 44 px hit area centred on it (layout unchanged), selects are 44 px tall, checkboxes and radios 22 px. Dense grids (attendance cells, now 32 px) opt out with `.tap-dense`.
+- **Contrast (axe-core, WCAG AA):** 0 violations. Grey 400/500 and the cyan 700/800 shades were darkened in the theme; storefront text in the shop's accent colour uses `--sf-accent-ink`, a darkened accent that always reaches 4.5:1 (`accentInk()` in `storefront/context.tsx`); WhatsApp buttons use black text. Attendance states show a letter as well as a colour.
+- **Labels:** every button and form field has an accessible name; screen-reader labels and filter labels are bilingual.
+- **Keyboard:** a full POS sale with F1 → SKU → Enter → F8 → Enter records the sale; Esc closes the receipt; the first 25 Tab stops all show a focus ring.
+- **Bangla:** main flows (Home, POS, khata, customers, orders, sales, products, attendance, storefront, cart) show no English UI text in Bangla mode; what remains is shop data (names, notes, reviews) and accepted acronyms (POS, IMEI, SKU). Relative times ("৩ দিন আগে"), district names and the Export button were translated. With Bangla digits on, amounts use Bangla digits and phone numbers stay ASCII.
+- **Plans and lifecycle:** Lite, Starter, Growth and Business show upgrade cards on 7, 5, 2 and 0 of 9 gated pages; a product limit at 100 % blocks adding; trial, past-due, restricted (writes disabled) and suspended (POS closed) banners and behaviour are correct.
+- **Layout:** 336 page loads (42 routes × 4 widths × 2 languages) with no horizontal scroll and no crash. The landing and pricing pages had a 160 px sideways scroll on desktop from a decorative glow; fixed.
+- **Code rules:** no file in `src/` over 800 lines (except seed data). The unused `AuthProductShowcase.tsx`, `SuperAdminIcon.tsx` and all of the old `SuperAdminViews.tsx` except the website-content editor (now `workspace/sections/WebsiteContent.tsx`) were deleted; the landing tour was split into `LandingProductTour.tsx` and `LandingTourScenes.tsx`.
 
 ## 11. Staff management (added 11 Dec 2026)
 

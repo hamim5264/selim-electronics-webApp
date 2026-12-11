@@ -122,7 +122,7 @@ export function AttendanceTab() {
                       return (
                         <td key={d}>
                           <button type="button" disabled={!edit || d > t || s === "leave"} onClick={() => setCell({ memberId: m.id, date: d })} title={`${d} · ${bn ? STATE[s].bn : STATE[s].en}`}
-                            className={`flex h-7 w-7 items-center justify-center rounded-md text-[11px] font-bold ${STATE[s].cell} disabled:cursor-default`}>{STATE[s].short}</button>
+                            className={`tap-dense flex h-8 w-8 items-center justify-center rounded-md text-[11px] font-bold ${STATE[s].cell} disabled:cursor-default`}>{STATE[s].short}</button>
                         </td>
                       );
                     })}

@@ -13,7 +13,7 @@ This folder holds everything a new developer needs to continue DevEngine POS. Re
 | E | [phase-E-orders-delivery.md](phase-E-orders-delivery.md) | Order inbox, courier booking, COD risk score, COD reconciliation, delivery zones |
 | F | [phase-F-storefront.md](phase-F-storefront.md) | Per-shop public website, theme builder, checkout, tracking, customer accounts, SEO, domains |
 | G | [phase-G-settings-polish.md](phase-G-settings-polish.md) | Tax, payments, SMS, printers and labels, staff and roles, merchant plan and billing, responsive QA |
-| H | [phase-H-backend-go-live.md](phase-H-backend-go-live.md) | Turning the UI prototype into a real product: infra, migrations, APIs, jobs, integrations, testing, launch |
+| H | [phase-H-backend-go-live.md](phase-H-backend-go-live.md) | Turning the UI prototype into a real product on NestJS + PostgreSQL + Prisma + Redis (VPS, Docker Compose): RLS, auth, APIs, offline POS, jobs, integrations, Next.js storefront, testing, launch |
 | – | [phase-1-foundation.md](phase-1-foundation.md) | Earlier audit (historical). The route map and safety rules in it still apply |
 
 ## Current status (10 Dec 2026)

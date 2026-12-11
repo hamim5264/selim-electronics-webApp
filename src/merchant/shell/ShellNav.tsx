@@ -210,11 +210,12 @@ export function Drawer({ open, onClose, active, onNavigate, isLocked, isHidden }
 }
 
 export function BottomTabs({ active, onNavigate, onMore, isHidden }: { active: string; onNavigate: (id: string) => void; onMore: () => void; isHidden?: (item: NavItem) => boolean }) {
+  const { tr } = useLocale();
   const { t } = useLocale();
   const tabs = BOTTOM_TABS.filter(b => b.id === "more" || !isHidden?.(b as NavItem));
   const inTabs = tabs.some(b => b.id === active);
   return (
-    <nav className="grid shrink-0 border-t border-neutral-200 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden" aria-label="Primary" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+    <nav className="grid shrink-0 border-t border-neutral-200 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden" aria-label={tr("Primary", "প্রধান মেনু")} style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
       {tabs.map(tab => {
         const isActive = tab.id === "more" ? !inTabs : active === tab.id;
         if (tab.id === "pos") {

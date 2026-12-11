@@ -40,7 +40,7 @@ export function useNoticeScanner() {
 }
 
 export function NoticeList({ items, onOpen, compact }: { items: Notice[]; onOpen: (n: Notice) => void; compact?: boolean }) {
-  const { bn, date } = useLocale();
+  const { bn, date, tr } = useLocale();
   return (
     <ul className="divide-y divide-neutral-100">
       {items.map(n => (
@@ -52,7 +52,7 @@ export function NoticeList({ items, onOpen, compact }: { items: Notice[]; onOpen
               <span className="block truncate text-[12.5px] text-neutral-500">{bn ? n.bodyBn : n.body}</span>
               <span className="block text-[11.5px] text-neutral-400">{date(n.at, true)}</span>
             </span>
-            {!n.readAt && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-brand" aria-label="unread" />}
+            {!n.readAt && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-brand" aria-label={tr("unread", "অপঠিত")} />}
           </button>
         </li>
       ))}

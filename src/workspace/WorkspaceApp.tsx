@@ -28,7 +28,7 @@ const Support = lazy(() => import("./sections/Support"));
 const Audit = lazy(() => import("./sections/Audit"));
 const Team = lazy(() => import("./sections/Team"));
 const Settings = lazy(() => import("./sections/Settings"));
-const ContentView = lazy(() => import("../components/SuperAdminViews").then(m => ({ default: m.ContentView })));
+const WebsiteContent = lazy(() => import("./sections/WebsiteContent"));
 
 type NavItem = { id: string; label: string; icon: string; badge?: (c: Counts) => number };
 type Counts = { apps: number; tickets: number; pastDue: number };
@@ -114,21 +114,11 @@ function Section({ route, legacy }: { route: WsRoute; legacy: LegacyBridge }) {
 
 /** The legacy website editor (landing, pricing copy, guest app) still drives the marketing site. */
 function Content({ legacy }: { legacy: LegacyBridge }) {
-  const noop = () => {};
   return (
     <div className="ws-legacy space-y-4">
-      <ContentView
+      <WebsiteContent
         state={legacy.state}
-        selectedTenantId=""
-        onSelectTenantId={noop}
-        onNavigateTab={noop}
-        onOpenNewTenant={noop}
-        onOpenNewTicket={noop}
-        onImpersonateTenant={noop}
-        onOpenStorefront={noop}
-        onPatchTenant={noop}
         onUpdateState={(fn, notice, cat, target) => { legacy.onUpdateState(fn, notice, cat, target); logContent(notice); }}
-        onResetState={legacy.onResetState}
       />
     </div>
   );
@@ -489,7 +479,7 @@ function Shell({ route, go, onSignOut, onExit, children }: { route: WsRoute; go:
                 </div>
 
                 <div ref={profileRef} className="relative">
-                  <button type="button" onClick={() => { setProfileOpen(o => !o); setNotifOpen(false); setSearchOpen(false); }} aria-expanded={profileOpen} className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-white py-1 pl-1 pr-2 transition hover:bg-neutral-50">
+                  <button type="button" onClick={() => { setProfileOpen(o => !o); setNotifOpen(false); setSearchOpen(false); }} aria-expanded={profileOpen} aria-label="Account menu" className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-white py-1 pl-1 pr-2 transition hover:bg-neutral-50">
                     <Avatar src={me.avatar} name={me.name} size={24} square />
                     <span className="hidden max-w-[110px] truncate text-[12.5px] font-semibold sm:block">{me.name}</span>
                     <Icon name="chevronDown" size={12} className="text-neutral-400" />

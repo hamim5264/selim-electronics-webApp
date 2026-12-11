@@ -256,7 +256,7 @@ create table payment_sessions (id uuid pk, tenant_id uuid, order_id uuid, gatewa
 - [x] Customer OTP login shows only this shop's orders.
 - [x] Bangla toggle on the storefront works, product names fall back correctly, and money uses lakh grouping.
 - [x] A suspended shop shows the closed page.
-- [ ] Lighthouse mobile performance ≥ 85 on the mock build (the home page with 20 products). *Not run yet: needs a Lighthouse run against the deployed build (see §10.6).*
+- [ ] Lighthouse mobile performance ≥ 85 on the mock build (the home page with 20 products). *Moved to phase H step H6: the storefront is rebuilt in Next.js there, with a Lighthouse target of ≥ 90.*
 
 ## 9. Open questions and risks
 
