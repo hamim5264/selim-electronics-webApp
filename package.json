@@ -1,5 +1,5 @@
 {
-  "name": "figma-make-app",
+  "name": "devengine-backend-workspace",
   "private": true,
   "version": "1.0.0",
   "type": "module",
@@ -8,17 +8,13 @@
     "backend"
   ],
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview",
-    "format": "oxfmt",
-    "test": "vitest run",
-    "typecheck": "tsc --noEmit -p .",
-    "dev:connected": "PORT=8444 VITE_API_MODULES=auth,platform vite --bypass-lock",
     "dev:api": "npm run dev -w @devengine/backend",
     "dev:worker": "npm run dev:worker -w @devengine/backend",
+    "test": "npm run test:core && npm run test:api",
+    "test:core": "vitest run --config vitest.core.config.ts",
     "test:api": "npm test -w @devengine/backend",
     "typecheck:api": "npm run typecheck -w @devengine/backend",
+    "build:api": "npm run build -w @devengine/backend",
     "db:up": "docker compose -f infra/compose.dev.yaml up -d --wait",
     "db:down": "docker compose -f infra/compose.dev.yaml down",
     "db:migrate": "npm run db:migrate -w @devengine/backend",
@@ -28,25 +24,10 @@
     "db:check-rls": "npm run db:check-rls -w @devengine/backend",
     "admin:create": "npm run admin:create -w @devengine/backend --"
   },
-  "dependencies": {
-    "@fontsource-variable/geist": "^5.3.1",
-    "@fontsource-variable/geist-mono": "^5.3.1",
-    "@fontsource/noto-sans-bengali": "^5.3.1",
-    "jspdf": "^4.2.1",
-    "jspdf-autotable": "^5.0.9",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
-  },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.0.0",
     "@types/node": "^22.0.0",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^6.0.0",
-    "oxfmt": "^0.2.0",
-    "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0",
-    "vite": "^8.0.5",
     "vitest": "^5.1.2"
-  }
+  },
+  "description": "DevEngine POS backend only: NestJS API + worker (backend/), shared rules and contracts (packages/), local Docker (infra/)."
 }

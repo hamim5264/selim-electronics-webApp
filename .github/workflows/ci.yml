@@ -11,8 +11,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  web:
-    name: Web app + shared packages
+  core:
+    name: Shared rules (packages/core)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,9 +21,7 @@ jobs:
           node-version: "26"
           cache: "npm"
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
+      - run: npm run test:core
 
   backend:
     name: Backend (real Postgres + Redis)
