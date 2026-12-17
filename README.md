@@ -110,7 +110,7 @@ Passwords, backups, tests and common problems are in [developer.md](developer.md
 
 ### Online demo
 
-https://hamim5264.github.io/selim-electronics-webApp/ shows an **older version with sample data only**. Nothing there is saved to a server, so any email and password work. For example, add `/selim-electronics/admin/pos` to see the counter of a sample shop. The manager PIN is `1234`.
+https://hamim5264.github.io/selim-electronics-webApp/ shows the web app **with sample data only**. It works while the repository is public. Nothing there is saved to a server, so any email and password work. For example, add `/selim-electronics/admin/pos` to see the counter of a sample shop. The manager PIN is `1234`.
 
 ## How it is built
 

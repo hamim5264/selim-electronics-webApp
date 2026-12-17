@@ -11,7 +11,7 @@ Last updated: 17 December 2026. Tick a box when it is done: change `[ ]` to `[x]
 | Part | State |
 |---|---|
 | Features for shops, customers and Super Admin | ✅ Built, tested locally |
-| Saved to GitHub | ✅ 17 December, branches `backend-frontend` and `backend-only` |
+| Saved to GitHub | ✅ 17 December, branches `main`, `backend-frontend` and `backend-only` |
 | Accounts with other companies (SMS, payment, couriers …) | ❌ None yet |
 | Server, domain, backups | ❌ None yet |
 | Code for the live server | ◐ A few pieces left (step 4) |

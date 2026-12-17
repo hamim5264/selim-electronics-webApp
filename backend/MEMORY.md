@@ -12,7 +12,7 @@ The working memory of the backend: where things stand, what was decided and why,
 - **Next task:** H10 part A, when the owner has a domain and a server.  The owner's plain-language list is `remaining-development.md` in the root: keep it in step with H10.
 - **In API mode today:** the whole shop admin; online store and shops' websites; all of Super Admin; DevEngine's landing page; invitation links.
 - **Owner's rules:** build and test everything locally first (servers only in H10). **No dummy data on a feature once it is on the API**: connected screens show only server data, unconnected ones say "not connected yet".
-- **Git:** three branches, never merged into each other: `main` = UI prototype (`e4d76ce`, deploys Pages); **`backend-frontend`** = web + backend together (work here); `backend-only` = backend, packages, infra, docs. Both new branches pushed 11 Dec 2026; CI green on both (first CI run). Backend changes made on `backend-frontend` must be copied to `backend-only` too when the owner asks for a push. Commit/push only when the owner asks.
+- **Git:** three branches: `main` = everything since 17 Dec 2026, when the owner asked for it (a copy of `backend-frontend`; every push deploys the demo to Pages). Push to `main` only when the owner asks; **`backend-frontend`** = web + backend together (work here); `backend-only` = backend, packages, infra, docs. Both new branches pushed 11 Dec 2026; CI green on both (first CI run). Backend changes made on `backend-frontend` must be copied to `backend-only` too when the owner asks for a push. Commit/push only when the owner asks.
 
 ### Daily start (local)
 ```bash
