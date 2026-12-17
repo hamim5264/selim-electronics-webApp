@@ -10,20 +10,23 @@ import { newTotpSecret, otpauthUrl, verifyTotp } from "../../common/crypto/totp.
 import { AppError } from "../../common/errors/app-error.js";
 import { RateLimiter } from "../../common/rate-limit.js";
 import { ENV, type Env } from "../../config/env.js";
+import { ipAllowed } from "../../common/ip-allow.js";
 import { audit } from "../../db/audit.js";
 import { AuthDb } from "../../db/auth-db.js";
+import { readSettings } from "../../db/settings.js";
 import type { Tx } from "../../db/tenant-db.js";
-import { type IssuedSession, familyOf, revokeFamily, rotate, startSession } from "../auth/sessions.js";
+import { type IssuedSession, familyOf, revokeAllFor, revokeFamily, rotate, startSession } from "../auth/sessions.js";
+import { mediaUrl } from "../../storage/media-url.js";
 
 type Meta = { userAgent?: string; ip?: string };
 export type PlatformSignedIn = { body: PlatformAuthResponse; session: IssuedSession };
-type Account = { id: string; email: string; name: string; role: string };
+type Account = { id: string; email: string; name: string; role: string; avatarKey: string | null };
 
 const MAX_FAILS = 5;
 const LOCK_MS = 15 * 60_000;
 const TICKET_TTL_SEC = 5 * 60;
 
-const view = (u: Account): PlatformUserView => ({ id: u.id, email: u.email, name: u.name, role: u.role });
+const view = (u: Account): PlatformUserView => ({ id: u.id, email: u.email, name: u.name, role: u.role, avatar: mediaUrl(u.avatarKey) });
 
 /**
  * Super Admin sign-in (design §7.4): email + password gives a 5-minute ticket; the ticket +
@@ -46,6 +49,7 @@ export class PlatformAuthService {
 
   async login(input: PlatformLoginInput, meta: Meta): Promise<PlatformLoginResponse> {
     await this.limiter.hit(`plogin-ip:${sha256(meta.ip ?? "unknown")}`, 30, 15 * 60);
+    await this.policy(meta);
     const email = input.email.toLowerCase();
     const user = await this.db.run((tx) => tx.platformUser.findUnique({ where: { email } }));
     const ok = await verifySecret(input.password, user?.passwordHash ?? (await dummyHash()));
@@ -68,6 +72,7 @@ export class PlatformAuthService {
   }
 
   async verifyTotp(ticket: string, code: string, meta: Meta): Promise<PlatformSignedIn> {
+    const { ttlMs } = await this.policy(meta);
     const { sub } = await this.tokens.verify(ticket, "platform_mfa").catch(() => {
       throw new AppError("unauthenticated", "The sign-in took too long. Start again.");
     });
@@ -95,14 +100,15 @@ export class PlatformAuthService {
         target: `platform_user:${user.id}`,
         requestId: this.cls.getId(),
       });
-      const session = await startSession(tx, "platform", user.id, meta);
+      const session = await startSession(tx, "platform", user.id, { ...meta, ttlMs });
       return { body: await this.body(user), session };
     });
   }
 
   async refresh(token: string | undefined, meta: Meta): Promise<PlatformSignedIn> {
     if (!token) throw new AppError("unauthenticated", "Please sign in.");
-    const result = await this.db.run((tx) => rotate(tx, "platform", token, meta));
+    const { ttlMs } = await this.policy(meta);
+    const result = await this.db.run((tx) => rotate(tx, "platform", token, { ...meta, ttlMs }));
     if (!result.ok) throw new AppError("unauthenticated", "Please sign in again.", { reason: result.reason });
     const user = await this.db.run((tx) => tx.platformUser.findUnique({ where: { id: result.subjectId } }));
     if (!user || user.status !== "active" || !user.totpEnabledAt) throw new AppError("unauthenticated", "Please sign in again.");
@@ -118,13 +124,13 @@ export class PlatformAuthService {
   }
 
   /** Who an invite link is for (the accept page shows it before the password is chosen). */
-  async checkInvite(token: string, meta: Meta): Promise<{ name: string; email: string }> {
+  async checkInvite(token: string, meta: Meta): Promise<{ name: string; email: string; purpose: "invite" | "reset" }> {
     await this.limiter.hit(`pinvite-ip:${sha256(meta.ip ?? "unknown")}`, 30, 15 * 60);
     const found = await this.db.run((tx) => this.openInvite(tx, token));
-    return { name: found.user.name, email: found.user.email };
+    return { name: found.user.name, email: found.user.email, purpose: found.invite.purpose === "reset" ? "reset" : "invite" };
   }
 
-  /** Accepts an invite: sets the password and activates the account. 2FA is set up at first sign-in. */
+  /** Accepts an invite: sets the password and activates the account. 2FA is set up at first sign-in, and stays as it is when only the password was lost. */
   async acceptInvite(token: string, password: string, meta: Meta): Promise<void> {
     await this.limiter.hit(`pinvite-ip:${sha256(meta.ip ?? "unknown")}`, 30, 15 * 60);
     const passwordHash = await hashSecret(password);
@@ -133,15 +139,17 @@ export class PlatformAuthService {
       const used = await tx.platformInvite.updateMany({ where: { id: invite.id, usedAt: null }, data: { usedAt: new Date() } });
       if (used.count !== 1) throw new AppError("not_found", "This invite link is no longer valid.");
       await tx.platformUser.update({ where: { id: user.id }, data: { passwordHash, status: "active", failedLogins: 0, lockedUntil: null } });
-      await audit(tx, { actorKind: "platform", actorId: user.id, action: "team.invite_accepted", target: `platform_user:${user.id}`, requestId: this.cls.getId() });
+      const reset = invite.purpose === "reset";
+      if (reset) await revokeAllFor(tx, "platform", user.id);
+      await audit(tx, { actorKind: "platform", actorId: user.id, action: reset ? "platform.password_reset" : "team.invite_accepted", target: `platform_user:${user.id}`, requestId: this.cls.getId() });
     });
   }
 
   private async openInvite(tx: Tx, token: string) {
     const invite = await tx.platformInvite.findUnique({ where: { tokenHash: sha256(token) } });
     const user = invite ? await tx.platformUser.findUnique({ where: { id: invite.platformUserId } }) : null;
-    if (!invite || !user || invite.usedAt || invite.expiresAt.getTime() <= Date.now() || user.status !== "invited") {
-      throw new AppError("not_found", "This invite link is no longer valid. Ask for a new one.");
+    if (!invite || !user || invite.usedAt || invite.expiresAt.getTime() <= Date.now() || user.status !== (invite.purpose === "reset" ? "active" : "invited")) {
+      throw new AppError("not_found", "This link is no longer valid. Ask for a new one.");
     }
     return { invite, user };
   }
@@ -155,6 +163,13 @@ export class PlatformAuthService {
 
   private async body(user: Account): Promise<PlatformAuthResponse> {
     return { accessToken: await this.tokens.sign({ sub: user.id, aud: "platform", role: user.role }), expiresIn: ACCESS_TTL_SEC, user: view(user) };
+  }
+
+  /** Settings → Security: who may sign in from where, and how long a session lasts. */
+  private async policy(meta: Meta): Promise<{ ttlMs: number }> {
+    const { security } = await this.db.run((tx) => readSettings(tx));
+    if (!ipAllowed(security.ipAllowlist, meta.ip)) throw new AppError("forbidden", "Super Admin can't be opened from this network.", { reason: "ip_not_allowed" });
+    return { ttlMs: security.sessionHours * 3600_000 };
   }
 
   private assertNotLocked(lockedUntil: Date | null): void {

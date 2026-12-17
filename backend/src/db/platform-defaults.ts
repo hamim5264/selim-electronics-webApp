@@ -1,17 +1,19 @@
 import { DEFAULT_ADDONS, DEFAULT_PLANS, DEFAULT_PLAN_VERSIONS } from "@devengine/core/entitlements/plans";
+import { BUILTIN_COURIERS } from "@devengine/core/couriers/builtin";
 import type pg from "pg";
 
 /**
- * The product's plans, plan versions and add-ons (@devengine/core/entitlements/plans).
+ * The product's plans, plan versions and add-ons (@devengine/core/entitlements/plans), and the couriers it comes with.
  * Real configuration, not demo data: every database gets it, production included.
  * Inserts only what is missing, so Super Admin's later edits are never overwritten.
  * Runs as the schema owner inside one transaction with app.platform = 'on' (RLS is forced
  * even for the owner).
  */
-export async function seedPlatformDefaults(client: pg.Client): Promise<{ plans: number; versions: number; addons: number }> {
+export async function seedPlatformDefaults(client: pg.Client): Promise<{ plans: number; versions: number; addons: number; couriers: number }> {
   let plans = 0;
   let versions = 0;
   let addons = 0;
+  let couriers = 0;
   await client.query("begin");
   try {
     await client.query("select set_config('app.platform', 'on', true)");
@@ -39,10 +41,16 @@ export async function seedPlatformDefaults(client: pg.Client): Promise<{ plans: 
       );
       addons += r.rowCount ?? 0;
     }
+    for (const d of BUILTIN_COURIERS) {
+      const r = await client.query("insert into couriers (key, name, definition, active, built_in) values ($1, $2, $3, true, true) on conflict (key) do nothing", [d.key, d.name, JSON.stringify(d)]);
+      if (!r.rowCount) continue;
+      couriers++;
+      await client.query("insert into courier_versions (key, version, definition, note, by_name) values ($1, 1, $2, 'Comes with DevEngine', 'DevEngine')", [d.key, JSON.stringify(d)]);
+    }
     await client.query("commit");
   } catch (e) {
     await client.query("rollback");
     throw e;
   }
-  return { plans, versions, addons };
+  return { plans, versions, addons, couriers };
 }

@@ -9,6 +9,8 @@ export interface RequestContext extends ClsStore {
   userId?: string;
   tenantId?: string;
   memberId?: string;
+  /** shown as "done by" on documents and stock movements */
+  memberName?: string;
   /** null = all branches of the tenant. */
   branchIds?: string[] | null;
   isPlatform?: boolean;

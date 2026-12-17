@@ -1,14 +1,16 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { CatalogResponse, ContextResponse } from "@devengine/contracts/context";
+import type { RoleView } from "@devengine/contracts/staff";
 import type { FeatureKey, LimitKey } from "@devengine/core/entitlements/catalogue";
 import { type Effective, type LifecycleStatus, type OverrideInput, resolveEntitlements } from "@devengine/core/entitlements/resolver";
 import { AppError } from "../../common/errors/app-error.js";
 import { TenantDb } from "../../db/tenant-db.js";
 import { loadCatalog } from "./catalog.service.js";
-import { tenantView } from "./tenant-view.js";
+import { customRoles } from "./roles.js";
+import { branchView, tenantView } from "./tenant-view.js";
 
 /** Everything about one shop's plan, loaded in the shop's own scope (RLS: its rows only). */
-export type TenantState = Omit<ContextResponse, "member" | "permissions" | "effective" | "support" | "viaSupport"> & { effective: Effective };
+export type TenantState = Omit<ContextResponse, "member" | "role" | "permissions" | "effective" | "support" | "viaSupport" | "flags" | "announcements" | "store"> & { effective: Effective; /** roles the shop made itself */ roles: RoleView[] };
 
 const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
 
@@ -24,12 +26,14 @@ export class EntitlementsService {
     return this.db.runAs(tenantId, async (tx) => {
       const tenant = await tx.tenant.findUnique({ where: { id: tenantId } });
       if (!tenant) throw new AppError("not_found", "Shop not found.");
-      const [catalog, branches, addons, overrides, usage] = await Promise.all([
+      const [catalog, branches, registers, addons, overrides, usage, roles] = await Promise.all([
         loadCatalog(tx),
-        tx.branch.findMany({ where: { archivedAt: null }, orderBy: { createdAt: "asc" } }),
+        tx.branch.findMany({ orderBy: { createdAt: "asc" } }),
+        tx.register.findMany({ where: { archivedAt: null }, orderBy: { no: "asc" } }),
         tx.tenantAddon.findMany({ orderBy: { createdAt: "asc" } }),
         tx.tenantOverride.findMany({ orderBy: { createdAt: "asc" } }),
         tx.tenantUsage.findMany(),
+        customRoles(tx),
       ]);
       const overrideViews = overrides.map((o) => ({
         id: o.id,
@@ -45,11 +49,14 @@ export class EntitlementsService {
       const addonViews = addons.map((a) => ({ id: a.id, addonId: a.addonId, qty: a.qty, startsAt: a.startsAt.toISOString(), endsAt: iso(a.endsAt) }));
       return {
         tenant: tenantView(tenant),
-        branches: branches.map((b) => ({ id: b.id, code: b.code, nameEn: b.nameEn, nameBn: b.nameBn })),
+        branches: branches.filter((b) => !b.archivedAt).map(branchView).map(({ archivedAt: _, ...b }) => b),
+        closedBranches: branches.filter((b) => b.archivedAt).map((b) => ({ id: b.id, nameEn: b.nameEn, nameBn: b.nameBn })),
+        registers: registers.map((r) => ({ id: r.id, no: r.no, name: r.name, branchId: r.branchId, archivedAt: null })),
         addons: addonViews,
         overrides: overrideViews,
         usage: Object.fromEntries(usage.map((u) => [u.key, Number(u.used)])),
         catalog,
+        roles,
         effective: resolve(catalog, tenant.planVersionId, tenant.status as LifecycleStatus, addonViews, overrideViews, now),
       };
     });

@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { FEATURE_KEYS, LIMIT_KEYS } from "./features.ts";
 import { AddonView, CatalogResponse, TenantAddonView, TenantOverrideView, TenantView } from "./context.ts";
+import type { ClaimView, CouponView, InvoiceView, PaymentView, SenderNameView, SubscriptionView } from "./billing.ts";
 import { Paisa } from "./common.ts";
 import { SupportSessionView } from "./access.ts";
+import { AnnouncementView, FlagView, TicketView } from "./engage.ts";
+import { DesignRuleInput } from "./online-store.ts";
 import { PlatformMemberView, PlatformSettingsSchema } from "./settings.ts";
 
 /** Super Admin (`/platform/*`) requests and responses for plans, add-ons, the feature catalogue, shops and audit. */
@@ -16,12 +19,22 @@ export const LifecycleStatusInput = z.enum(LIFECYCLE);
 const Limits = z.partialRecord(LimitKey, z.number().int().min(-1));
 const Reason = z.string().trim().min(3).max(300);
 
+/** How much a shop uses DevEngine: counts only, never what it sells or to whom. */
+export const ShopActivityView = z.object({ activeDays: z.number().int(), sales7: z.number().int(), sales30: z.number().int(), lastSaleAt: z.string().nullable(), setup: z.array(z.string()), updatedAt: z.string() });
+export type ShopActivityView = z.infer<typeof ShopActivityView>;
+
 // ── reads ───────────────────────────────────────────────────────────────────────────────
 export const PlatformTenantView = TenantView.extend({
   addons: z.array(TenantAddonView),
   overrides: z.array(TenantOverrideView),
   usage: z.record(z.string(), z.number()),
   branchCount: z.number().int(),
+  subscription: z.custom<SubscriptionView>(),
+  /** null: not counted yet */
+  activity: ShopActivityView.nullable(),
+  /** when somebody of the shop last used it */
+  lastSeenAt: z.string().nullable(),
+  erasedAt: z.string().nullable(),
 });
 export type PlatformTenantView = z.infer<typeof PlatformTenantView>;
 
@@ -37,6 +50,8 @@ export const AuditView = z.object({
   actor: z.string(),
   action: z.string(),
   target: z.string().nullable(),
+  /** who or what the line is about, when it isn't a shop: the applicant's shop name, the team member */
+  about: z.string().nullable(),
   details: z.unknown(),
 });
 export type AuditView = z.infer<typeof AuditView>;
@@ -50,6 +65,24 @@ export const PlatformState = z.object({
   settings: PlatformSettingsSchema,
   team: z.array(PlatformMemberView),
   supportSessions: z.array(SupportSessionView),
+  flags: z.array(FlagView),
+  announcements: z.array(AnnouncementView),
+  tickets: z.array(TicketView),
+  /** what each theme, template and palette is allowed for, and which shops use it */
+  designs: z.object({
+    rules: z.object({ theme: z.record(z.string(), DesignRuleInput).optional(), template: z.record(z.string(), DesignRuleInput).optional(), palette: z.record(z.string(), DesignRuleInput).optional() }),
+    use: z.array(z.object({ tenantId: z.string(), live: z.boolean(), theme: z.string(), template: z.string().nullable(), palette: z.string().nullable() })),
+  }),
+  /** applications nobody decided on yet */
+  /** open problems (Settings → Problems), and whether the background jobs have stopped */
+  trouble: z.object({ problems: z.number().int(), jobsStopped: z.boolean() }),
+  waiting: z.array(z.object({ id: z.string(), businessName: z.string(), submittedAt: z.string() })),
+  couriers: z.object({ on: z.number().int(), total: z.number().int() }),
+  /** DevEngine's own billing; `truncated`: there is more than the newest rows sent here */
+  billing: z.object({
+    invoices: z.array(z.custom<InvoiceView>()), payments: z.array(z.custom<PaymentView>()), coupons: z.array(z.custom<CouponView>()), claims: z.array(z.custom<ClaimView>()), senders: z.array(z.custom<SenderNameView>()),
+    truncated: z.boolean(), gateway: z.enum(["live", "test"]).nullable(), sms: z.object({ provider: z.string(), live: z.boolean() }), mail: z.boolean(),
+  }),
 });
 export type PlatformState = z.infer<typeof PlatformState>;
 
@@ -112,7 +145,8 @@ export const PauseInput = z.object({ reason: z.string().trim().min(5).max(140) }
 // ── shops ───────────────────────────────────────────────────────────────────────────────
 export const TenantStatusInput = z.object({ to: LifecycleStatusInput, reason: Reason });
 export type TenantStatusInput = z.infer<typeof TenantStatusInput>;
-export const TenantPlanInput = z.object({ versionId: z.string(), timing: z.enum(["now", "renewal"]) });
+/** `bill`: with "now", ask for (or give back) the difference for the days left. */
+export const TenantPlanInput = z.object({ versionId: z.string(), timing: z.enum(["now", "renewal"]), bill: z.boolean().default(true) });
 export type TenantPlanInput = z.infer<typeof TenantPlanInput>;
 export const TenantAddonInput = z.object({ qty: z.number().int().min(0).max(100) });
 export const OverrideInput = z.discriminatedUnion("kind", [

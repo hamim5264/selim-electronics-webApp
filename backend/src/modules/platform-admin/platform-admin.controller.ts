@@ -1,8 +1,7 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put } from "@nestjs/common";
 import { FEATURE_KEYS } from "@devengine/contracts/features";
 import {
-  AddonInput, ArchiveInput, FeatureEditInput, OverrideInput, PauseInput, PlanCreateInput, PlanSaveInput, TenantAddonInput,
-  TenantPlanInput, TenantStatusInput,
+  AddonInput, ArchiveInput, FeatureEditInput, OverrideInput, PauseInput, PlanCreateInput, PlanSaveInput,
 } from "@devengine/contracts/platform";
 import type { z } from "zod";
 import { PlatformOnly } from "../../common/auth/public.decorator.js";
@@ -71,24 +70,6 @@ export class PlatformAdminController {
   }
 
   // shops
-  @Post("tenants/:id/status")
-  @HttpCode(204)
-  status(@Param("id", ParseUUIDPipe) id: string, @Body(new ZodPipe(TenantStatusInput)) body: TenantStatusInput) {
-    return this.svc.setStatus(id, body);
-  }
-
-  @Post("tenants/:id/plan")
-  @HttpCode(204)
-  plan(@Param("id", ParseUUIDPipe) id: string, @Body(new ZodPipe(TenantPlanInput)) body: TenantPlanInput) {
-    return this.svc.changePlan(id, body);
-  }
-
-  @Put("tenants/:id/addons/:addonId")
-  @HttpCode(204)
-  addon(@Param("id", ParseUUIDPipe) id: string, @Param("addonId") addonId: string, @Body(new ZodPipe(TenantAddonInput)) body: z.infer<typeof TenantAddonInput>) {
-    return this.svc.setAddon(id, addonId, body.qty);
-  }
-
   @Post("tenants/:id/overrides")
   @HttpCode(204)
   addOverride(@Param("id", ParseUUIDPipe) id: string, @Body(new ZodPipe(OverrideInput)) body: OverrideInput) {

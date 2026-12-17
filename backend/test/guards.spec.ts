@@ -43,10 +43,10 @@ describe("tenant route checks", () => {
   });
 
   it("role without the permission → forbidden; owners have every permission", () => {
-    const cashier = permissionsOf({ id: "m", userId: "u", roleId: "role_cashier", isOwner: false, branchIds: null });
+    const cashier = permissionsOf({ roleId: "role_cashier", isOwner: false }, []);
     expect(cashier).not.toBe("all");
     expect(code(() => check({ permission: "settings.edit" }, state("active"), cashier))).toBe("forbidden");
-    expect(permissionsOf({ id: "m", userId: "u", roleId: "role_cashier", isOwner: true, branchIds: null })).toBe("all");
+    expect(permissionsOf({ roleId: "role_cashier", isOwner: true }, [])).toBe("all");
   });
 
   it("refuses one more of a counted thing at the plan limit", () => {

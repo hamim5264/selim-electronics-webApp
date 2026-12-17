@@ -36,8 +36,7 @@ export class AccessController {
   @Post("members/:id/pin/reset")
   @HttpCode(204)
   resetPin(@Req() req: TenantRequest, @Param("id", ParseUUIDPipe) id: string) {
-    notSupport(req);
-    return this.svc.resetPin(id);
+    return this.svc.resetPin(notSupport(req), id);
   }
 
   // tills
@@ -72,6 +71,14 @@ export class AccessController {
   @HttpCode(200)
   pinSwitch(@Param("slug") slug: string, @Body(new ZodPipe(PinSwitchInput)) body: PinSwitchInput, @Headers(DEVICE_HEADER) token?: string) {
     return this.svc.pinSwitch(slug, token ?? "", body);
+  }
+
+  /** Keeps the person at the till signed in while they work; `Authorization` carries the token to replace. */
+  @Public()
+  @Post("till/renew")
+  @HttpCode(200)
+  renew(@Param("slug") slug: string, @Headers(DEVICE_HEADER) token?: string, @Headers("authorization") auth?: string) {
+    return this.svc.renewTill(slug, token ?? "", (auth ?? "").replace(/^Bearer /i, ""));
   }
 
   // support sessions: the owner decides

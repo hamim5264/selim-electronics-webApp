@@ -6,10 +6,10 @@ import type { LifecycleStatus } from "../entitlements/resolver.ts";
 export type PlatformRole = "owner" | "finance" | "support" | "reviewer" | "viewer";
 export type PlatformPermission =
   | "catalogue.edit" | "applications.decide" | "billing.manage" | "tenants.control" | "support.access"
-  | "support.emergency" | "team.manage" | "settings.edit" | "content.edit";
+  | "support.emergency" | "team.manage" | "settings.edit" | "content.edit" | "database.manage";
 
 const ROLE_PERMS: Record<PlatformRole, PlatformPermission[]> = {
-  owner: ["catalogue.edit", "applications.decide", "billing.manage", "tenants.control", "support.access", "support.emergency", "team.manage", "settings.edit", "content.edit"],
+  owner: ["catalogue.edit", "applications.decide", "billing.manage", "tenants.control", "support.access", "support.emergency", "team.manage", "settings.edit", "content.edit", "database.manage"],
   finance: ["billing.manage"],
   support: ["support.access"],
   reviewer: ["applications.decide"],
@@ -54,3 +54,34 @@ export function downgradeBlockers(usage: Partial<Record<LimitKey, number>>, targ
   }
   return out;
 }
+
+// ── audiences: who an announcement or a feature flag reaches ────────────────────
+export type AudienceTarget = { plans: string[]; verticals: string[]; statuses: string[]; districts: string[]; tenantIds: string[] };
+export type AudienceShop = { id: string; planId: string; vertical: string; status: string; district: string };
+
+/** Specific shops win over the filters; an empty filter matches everyone. */
+export function audienceMatches(g: AudienceTarget, t: AudienceShop): boolean {
+  if (g.tenantIds.length) return g.tenantIds.includes(t.id);
+  return (!g.plans.length || g.plans.includes(t.planId)) && (!g.verticals.length || g.verticals.includes(t.vertical)) &&
+    (!g.statuses.length || g.statuses.includes(t.status)) && (!g.districts.length || g.districts.includes(t.district));
+}
+
+export type FlagRule = { key: string; mode: string; percent: number; tenantIds: string[] };
+/** A shop's fixed place (0–99) in a flag's rollout: the same shops stay in as the percentage grows. */
+export function rolloutBucket(flagKey: string, tenantId: string): number {
+  let h = 0x811c9dc5; // FNV-1a, 32 bit
+  for (const c of `${flagKey}:${tenantId}`) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0;
+  return h % 100;
+}
+export function flagIsOn(f: FlagRule, tenantId: string): boolean {
+  if (f.mode === "all") return true;
+  if (f.mode === "tenants") return f.tenantIds.includes(tenantId);
+  if (f.mode === "percent") return rolloutBucket(f.key, tenantId) < f.percent;
+  return false;
+}
+
+// ── support desk ────────────────────────────────────────────────────────────────
+export type TicketPriority = "low" | "normal" | "high" | "urgent";
+const SLA_HOURS: Record<TicketPriority, number> = { urgent: 2, high: 8, normal: 24, low: 48 };
+/** Hours until a reply is due; the "priority support" feature halves them. */
+export const slaHours = (p: TicketPriority, prioritySupport: boolean): number => SLA_HOURS[p] / (prioritySupport ? 2 : 1);

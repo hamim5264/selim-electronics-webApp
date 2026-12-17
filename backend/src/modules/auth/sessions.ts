@@ -15,17 +15,15 @@ export type RotateResult =
   | { ok: false; reason: "unknown" | "expired" | "revoked" | "reused" | "raced" };
 
 export const SHOP_REFRESH_TTL_MS = 30 * 24 * 3600_000;
-export const PLATFORM_REFRESH_TTL_MS = 12 * 3600_000;
 const GRACE_MS = 10_000;
 
-const ttl = (kind: SessionKind) => (kind === "shop" ? SHOP_REFRESH_TTL_MS : PLATFORM_REFRESH_TTL_MS);
-
-type Meta = { userAgent?: string; ip?: string };
+/** `ttlMs`: how long the session lasts without use (Super Admin: the "session length" setting). */
+type Meta = { userAgent?: string; ip?: string; ttlMs?: number };
 type Row = { id: string; subjectId: string; familyId: string; expiresAt: Date; replacedAt: Date | null; revokedAt: Date | null };
 
 async function insert(tx: Tx, kind: SessionKind, subjectId: string, familyId: string, meta: Meta): Promise<IssuedSession> {
   const token = newOpaqueToken();
-  const expiresAt = new Date(Date.now() + ttl(kind));
+  const expiresAt = new Date(Date.now() + (meta.ttlMs ?? SHOP_REFRESH_TTL_MS));
   const data = { id: newId(), familyId, tokenHash: sha256(token), expiresAt, userAgent: meta.userAgent?.slice(0, 200), ip: meta.ip };
   if (kind === "shop") await tx.authSession.create({ data: { ...data, userId: subjectId } });
   else await tx.platformSession.create({ data: { ...data, platformUserId: subjectId } });

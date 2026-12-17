@@ -81,6 +81,10 @@ src/ui/CommandPalette.tsx
 src/hardware/            printing.ts  escpos.ts (encoder)  raster.ts (canvas → 1-bit bitmap, GS v 0)  tspl.ts  capabilities.ts
 ```
 
+### POS devices (added 16 Dec 2026)
+
+`/:shop/admin/devices`, for everybody with `pos.view`; linked from the till, the user menu and Settings → Printers. Kept in this browser only (`src/hardware/device.ts`): counter, receipt printer (print window, USB, serial/COM, Bluetooth LE, RawBT on Android POS), paper, copies, automatic printing, cutter, cash drawer, scanner (one test scan sets its speed and end key), camera scanning, label printer (TSPL/ZPL). Receipts, credit notes, Z reports, gift cards and labels go through `src/merchant/print.tsx`; when a printer fails, the print window opens and a message says why.
+
 ### Printing pipeline (`src/hardware`, mostly real code; it works in the browser without a backend)
 
 ```
@@ -272,7 +276,7 @@ Old links still work: `employees` → staff, `subscription` → billing, `branch
 
 ### 10.5 Still open
 
-- Printing was not tested on a real printer (needs the hardware).
+- Printing was not tested on a real printer (needs the hardware). On 16 Dec 2026 it was checked with a simulated USB printer.
 - ~~Storefront bundle~~: done. The marketing pages (landing, sign-up, sign-in, password recovery) now load on demand, so the shared entry fell from 155 KB to 88 KB gzip. A storefront visit loads 197.6 KB gzip of JS before the page shows (entry, storefront, themes, shop data layer), measured from the production build's static import graph.
 
 ### 10.6 UI finish pass (11 Dec 2026)

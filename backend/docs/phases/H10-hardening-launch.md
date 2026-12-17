@@ -18,9 +18,10 @@
 - [ ] Ubuntu LTS; non-root sudo user; SSH keys only, root login off, non-default SSH port; `fail2ban`; unattended security upgrades; UFW allows 80, 443 and the SSH port only.
 - [ ] Docker Engine + Compose plugin. Postgres and Redis are **not published**; only Caddy publishes ports.
 - [ ] `/srv/devengine/.env` (mode 600, root-owned): staging secrets; a copy in the owner's password manager. Role passwords set through `DEVENGINE_OWNER_PASSWORD` / `DEVENGINE_APP_PASSWORD` for `infra/postgres/init/`.
+- [ ] Message services in that file (from H7): `SMS_PROVIDER` with its keys (production refuses `console`; SSL Wireless must allow the server's IP), `RESEND_API_KEY` + `MAIL_FROM` (domain verified), `FCM_SERVICE_ACCOUNT`. Send one real SMS, email and push, and tick H7's last exit criterion.
 
 ### A2. Stack
-- [ ] `infra/compose.yaml` (+ `compose.staging.yaml`): caddy, api, worker, storefront, postgres, redis, with memory limits (design §13) and health checks; internal network for Postgres and Redis.
+- [ ] `infra/compose.yaml` (+ `compose.staging.yaml`): caddy, api, worker, storefront, postgres, redis, with memory limits (design §13; the worker held 1.5 GB after year-long exports of a very busy shop, H9) and health checks; internal network for Postgres and Redis.
 - [ ] Slim the backend image (867 MB in H0, mostly Prisma's peer dependencies): e.g. a separate migrate image and a pruned runtime.
 - [ ] `infra/caddy/Caddyfile`: `api.staging.<domain>` → api; `app.staging.<domain>` → the static web build in API mode; storefront hosts; Cloudflare Origin certificate; SSL mode Full (strict); on-demand TLS for verified custom domains.
 - [ ] `infra/scripts/deploy.sh` + `migrate.sh`: pull images, run the `migrate` image target as the owner, restart api then worker then storefront.

@@ -1,0 +1,33 @@
+// Sentences of the activity log for service, kisti, accounts, quotations, campaigns and the website's growth tools.
+// {x} is the number or name from the details.
+
+export const MORE_SAID: Record<string, [string, string]> = {
+  "account.transfer": ["Moved money between accounts, {x}", "এক হিসাব থেকে আরেক হিসাবে টাকা সরিয়েছেন, {x}"], "account.income": ["Wrote down other income, {x}", "অন্য আয় লিখেছেন, {x}"],
+  "account.capital": ["Wrote down the owner's money put in, {x}", "মালিকের দেওয়া টাকা লিখেছেন, {x}"], "account.drawing": ["Wrote down money the owner took, {x}", "মালিকের তোলা টাকা লিখেছেন, {x}"],
+  "account.loan": ["Wrote down a loan, {x}", "ঋণ লিখেছেন, {x}"], "account.loan_back": ["Wrote down a loan payment, {x}", "ঋণের কিস্তি লিখেছেন, {x}"], "account.correction": ["Corrected an account's balance, {x}", "হিসাবের ব্যালান্স ঠিক করেছেন, {x}"],
+  "account.reverse": ["Reversed an account entry, {x}", "হিসাবের এন্ট্রি উল্টেছেন, {x}"], "account.close": ["Closed the account {x}", "{x} হিসাব বন্ধ করেছেন"], "account.reopen": ["Opened the account {x} again", "{x} হিসাব আবার খুলেছেন"],
+  "quotation.create": ["Made quotation {x}", "কোটেশন {x} করেছেন"], "quotation.update": ["Changed quotation {x}", "কোটেশন {x} বদলেছেন"], "quotation.sent": ["Sent quotation {x}", "কোটেশন {x} পাঠিয়েছেন"],
+  "quotation.accepted": ["Quotation {x} was accepted", "কোটেশন {x} গৃহীত হয়েছে"], "quotation.refused": ["Quotation {x} was refused", "কোটেশন {x} নেওয়া হয়নি"], "quotation.draft": ["Made quotation {x} a draft again", "কোটেশন {x} আবার খসড়া করেছেন"],
+  "quotation.converted": ["Made a sale from quotation {x}", "কোটেশন {x} থেকে বিক্রি করেছেন"], "quotation.product": ["Added a product from quotation {x}", "কোটেশন {x} থেকে পণ্য যোগ করেছেন"],
+  "challan.create": ["Made delivery challan {x}", "ডেলিভারি চালান {x} করেছেন"], "challan.cancel": ["Cancelled delivery challan {x}", "ডেলিভারি চালান {x} বাতিল করেছেন"],
+  "kisti.create": ["Started kisti plan {x}", "কিস্তি {x} শুরু করেছেন"], "kisti.pay": ["Took a payment for kisti {x}", "কিস্তি {x}-এর টাকা নিয়েছেন"], "kisti.close": ["Closed kisti plan {x}", "কিস্তি {x} বন্ধ করেছেন"],
+  "kisti.change": ["Changed kisti plan {x}", "কিস্তি {x} বদলেছেন"], "kisti.photo_open": ["Opened an ID photo of a kisti plan", "কিস্তির পরিচয়পত্রের ছবি খুলেছেন"],
+  "kisti.remind_sms": ["Sent a kisti reminder, {x}", "কিস্তির রিমাইন্ডার পাঠিয়েছেন, {x}"], "kisti.remind_whatsapp": ["Sent a kisti reminder on WhatsApp, {x}", "হোয়াটসঅ্যাপে কিস্তির রিমাইন্ডার পাঠিয়েছেন, {x}"],
+  "service.create": ["Took in service job {x}", "সার্ভিসের কাজ {x} নিয়েছেন"], "service.change": ["Changed service job {x}", "সার্ভিসের কাজ {x} বদলেছেন"], "service.move": ["Moved service job {x} to its next step", "সার্ভিসের কাজ {x} পরের ধাপে নিয়েছেন"],
+  "service.advance": ["Took an advance for service job {x}", "সার্ভিসের কাজ {x}-এর অগ্রিম নিয়েছেন"], "service.part_add": ["Used a part in service job {x}", "সার্ভিসের কাজ {x}-এ পার্টস লাগিয়েছেন"],
+  "service.part_remove": ["Took a part out of service job {x}", "সার্ভিসের কাজ {x} থেকে পার্টস সরিয়েছেন"], "service.result": ["Wrote down the result of service job {x}", "সার্ভিসের কাজ {x}-এর ফল লিখেছেন"],
+  "service.deliver": ["Gave back service job {x}", "সার্ভিসের কাজ {x} ফেরত দিয়েছেন"], "service.cancel": ["Cancelled service job {x}", "সার্ভিসের কাজ {x} বাতিল করেছেন"],
+  "service.tell_sms": ["Told the customer about service job {x}", "গ্রাহককে সার্ভিসের কাজ {x}-এর খবর দিয়েছেন"], "service.tell_whatsapp": ["Told the customer about service job {x} on WhatsApp", "হোয়াটসঅ্যাপে গ্রাহককে সার্ভিসের কাজ {x}-এর খবর দিয়েছেন"],
+  "used.buy": ["Bought a used item, {x}", "পুরোনো পণ্য কিনেছেন, {x}"], "used.nid_open": ["Looked at the seller's NID of {x}", "{x}-এর বিক্রেতার এনআইডি দেখেছেন"],
+  "sale.held_take": ["Took a sale that was on hold", "ধরে রাখা বিক্রি নিয়েছেন"], "sale.held_remove": ["Removed a sale that was on hold", "ধরে রাখা বিক্রি মুছেছেন"],
+  "staff.target": ["Set a sales target or commission", "বিক্রির টার্গেট বা কমিশন ঠিক করেছেন"], "size_chart.remove": ["Removed a size chart", "সাইজ চার্ট মুছেছেন"],
+  "campaign.create": ["Made an SMS campaign", "এসএমএস ক্যাম্পেইন করেছেন"], "campaign.cancel": ["Stopped an SMS campaign", "এসএমএস ক্যাম্পেইন থামিয়েছেন"], "campaign.stop": ["Stopped an SMS campaign", "এসএমএস ক্যাম্পেইন থামিয়েছেন"],
+  "campaign.pause": ["Paused an SMS campaign", "এসএমএস ক্যাম্পেইন থামিয়ে রেখেছেন"], "campaign.resume": ["Started an SMS campaign again", "এসএমএস ক্যাম্পেইন আবার চালু করেছেন"],
+  "order.wallet_confirmed": ["Checked the bKash or Nagad payment of order {x}", "অর্ডার {x}-এর বিকাশ বা নগদ পেমেন্ট মিলিয়েছেন"], "order.wallet_refused": ["Didn't find the payment of order {x}", "অর্ডার {x}-এর পেমেন্ট পাননি"],
+  "unfinished.update": ["Changed an unfinished order", "অসমাপ্ত অর্ডার বদলেছেন"], "growth.save": ["Changed the website's order messages or tracking", "ওয়েবসাইটের অর্ডার মেসেজ বা ট্র্যাকিং বদলেছেন"],
+  "enquiry.contacted": ["Contacted somebody who wrote from the website", "ওয়েবসাইট থেকে লেখা একজনের সাথে যোগাযোগ করেছেন"], "enquiry.closed": ["Closed a message from the website", "ওয়েবসাইটের একটি বার্তা শেষ করেছেন"], "enquiry.new": ["Put a website message back to new", "ওয়েবসাইটের একটি বার্তা আবার নতুন করেছেন"],
+  "review.approved": ["Showed a buyer's review on the website", "ক্রেতার রিভিউ ওয়েবসাইটে দেখিয়েছেন"], "review.refused": ["Hid a buyer's review", "ক্রেতার রিভিউ লুকিয়েছেন"],
+  "sales_page.save": ["Changed a sales page", "সেলস পেজ বদলেছেন"], "sales_page.remove": ["Removed a sales page", "সেলস পেজ মুছেছেন"],
+  "whatsapp.connect": ["Connected the shop's WhatsApp number", "দোকানের হোয়াটসঅ্যাপ নম্বর যুক্ত করেছেন"], "whatsapp.disconnect": ["Disconnected the shop's WhatsApp number", "দোকানের হোয়াটসঅ্যাপ নম্বর বিচ্ছিন্ন করেছেন"],
+  "whatsapp.templates": ["Changed the WhatsApp templates", "হোয়াটসঅ্যাপ টেমপ্লেট বদলেছেন"], "whatsapp.verify_token": ["Looked at the WhatsApp verify token", "হোয়াটসঅ্যাপ ভেরিফাই টোকেন দেখেছেন"],
+};

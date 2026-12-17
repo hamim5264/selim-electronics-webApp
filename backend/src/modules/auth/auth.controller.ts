@@ -1,5 +1,5 @@
-import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res } from "@nestjs/common";
-import { LoginInput, OtpSendInput, PasswordResetInput, SignupInput } from "@devengine/contracts/auth";
+import { Body, Controller, Delete, Get, HttpCode, Inject, Patch, Post, Put, Req, Res } from "@nestjs/common";
+import { LoginInput, OtpSendInput, PasswordResetInput, SignupInput, UserPrefs } from "@devengine/contracts/auth";
 import type { Request, Response } from "express";
 import { SHOP_REFRESH_COOKIE, clearRefreshCookie, readCookie, setRefreshCookie } from "../../common/auth/cookies.js";
 import { Public } from "../../common/auth/public.decorator.js";
@@ -7,9 +7,10 @@ import { ZodPipe } from "../../common/validation/zod.pipe.js";
 import { ENV, cookieSecure, type Env } from "../../config/env.js";
 import { AuthService, type SignedIn } from "./auth.service.js";
 import { SHOP_REFRESH_TTL_MS } from "./sessions.js";
+import { pictureOf } from "../files/pictures.js";
 
-const COOKIE_PATH = "/api/v1/auth";
-const meta = (req: Request) => ({ userAgent: req.headers["user-agent"], ip: req.ip });
+export const COOKIE_PATH = "/api/v1/auth";
+export const meta = (req: Request) => ({ userAgent: req.headers["user-agent"], ip: req.ip });
 
 @Controller()
 export class AuthController {
@@ -22,7 +23,7 @@ export class AuthController {
   @Post("auth/otp/send")
   @HttpCode(200)
   sendOtp(@Body(new ZodPipe(OtpSendInput)) body: OtpSendInput, @Req() req: Request) {
-    return this.auth.sendOtp(body.phone, body.purpose, req.ip);
+    return this.auth.sendOtp(body.phone, body.purpose, req.ip, body.via);
   }
 
   @Public()
@@ -70,6 +71,22 @@ export class AuthController {
   @Get("me")
   me() {
     return this.auth.me();
+  }
+
+  @Patch("me/prefs")
+  prefs(@Body(new ZodPipe(UserPrefs)) body: UserPrefs) {
+    return this.auth.savePrefs(body);
+  }
+
+  /** Body: the picture itself. */
+  @Put("me/avatar")
+  setAvatar(@Req() req: Request) {
+    return this.auth.setAvatar(pictureOf(req));
+  }
+
+  @Delete("me/avatar")
+  removeAvatar() {
+    return this.auth.setAvatar(null);
   }
 
   private issue(res: Response, signed: SignedIn) {

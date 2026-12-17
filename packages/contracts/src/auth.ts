@@ -9,7 +9,7 @@ export const Password = z.string().min(8, "at least 8 characters").max(128);
 export const OtpCode = z.string().regex(/^\d{6}$/, "6 digits");
 export const OtpPurpose = z.enum(["signup", "reset"]);
 
-export const OtpSendInput = z.object({ phone: PhoneInput, purpose: OtpPurpose });
+export const OtpSendInput = z.object({ phone: PhoneInput, purpose: OtpPurpose, /** a reset code to the email of the account */ via: z.enum(["sms", "email"]).default("sms") });
 export type OtpSendInput = z.infer<typeof OtpSendInput>;
 export const OtpSendResponse = z.object({
   sent: z.literal(true),
@@ -39,11 +39,23 @@ export type LoginInput = z.infer<typeof LoginInput>;
 export const PasswordResetInput = z.object({ phone: PhoneInput, code: OtpCode, password: Password });
 export type PasswordResetInput = z.infer<typeof PasswordResetInput>;
 
+/** Personal choices that follow the person to every device (PATCH /me/prefs changes only what is sent). */
+export const UserPrefs = z.object({
+  lang: z.enum(["en", "bn"]).optional(),
+  digits: z.enum(["en", "bn"]).optional(),
+  /** ids of announcements this person closed */
+  dismissed: z.array(z.uuid()).max(200).optional(),
+});
+export type UserPrefs = z.infer<typeof UserPrefs>;
+
 export const UserView = z.object({
   id: z.string(),
   name: z.string(),
   phone: z.string(),
   email: z.string().nullable(),
+  /** public address of their photo */
+  avatar: z.string().nullable(),
+  prefs: UserPrefs,
 });
 export type UserView = z.infer<typeof UserView>;
 
@@ -54,6 +66,7 @@ export const MembershipView = z.object({
   tenantId: z.string(),
   slug: z.string(),
   name: z.string(),
+  logo: z.string().nullable(),
   status: z.string(),
   roleId: z.string(),
   isOwner: z.boolean(),
@@ -75,7 +88,7 @@ export type PlatformLoginResponse = z.infer<typeof PlatformLoginResponse>;
 export const PlatformTotpInput = z.object({ ticket: z.string().min(10), code: OtpCode });
 export type PlatformTotpInput = z.infer<typeof PlatformTotpInput>;
 
-export const PlatformUserView = z.object({ id: z.string(), email: z.string(), name: z.string(), role: z.string() });
+export const PlatformUserView = z.object({ id: z.string(), email: z.string(), name: z.string(), role: z.string(), avatar: z.string().nullable() });
 export type PlatformUserView = z.infer<typeof PlatformUserView>;
 
 export const PlatformAuthResponse = z.object({ accessToken: z.string(), expiresIn: z.number().int(), user: PlatformUserView });

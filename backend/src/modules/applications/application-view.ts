@@ -1,28 +1,17 @@
-import type { ApplicationStatus, ApplicationView } from "@devengine/contracts/applications";
+import type { ApplicationMessageView, ApplicationStatus, ApplicationView, DeliveryView, DocView } from "@devengine/contracts/applications";
+import type { Tx } from "../../db/tenant-db.js";
+import { brandShort } from "../../common/brand.js";
 
-type Row = {
-  id: string;
-  businessName: string;
-  slug: string;
-  ownerName: string;
-  phone: string;
-  email: string | null;
-  vertical: string;
-  district: string | null;
-  address: string | null;
-  requestedPlanId: string;
-  status: string;
-  details: unknown;
-  checklist: unknown;
-  message: string | null;
-  submittedAt: Date;
-  decidedAt: Date | null;
-  approvedTenantId: string | null;
-};
+/** What every view of an application needs with it. */
+export const APPLICATION_PARTS = { files: { where: { status: "ready" }, orderBy: { createdAt: "asc" } }, messages: { orderBy: { at: "asc" } } } as const;
+
+type Row = NonNullable<Awaited<ReturnType<typeof findApplication>>>;
+export const findApplication = (tx: Tx, id: string) => tx.shopApplication.findUnique({ where: { id }, include: APPLICATION_PARTS });
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
-export const applicationView = (a: Row): ApplicationView => ({
+/** With `review` it is the reviewer's view. The applicant hears from "DevEngine", not from a person by name. */
+export const applicationView = (a: Row, review?: { decidedBy: string | null; sent: DeliveryView[] }): ApplicationView => ({
   id: a.id,
   businessName: a.businessName,
   slug: a.slug,
@@ -35,9 +24,12 @@ export const applicationView = (a: Row): ApplicationView => ({
   requestedPlanId: a.requestedPlanId,
   status: a.status as ApplicationStatus,
   details: obj(a.details),
-  checklist: obj(a.checklist),
+  checklist: review ? obj(a.checklist) : {},
   message: a.message,
   submittedAt: a.submittedAt.toISOString(),
   decidedAt: a.decidedAt?.toISOString() ?? null,
   approvedTenantId: a.approvedTenantId,
+  docs: a.files.map((f) => ({ id: f.id, kind: f.kind as DocView["kind"], mime: f.mime, size: f.size, at: f.createdAt.toISOString() })),
+  thread: a.messages.map((m) => ({ id: m.id, side: m.side as ApplicationMessageView["side"], author: m.side === "staff" && !review ? brandShort() : m.authorName, body: m.body, at: m.at.toISOString() })),
+  ...(review ? { review } : {}),
 });

@@ -22,7 +22,9 @@
     "db:reset": "npm run db:reset -w @devengine/backend",
     "db:studio": "npm run db:studio -w @devengine/backend",
     "db:check-rls": "npm run db:check-rls -w @devengine/backend",
-    "admin:create": "npm run admin:create -w @devengine/backend --"
+    "admin:create": "npm run admin:create -w @devengine/backend --",
+    "billing:skip": "npm run billing:skip -w @devengine/backend --",
+    "db:deploy": "npm run db:deploy -w @devengine/backend"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

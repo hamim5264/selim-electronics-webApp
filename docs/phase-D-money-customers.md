@@ -167,7 +167,8 @@ output: per-line discount allocations + list of applied promos (shown on receipt
   - `not_registered`: no VAT on receipts; the turnover monitor still runs.
   - `turnover_tax`: 4% turnover tax report; receipts without a VAT line.
   - `vat_registered`: full Mushak 6.3 receipts and registers.
-- **Mushak 6.3 receipt** fields (to be verified against the NBR rules before go-live):
+- **Rules checked in the law on 16 Dec 2026** live in `packages/core/src/vat.ts`, with their sections; sources are in `backend/docs/phases/H9-reports-vat.md`.
+- **Mushak 6.3 receipt** fields (a VAT professional still has to approve the layout):
   - seller name, address and BIN;
   - invoice number and date **and time**;
   - buyer name, address and BIN (prompted when the total exceeds the threshold setting, default ৳25,000, unverified);
@@ -178,7 +179,7 @@ output: per-line discount allocations + list of applied promos (shown on receipt
   - 6.2 from sales;
   - 6.2.1 combines both, day by day, with the stock balance.
 - **6.10:** every sale or purchase invoice above ৳2,00,000 in the month.
-- **9.1 summary:** output VAT − input VAT (eligible only when the supplier BIN is present and payments > ৳1 lakh went through a bank channel), adjustments, net payable, and a due date reminder (15th of the next month).
+- **9.1 summary:** output VAT − input VAT (only with the supplier's BIN and Mushak-6.3, only for goods sold at 15%, and above ৳1 lakh only when paid through a bank or mobile banking), adjustments, net payable, and a due date reminder (15th of the next month, or the next working day).
 - **Credit note (6.7)** is generated on a return; **debit note (6.8)** on a price increase after the sale. Both link to the original invoice.
 - **Turnover monitor:** the rolling 12-month turnover is shown with markers at ৳30 lakh and ৳50 lakh. At 90% of a threshold, Home shows a warning.
 
@@ -255,7 +256,7 @@ create table vat_settings (tenant_id uuid pk, status text, bin text, circle text
 
 ## 9. Open questions and risks
 
-- **Mushak forms:** exact form layouts and numbering (6.7/6.8) and the buyer-info threshold are **unverified**. They need an accountant or NBR rules review before go-live.
+- **Mushak forms:** exact form layouts and numbering (6.3, 6.5, 6.7, 6.8) need a VAT professional's approval before go-live: samples and questions are in [vat-review](vat-review/README.md).
 - **SMS rules:** BTRC rules on promotional SMS hours and masking registration. Treat reminders as transactional.
 - **Points tax:** the tax treatment of loyalty points and gift cards needs accountant advice.
 

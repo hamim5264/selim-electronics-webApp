@@ -1,3 +1,4 @@
+import { jobFailed } from "./failed.js";
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
@@ -50,7 +51,7 @@ export class SystemJobs implements OnModuleInit, OnModuleDestroy {
       },
       { connection: this.connection.duplicate(), concurrency: 1 },
     );
-    this.worker.on("failed", (job, err) => this.log.error({ err, job: job?.name }, "job failed"));
+    this.worker.on("failed", (job, err) => jobFailed(this.log, job, err));
     await this.queue.upsertJobScheduler("heartbeat", { every: 60_000 }, { name: "heartbeat" });
     await this.queue.upsertJobScheduler("idempotency-purge", { pattern: "30 3 * * *", tz: "Asia/Dhaka" }, { name: "idempotency-purge" });
     this.log.log("system queue ready (heartbeat every 60 s, idempotency purge nightly)");

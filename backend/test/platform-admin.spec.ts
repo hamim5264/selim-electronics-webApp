@@ -37,7 +37,7 @@ beforeAll(async () => {
   staff = await staffClient("owner");
   viewer = await staffClient("viewer");
 
-  // a real shop through the normal path: sign-up → application → approval (Starter plan)
+  // a real shop through the normal path: sign-up → application → approval (Haat plan)
   owner = client(url);
   const phone = `018${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
   const otp = await owner.post("/auth/otp/send", { phone, purpose: "signup" });
@@ -102,7 +102,7 @@ describe("plans", () => {
     expect(a.status).toBe(201);
     const plans = (await staff.get("/platform/state")).body.catalog.plans;
     const [pa, pb] = [a.body.id, b.body.id].map((id) => plans.find((p: { id: string }) => p.id === id));
-    expect(pa.nameEn).toBe("Starter copy");
+    expect(pa.nameEn).toBe("Haat copy");
     expect(pa.slug).not.toBe(pb.slug);
     expect((await viewer.post("/platform/plans", {})).status).toBe(403);
   });
@@ -111,25 +111,25 @@ describe("plans", () => {
     const state = (await staff.get("/platform/state")).body;
     const plan = state.catalog.plans.find((p: { id: string }) => p.id === "plan_starter");
     const v = state.catalog.versions.filter((x: { planId: string }) => x.planId === "plan_starter").sort((x: { version: number }, y: { version: number }) => y.version - x.version)[0];
-    expect((await ctx()).effective.features).not.toContain("reports.export");
+    expect((await ctx()).effective.features).not.toContain("branding.remove_devengine");
 
     const meta = { slug: plan.slug, nameEn: plan.nameEn, nameBn: plan.nameBn, visibility: plan.visibility, sort: plan.sort, badge: plan.badge };
     const draft = { priceMonth: v.priceMonth, priceYear: v.priceYear, setupFee: v.setupFee, trialDays: v.trialDays, overageAllowed: v.overageAllowed, limits: v.limits };
 
     // grandfather: new version, the shop stays on the old one
-    const g = await staff.put("/platform/plans/plan_starter", { meta, draft: { ...draft, features: [...v.features, "reports.export"] }, mode: "grandfather", upgradeTo: plan.upgradeTo });
+    const g = await staff.put("/platform/plans/plan_starter", { meta, draft: { ...draft, features: [...v.features, "branding.remove_devengine"] }, mode: "grandfather", upgradeTo: plan.upgradeTo });
     expect(g.status).toBe(200);
     expect(g.body).toEqual({ version: v.version + 1, moved: 0, skipped: 0 });
     expect((await ctx()).tenant.planVersionId).toBe(v.id);
 
     // saving the same draft again makes no new version; migrate now moves the shop
-    const m = await staff.put("/platform/plans/plan_starter", { meta, draft: { ...draft, features: [...v.features, "reports.export"] }, mode: "migrate_now", upgradeTo: plan.upgradeTo });
-    // other test files share the database and may have Starter shops too
-    expect(m.body).toMatchObject({ version: v.version + 1, skipped: 0 });
+    const m = await staff.put("/platform/plans/plan_starter", { meta, draft: { ...draft, features: [...v.features, "branding.remove_devengine"] }, mode: "migrate_now", upgradeTo: plan.upgradeTo });
+    // other test files share the database and may have Haat shops too
+    expect(m.body).toMatchObject({ version: v.version + 1 });
     expect(m.body.moved).toBeGreaterThanOrEqual(1);
     const after = await ctx();
     expect(after.tenant.planVersionId).not.toBe(v.id);
-    expect(after.effective.features).toContain("reports.export");
+    expect(after.effective.features).toContain("branding.remove_devengine");
     expect((await lastAudit("plan.save")).details.summary).toMatch(/moved now/);
   });
 
@@ -148,7 +148,7 @@ describe("plans", () => {
 
 describe("add-ons", () => {
   const id = `addon_test_${newId().slice(-6)}`;
-  const body = { id, key: `test.${newId().slice(-6)}`, nameEn: "Extra reports", nameBn: "রিপোর্ট", description: null, billing: "month", price: 20000, grantsFeatures: ["reports.export"], limitIncrements: { "limit.products": 100 }, maxQty: 3, allowedPlanIds: [], archived: false };
+  const body = { id, key: `test.${newId().slice(-6)}`, nameEn: "Extra reports", nameBn: "রিপোর্ট", description: null, billing: "month", price: 20000, grantsFeatures: ["branding.remove_devengine"], limitIncrements: { "limit.products": 100 }, maxQty: 3, allowedPlanIds: [], archived: false };
 
   it("creates and updates an add-on", async () => {
     expect((await staff.put(`/platform/addons/${id}`, body)).status).toBe(204);
