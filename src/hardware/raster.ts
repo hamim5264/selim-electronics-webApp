@@ -38,24 +38,3 @@ export function rgbaToGrey(rgba: ArrayLike<number>, width: number, height: numbe
   }
   return g;
 }
-
-/** Draw lines of text (any script the browser can render, Bangla included) onto a canvas at the printer's dot width. */
-export function textToBitmap(lines: { text: string; bold?: boolean; size?: number; align?: "left" | "center" | "right" }[], dots: number, font = "'Noto Sans Bengali', 'Inter', sans-serif"): Bitmap {
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d")!;
-  const lh = (s = 22) => Math.round(s * 1.35);
-  const height = lines.reduce((h, l) => h + lh(l.size), 8);
-  canvas.width = dots; canvas.height = height;
-  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, dots, height);
-  ctx.fillStyle = "#000"; ctx.textBaseline = "top";
-  let y = 4;
-  for (const l of lines) {
-    const size = l.size ?? 22;
-    ctx.font = `${l.bold ? 700 : 400} ${size}px ${font}`;
-    ctx.textAlign = l.align ?? "left";
-    ctx.fillText(l.text, l.align === "center" ? dots / 2 : l.align === "right" ? dots - 2 : 2, y);
-    y += lh(size);
-  }
-  const img = ctx.getImageData(0, 0, dots, height);
-  return toBitmap(rgbaToGrey(img.data, dots, height), dots, height);
-}

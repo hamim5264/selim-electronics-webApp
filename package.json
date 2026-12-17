@@ -5,7 +5,8 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "backend"
+    "backend",
+    "storefront"
   ],
   "scripts": {
     "dev": "vite",
@@ -14,8 +15,11 @@
     "format": "oxfmt",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p .",
-    "dev:connected": "PORT=8444 VITE_API_MODULES=auth,platform vite --bypass-lock",
+    "dev:connected": "PORT=8444 VITE_API_MODULES=auth,platform,catalogue,sales vite --bypass-lock",
     "dev:api": "npm run dev -w @devengine/backend",
+    "dev:store": "npm run dev -w @devengine/storefront",
+    "build:store": "npm run build -w @devengine/storefront",
+    "typecheck:store": "npm run typecheck -w @devengine/storefront",
     "dev:worker": "npm run dev:worker -w @devengine/backend",
     "test:api": "npm test -w @devengine/backend",
     "typecheck:api": "npm run typecheck -w @devengine/backend",
@@ -26,12 +30,16 @@
     "db:reset": "npm run db:reset -w @devengine/backend",
     "db:studio": "npm run db:studio -w @devengine/backend",
     "db:check-rls": "npm run db:check-rls -w @devengine/backend",
-    "admin:create": "npm run admin:create -w @devengine/backend --"
+    "admin:create": "npm run admin:create -w @devengine/backend --",
+    "billing:skip": "npm run billing:skip -w @devengine/backend --"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
     "@fontsource/noto-sans-bengali": "^5.3.1",
+    "@zxing/library": "0.23.0",
+    "dexie": "^4.4.7",
+    "fflate": "0.8.4",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
     "react": "^19.0.0",
@@ -43,6 +51,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.0.0",
+    "fake-indexeddb": "^6.2.9",
     "oxfmt": "^0.2.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0",

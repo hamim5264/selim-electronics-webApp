@@ -1,4 +1,5 @@
 // Billing reports (pure): each returns a ReportTable that export.ts turns into CSV or PDF.
+import type { InvoiceView, PaymentView } from "@devengine/contracts/billing";
 import type { MockDb, PlatformInvoice, PlatformPayment } from "../data/types";
 import { tk, type InvoiceDoc, type ReportTable } from "./export";
 import { tenantMrr } from "./logic";
@@ -37,11 +38,17 @@ type Db = Pick<MockDb, "tenants" | "plans" | "planVersions" | "addons" | "platfo
 const shopName = (db: Db, id: string) => db.tenants.find(t => t.id === id)?.name ?? id;
 const sum = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((s, x) => s + f(x), 0);
 const BILLED = (i: PlatformInvoice) => i.status !== "draft" && i.status !== "void";
-const METHOD: Record<PlatformPayment["method"], string> = { bkash: "bKash", nagad: "Nagad", sslcommerz: "Card (SSLCommerz)", bank: "Bank transfer", cash: "Cash", credit: "Account credit" };
+export const METHOD: Record<PlatformPayment["method"], string> = { bkash: "bKash", nagad: "Nagad", rocket: "Rocket", card: "Card", sslcommerz: "Card (SSLCommerz)", bank: "Bank transfer", cash: "Cash", credit: "Account credit" };
+
+/** Day an invoice counts for: when it was issued (the prototype keeps only the start of its period). */
+const issued = (i: PlatformInvoice) => i.issuedAt ?? i.periodStart;
+/** Money that came in. Credit a shop used was counted on the day it was paid in. */
+export const cashIn = (p: PlatformPayment) => p.status === "succeeded" && p.method !== "credit";
+export const cashBack = (p: PlatformPayment) => p.status === "refunded" && p.method !== "credit";
 
 /** Months (first-of-month) covered by a period; "all" starts at the earliest invoice or payment. */
 function monthsOf(db: Db, p: Period, now: Date): Date[] {
-  const first = p.from ?? [...db.platform.invoices.map(i => i.periodStart), ...db.platform.payments.map(x => x.at)].map(s => new Date(s)).reduce((a, b) => (b < a ? b : a), now);
+  const first = p.from ?? [...db.platform.invoices.map(issued), ...db.platform.payments.map(x => x.at)].map(s => new Date(s)).reduce((a, b) => (b < a ? b : a), now);
   const out: Date[] = [];
   for (let d = new Date(first.getFullYear(), first.getMonth(), 1); d < p.to && out.length < 120; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) out.push(d);
   return out;
@@ -52,7 +59,7 @@ export function revenueReport(db: Db, p: Period, now: Date): ReportTable {
   const months = monthsOf(db, p, now);
   const rows = months.map(m => {
     const mp: Period = { ...p, from: m, to: new Date(Math.min(new Date(m.getFullYear(), m.getMonth() + 1, 1).getTime(), p.to.getTime())) };
-    const inv = db.platform.invoices.filter(i => BILLED(i) && inPeriod(i.periodStart, mp));
+    const inv = db.platform.invoices.filter(i => BILLED(i) && inPeriod(issued(i), mp));
     const pay = db.platform.payments.filter(x => inPeriod(x.at, mp));
     return [
       m.toLocaleString("en-GB", { month: "short", year: "numeric" }),
@@ -61,8 +68,8 @@ export function revenueReport(db: Db, p: Period, now: Date): ReportTable {
       sum(inv, i => i.discount),
       sum(inv, i => i.vat),
       sum(inv, i => i.total),
-      sum(pay.filter(x => x.status === "succeeded"), x => x.amount),
-      sum(pay.filter(x => x.status === "refunded"), x => x.amount),
+      sum(pay.filter(cashIn), x => x.amount),
+      sum(pay.filter(cashBack), x => -x.amount),
     ];
   });
   const col = (j: number) => sum(rows, r => r[j] as number);
@@ -76,20 +83,20 @@ export function revenueReport(db: Db, p: Period, now: Date): ReportTable {
     columns: [{ header: "Month" }, { header: "Invoices", align: "right" }, { header: "Subtotal", money: true }, { header: "Discounts", money: true }, { header: "VAT", money: true }, { header: "Invoiced", money: true }, { header: "Collected", money: true }, { header: "Refunded", money: true }],
     rows,
     totals: ["Total", col(1), col(2), col(3), col(4), col(5), col(6), col(7)],
-    note: "Invoiced counts every issued invoice by billing-period start (void and draft excluded). Collected counts successful payments by payment date.",
+    note: "Invoiced counts every invoice by the day it was issued (voided ones left out). Collected and refunded count by payment date; credit that shops used counted when it was paid in.",
   };
 }
 
 // 2 ── invoice register ──────────────────────────────────────────────────────────
-export function invoiceRegister(db: Db, p: Period, invoices = db.platform.invoices.filter(i => inPeriod(i.periodStart, p))): ReportTable {
-  const list = [...invoices].sort((a, b) => a.periodStart.localeCompare(b.periodStart) || a.number.localeCompare(b.number));
+export function invoiceRegister(db: Db, p: Period, invoices = db.platform.invoices.filter(i => inPeriod(issued(i), p))): ReportTable {
+  const list = [...invoices].sort((a, b) => issued(a).localeCompare(issued(b)) || a.number.localeCompare(b.number));
   const billed = list.filter(BILLED);
   return {
     title: "Invoice register",
     subtitle: p.label,
     summary: [["Invoices", String(list.length)], ["Billed total", tk(sum(billed, i => i.total), 0)], ["Paid", String(list.filter(i => i.status === "paid").length)], ["Open", String(list.filter(i => i.status === "open").length)]],
-    columns: [{ header: "Invoice" }, { header: "Shop" }, { header: "Period start" }, { header: "Due" }, { header: "Subtotal", money: true }, { header: "Discount", money: true }, { header: "VAT", money: true }, { header: "Total", money: true }, { header: "Status" }, { header: "Paid on" }],
-    rows: list.map(i => [i.number, shopName(db, i.tenantId), iso(i.periodStart), iso(i.dueAt), i.subtotal, i.discount, i.vat, i.total, i.status, iso(i.paidAt)]),
+    columns: [{ header: "Invoice" }, { header: "Shop" }, { header: "Issued" }, { header: "Due" }, { header: "Subtotal", money: true }, { header: "Discount", money: true }, { header: "VAT", money: true }, { header: "Total", money: true }, { header: "Status" }, { header: "Paid on" }],
+    rows: list.map(i => [i.number, shopName(db, i.tenantId), iso(issued(i)), iso(i.dueAt), i.subtotal, i.discount, i.vat, i.total, i.status, iso(i.paidAt)]),
     totals: ["Total (billed)", `${billed.length} invoices`, "", "", sum(billed, i => i.subtotal), sum(billed, i => i.discount), sum(billed, i => i.vat), sum(billed, i => i.total), "", ""],
   };
 }
@@ -97,15 +104,15 @@ export function invoiceRegister(db: Db, p: Period, invoices = db.platform.invoic
 // 3 ── payments / collections ────────────────────────────────────────────────────
 export function paymentsReport(db: Db, p: Period, payments = db.platform.payments.filter(x => inPeriod(x.at, p))): ReportTable {
   const list = [...payments].sort((a, b) => a.at.localeCompare(b.at));
-  const ok = list.filter(x => x.status === "succeeded");
+  const ok = list.filter(cashIn);
   const byMethod = Object.entries(ok.reduce<Record<string, number>>((a, x) => ({ ...a, [METHOD[x.method]]: (a[METHOD[x.method]] ?? 0) + x.amount }), {})).sort((a, b) => b[1] - a[1]);
   return {
     title: "Payments & collections",
     subtitle: p.label,
     summary: [["Collected", tk(sum(ok, x => x.amount), 0)], ["Payments", String(ok.length)], ["Failed", String(list.filter(x => x.status === "failed").length)], ["Top method", byMethod[0] ? byMethod[0][0] : "-"]],
     columns: [{ header: "Date" }, { header: "Shop" }, { header: "Method" }, { header: "Reference" }, { header: "Invoice" }, { header: "Status" }, { header: "Amount", money: true }],
-    rows: list.map(x => [iso(x.at), shopName(db, x.tenantId), METHOD[x.method], x.ref, db.platform.invoices.find(i => i.id === x.invoiceId)?.number ?? (x.invoiceId ? x.invoiceId : "Credit"), x.status, x.amount]),
-    totals: ["Total succeeded", "", "", "", "", `${ok.length}`, sum(ok, x => x.amount)],
+    rows: list.map(x => [iso(x.at), shopName(db, x.tenantId), METHOD[x.method], x.ref, db.platform.invoices.find(i => i.id === x.invoiceId)?.number ?? (x.invoiceId ? x.invoiceId : "Credit"), x.method === "credit" ? "from credit" : x.status, x.amount]),
+    totals: ["Total received", "", "", "", "", `${ok.length}`, sum(ok, x => x.amount)],
     note: byMethod.length ? `By method: ${byMethod.map(([k, v]) => `${k} ${tk(v, 0)}`).join(" · ")}` : undefined,
   };
 }
@@ -145,8 +152,8 @@ export function agingReport(db: Db, now: Date): ReportTable {
 // 5 ── VAT (Mushak) ──────────────────────────────────────────────────────────────
 export function vatReport(db: Db, p: Period): ReportTable {
   const tax = db.platform.settings.tax;
-  const list = db.platform.invoices.filter(i => i.status === "paid" && inPeriod(i.paidAt ?? i.periodStart, p)).sort((a, b) => (a.paidAt ?? "").localeCompare(b.paidAt ?? ""));
-  const refunded = db.platform.invoices.filter(i => i.status === "refunded" && inPeriod(i.paidAt ?? i.periodStart, p));
+  const list = db.platform.invoices.filter(i => (i.status === "paid" || (i.status === "refunded" && !!i.closedAt)) && inPeriod(i.paidAt ?? i.periodStart, p)).sort((a, b) => (a.paidAt ?? "").localeCompare(b.paidAt ?? ""));
+  const refunded = db.platform.invoices.filter(i => i.status === "refunded" && inPeriod(i.closedAt ?? i.paidAt ?? i.periodStart, p));
   const taxable = (i: PlatformInvoice) => i.subtotal - i.discount;
   return {
     title: "VAT report (Mushak)",
@@ -200,6 +207,16 @@ export function buildReport(id: ReportId, db: Db, p: Period, now: Date): ReportT
   }
 }
 
+/** The same document for the shop itself, from GET /t/:slug/billing. */
+export const invoiceViewDoc = (i: InvoiceView, payments: PaymentView[]): InvoiceDoc => ({
+  number: i.number, status: i.status,
+  issuedTo: { name: i.billedTo.name, owner: i.billedTo.owner, phone: i.billedTo.phone, address: i.billedTo.district ? `${i.billedTo.district}, Bangladesh` : undefined },
+  issuer: { ...i.issuer, address: i.issuer.address || "Bangladesh" },
+  period: `${day(new Date(i.periodStart))} – ${day(new Date(i.periodEnd))}`, issued: day(new Date(i.issuedAt)), due: day(new Date(i.dueAt)), paid: i.paidAt ? day(new Date(i.paidAt)) : null,
+  lines: i.lines, subtotal: i.subtotal, discount: i.discount, couponCode: i.couponCode ?? undefined, vatPct: i.vatPct, vat: i.vat, total: i.total,
+  payments: payments.map(p => ({ date: day(new Date(p.at)), method: METHOD[p.method], ref: p.ref, amount: p.amount })),
+});
+
 // ── single invoice → printable document ─────────────────────────────────────────
 export function invoiceDoc(db: Db, inv: PlatformInvoice): InvoiceDoc {
   const t = db.tenants.find(x => x.id === inv.tenantId);
@@ -207,14 +224,14 @@ export function invoiceDoc(db: Db, inv: PlatformInvoice): InvoiceDoc {
   return {
     number: inv.number,
     status: inv.status,
-    issuedTo: { name: t?.name ?? inv.tenantId, owner: t?.ownerName, phone: t?.ownerPhone, address: t ? `${t.branches[0]?.nameEn ? `${t.branches[0].nameEn}, ` : ""}${t.district}, Bangladesh` : undefined },
-    issuer: { name: g.name, bin: db.platform.settings.tax.bin, address: "Dhaka, Bangladesh", email: g.supportEmail },
+    issuedTo: inv.billedTo ? { name: inv.billedTo.name || (t?.slug ?? ""), owner: inv.billedTo.owner, phone: inv.billedTo.phone, address: inv.billedTo.district ? `${inv.billedTo.district}, Bangladesh` : undefined } : { name: t?.name ?? inv.tenantId, owner: t?.ownerName, phone: t?.ownerPhone, address: t ? `${t.branches[0]?.nameEn ? `${t.branches[0].nameEn}, ` : ""}${t.district}, Bangladesh` : undefined },
+    issuer: inv.issuer ? { ...inv.issuer, address: inv.issuer.address || "Bangladesh" } : { name: g.name, bin: db.platform.settings.tax.bin, address: "Dhaka, Bangladesh", email: g.supportEmail },
     period: `${day(new Date(inv.periodStart))} – ${day(new Date(inv.periodEnd))}`,
-    issued: day(new Date(inv.periodStart)),
+    issued: day(new Date(issued(inv))),
     due: day(new Date(inv.dueAt)),
     paid: inv.paidAt ? day(new Date(inv.paidAt)) : null,
     lines: inv.lines,
-    subtotal: inv.subtotal, discount: inv.discount, couponCode: inv.couponCode, vatPct: db.platform.settings.tax.vatPct, vat: inv.vat, total: inv.total,
+    subtotal: inv.subtotal, discount: inv.discount, couponCode: inv.couponCode, vatPct: inv.vatPct ?? db.platform.settings.tax.vatPct, vat: inv.vat, total: inv.total,
     payments: db.platform.payments.filter(p => p.invoiceId === inv.id && p.status !== "failed").map(p => ({ date: day(new Date(p.at)), method: METHOD[p.method], ref: p.ref, amount: p.amount })),
   };
 }

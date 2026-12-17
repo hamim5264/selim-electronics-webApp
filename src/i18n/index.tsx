@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import en, { type MessageKey } from "./en";
 import bn from "./bn";
 import { formatDate, formatMoney, formatMoneyShort, formatNumber, type DigitStyle, type Lang } from "./format";
+import { say, useBrand } from "../brand";
 
 export * from "./format";
 export type { MessageKey } from "./en";
@@ -70,6 +71,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const { name } = useBrand();
   const value = useMemo<Ctx>(() => {
     const dict = settings.lang === "bn" ? bn : {};
     const t = (key: MessageKey, vars?: Vars) => {
@@ -81,6 +83,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
         }
         s = en[key] ?? key;
       }
+      s = say(s);
       if (vars) for (const [k, v] of Object.entries(vars)) s = s.replace(`{${k}}`, String(v));
       return s;
     };
@@ -90,7 +93,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
       setSettings,
       t,
       tr: (en, bnText, vars) => {
-        let s = settings.lang === "bn" ? bnText : en;
+        let s = say(settings.lang === "bn" ? bnText : en);
         if (vars) for (const [k, v] of Object.entries(vars)) s = s.replace(`{${k}}`, String(v));
         return s;
       },
@@ -100,7 +103,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
       num: (n, decimals) => formatNumber(n, { digits: d, decimals }),
       date: (iso, time) => formatDate(iso, { digits: d, time }),
     };
-  }, [settings, setSettings]);
+  }, [settings, setSettings, name]); // eslint-disable-line react-hooks/exhaustive-deps -- `name`: the texts say it
 
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 }

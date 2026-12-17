@@ -9,6 +9,7 @@ import Icon from "../../ui/Icon";
 import { Dialog } from "../../ui/Sheet";
 import { activeSession, endSupportSession, respondSupportAccess } from "../../workspace/actions";
 import { announcementMatches } from "../../workspace/logic";
+import { say } from "../../brand";
 
 const DISMISS_KEY = "devengine_dismissed_announcements";
 const readDismissed = (): string[] => { try { return JSON.parse(localStorage.getItem(DISMISS_KEY) || "[]") as string[]; } catch { return []; } };
@@ -25,7 +26,7 @@ export default function PlatformBanners() {
 
   const session = activeSession(db, tenant.id);
   const request = db.platform.sessions.find(s => s.tenantId === tenant.id && s.status === "requested");
-  const staff = (id: string) => db.platform.members.find(m => m.id === id)?.name ?? "DevEngine";
+  const staff = (id: string) => db.platform.members.find(m => m.id === id)?.name ?? say("DevEngine");
   const now = mockNow();
   const left = session?.endsAt ? Math.max(0, (new Date(session.endsAt).getTime() - now.getTime()) / 1000) : 0;
   const leftLabel = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`;

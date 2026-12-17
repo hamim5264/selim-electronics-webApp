@@ -1,5 +1,7 @@
 // Phase D money (docs/phase-D §5.3–5.4): gift cards and store credit, loyalty points, register sessions
 // (cash drawer) and expenses. Pure transactions over the shop db, like core.ts and ledger.ts.
+import { CASH_REASONS, DENOMINATIONS, denomTotal, summarizeSession, type SessionSummary } from "@devengine/core/cash";
+import { GIFT_CARD_MAX, GIFT_CARD_MIN, cardCode, cardKey, cardProblem, pointsFor, pointsToEarn as earn, pointsValue } from "@devengine/core/rewards";
 import { audit, fail, nextNo, sum, uid, type Ctx } from "./base";
 import type {
   CashMoveReason, CashMovement, Denoms, Expense, ExpenseCategory, GiftCard, GiftCardTxn, LoyaltyTxn, PayMethod, RegisterSession, Sale, ShopDb,
@@ -16,32 +18,20 @@ export function postCard(d: ShopDb, t: Omit<GiftCardTxn, "id">): GiftCardTxn {
   d.giftCards = d.giftCards.map(g => (g.id === t.cardId ? { ...g, balance: g.balance + t.amount } : g));
   return txn;
 }
-const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export function newCardCode(prefix: "GC" | "SC", taken: Set<string>): string {
   for (;;) {
-    const part = () => Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("");
-    const code = `${prefix}-${part()}-${part()}`;
+    const code = cardCode(prefix, n => Math.floor(Math.random() * n));
     if (!taken.has(code)) return code;
   }
 }
-export const findCard = (db: Pick<ShopDb, "giftCards">, code: string) => {
-  const c = code.trim().toUpperCase().replace(/\s+/g, "");
-  return db.giftCards.find(g => g.code.replace(/-/g, "") === c.replace(/-/g, ""));
-};
-/** Why a card can't pay right now (null = it can). */
-export function cardProblem(g: GiftCard | undefined, now: Date): string | null {
-  if (!g) return "No card with this code";
-  if (g.status === "void") return "This card was cancelled";
-  if (g.expiresAt && new Date(g.expiresAt).getTime() <= now.getTime()) return "This card has expired";
-  if (g.balance <= 0) return "Nothing left on this card";
-  return null;
-}
+export const findCard = (db: Pick<ShopDb, "giftCards">, code: string) => db.giftCards.find(g => cardKey(g.code) === cardKey(code));
+export { cardProblem, pointsFor, pointsValue };
 
 export type IssueCardInput = { amount: number; customerId?: string | null; expiresAt?: string | null; method: PayMethod; trxId?: string; branchId: string; sessionId?: string | null; note?: string };
 /** Selling a gift card is not revenue: the money is a liability until the card is spent. */
 export function issueGiftCardTx(db: ShopDb, input: IssueCardInput, ctx: Ctx): { db: ShopDb; card: GiftCard } {
-  if (!(input.amount >= 10000)) fail("invalid", "A gift card is at least ৳100");
-  if (input.amount > 10000000) fail("invalid", "A gift card can't be more than ৳1,00,000");
+  if (!(input.amount >= GIFT_CARD_MIN)) fail("invalid", "A gift card is at least ৳100");
+  if (input.amount > GIFT_CARD_MAX) fail("invalid", "A gift card can't be more than ৳1,00,000");
   if (input.customerId && !db.customers.some(c => c.id === input.customerId)) fail("not_found", "Customer not found");
   if (input.expiresAt && new Date(input.expiresAt).getTime() <= ctx.now.getTime()) fail("invalid", "The expiry date is in the past");
   if (input.method !== "cash" && !input.trxId?.trim()) fail("trx", "Enter the payment reference");
@@ -63,6 +53,17 @@ export function addStoreCredit(d: ShopDb, customerId: string, amount: number, re
   postCard(d, { cardId: card.id, kind: "refund", amount: Math.round(amount), saleId: ref.saleId ?? null, returnId: ref.returnId ?? null, branchId: ref.branchId ?? null, at: iso(ctx.now), by: ctx.by });
   return d.giftCards.find(g => g.id === card!.id)!;
 }
+export function topUpGiftCardTx(db: ShopDb, id: string, input: Omit<IssueCardInput, "customerId" | "expiresAt">, ctx: Ctx): { db: ShopDb; card: GiftCard } {
+  const g = db.giftCards.find(x => x.id === id) ?? fail("not_found", "Card not found");
+  const why = cardProblem({ ...g, balance: 1 }, ctx.now);
+  if (why) fail("state", why);
+  if (input.amount < GIFT_CARD_MIN || g.balance + input.amount > GIFT_CARD_MAX) fail("invalid", "Add ৳100 or more, up to ৳1,00,000 on the card");
+  if (input.method !== "cash" && !input.trxId?.trim()) fail("trx", "Enter the payment reference");
+  const d = { ...db };
+  postCard(d, { cardId: id, kind: "topup", amount: input.amount, method: input.method, trxId: input.trxId?.trim() || undefined, branchId: input.branchId, sessionId: input.sessionId ?? null, at: iso(ctx.now), by: ctx.by });
+  audit(d, ctx, "gift_card.topup", g.code, { detail: `৳${(input.amount / 100).toFixed(2)} · ${input.method}` });
+  return { db: d, card: d.giftCards.find(x => x.id === id)! };
+}
 export function voidGiftCardTx(db: ShopDb, id: string, reason: string, ctx: Ctx): ShopDb {
   const g = db.giftCards.find(x => x.id === id) ?? fail("not_found", "Card not found");
   if (g.status === "void") fail("state", "Already cancelled");
@@ -74,8 +75,8 @@ export function voidGiftCardTx(db: ShopDb, id: string, reason: string, ctx: Ctx)
   return d;
 }
 /** Outstanding balance on active, unexpired cards: money the shop owes in goods. */
-export const giftCardLiability = (db: Pick<ShopDb, "giftCards">, now: Date) =>
-  sum(db.giftCards.filter(g => g.status === "active" && (!g.expiresAt || new Date(g.expiresAt).getTime() > now.getTime())), g => g.balance);
+export const giftCardLiability = (db: Pick<ShopDb, "giftCards" | "figures">, now: Date) =>
+  db.figures?.cards?.liability ?? sum(db.giftCards.filter(g => g.status === "active" && (!g.expiresAt || new Date(g.expiresAt).getTime() > now.getTime())), g => g.balance);
 
 // ── loyalty ──────────────────────────────────────────────────────────────────────
 export function postPoints(d: ShopDb, t: Omit<LoyaltyTxn, "id">): LoyaltyTxn {
@@ -84,18 +85,7 @@ export function postPoints(d: ShopDb, t: Omit<LoyaltyTxn, "id">): LoyaltyTxn {
   d.customers = d.customers.map(c => (c.id === t.customerId ? { ...c, loyaltyPoints: c.loyaltyPoints + t.points } : c));
   return txn;
 }
-/** floor(net / ৳100) × earnPer100. Net is after loyalty redemptions; promo items are left out if the programme says so. */
-export function pointsToEarn(db: Pick<ShopDb, "settings">, sale: Pick<Sale, "total" | "lines" | "payments">): number {
-  const cfg = db.settings.loyalty;
-  if (!cfg.enabled || cfg.earnPer100 <= 0) return 0;
-  const redeemed = sum(sale.payments.filter(p => p.method === "loyalty"), p => p.amount);
-  const promoItems = cfg.excludePromoItems ? sum(sale.lines.filter(l => (l.promoDiscount ?? 0) > 0), l => l.total) : 0;
-  const net = Math.max(0, sale.total - redeemed - promoItems);
-  return Math.floor(net / 10000) * cfg.earnPer100;
-}
-/** Points needed to pay `amount` (rounded up), and the most a balance can pay. */
-export const pointsFor = (amount: number, valuePerPoint: number) => (valuePerPoint > 0 ? Math.ceil(amount / valuePerPoint) : Infinity);
-export const pointsValue = (points: number, valuePerPoint: number) => Math.max(0, points) * valuePerPoint;
+export const pointsToEarn = (db: Pick<ShopDb, "settings">, sale: Pick<Sale, "total" | "lines" | "payments">) => earn(db.settings.loyalty, sale);
 
 export function adjustPointsTx(db: ShopDb, customerId: string, points: number, note: string, ctx: Ctx): ShopDb {
   const c = db.customers.find(x => x.id === customerId) ?? fail("not_found", "Customer not found");
@@ -136,8 +126,7 @@ export function expirePointsTx(db: ShopDb, ctx: Ctx): { db: ShopDb; expired: num
 export const loyaltyLiability = (db: Pick<ShopDb, "customers" | "settings">) => sum(db.customers, c => pointsValue(c.loyaltyPoints, db.settings.loyalty.redeemValuePerPoint));
 
 // ── register sessions ────────────────────────────────────────────────────────────
-export const DENOMINATIONS = [1000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
-export const denomTotal = (d: Denoms | undefined) => sum(Object.entries(d ?? {}), ([v, n]) => Number(v) * 100 * (n || 0));
+export { CASH_REASONS, DENOMINATIONS, denomTotal, type SessionSummary };
 export const currentSession = (db: Pick<ShopDb, "sessions">, registerId: string) => db.sessions.find(s => s.registerId === registerId && s.status === "open");
 /** Where cash taken at a branch goes: the given register's open session, or any open session at the branch. */
 export function drawerSession(db: Pick<ShopDb, "sessions">, branchId: string, registerId?: string | null) {
@@ -156,7 +145,6 @@ export function openSessionTx(db: ShopDb, s: { registerId: string; branchId: str
   return { db: d, session };
 }
 
-export const CASH_REASONS: CashMoveReason[] = ["bank_deposit", "petty_expense", "owner_withdrawal", "change_float", "other"];
 export function cashMoveTx(db: ShopDb, m: { sessionId: string; kind: "cash_in" | "cash_out"; reason: CashMoveReason; amount: number; note?: string }, ctx: Ctx): { db: ShopDb; move: CashMovement } {
   const s = db.sessions.find(x => x.id === m.sessionId) ?? fail("not_found", "Session not found");
   if (s.status !== "open") fail("state", "This session is closed");
@@ -173,42 +161,17 @@ export function cashMoveTx(db: ShopDb, m: { sessionId: string; kind: "cash_in" |
   return { db: d, move };
 }
 
-export type SessionSummary = {
-  float: number; cashSales: number; cashRefunds: number; voidRefunds: number; collections: number; giftCardCash: number;
-  cashIn: number; cashOut: number; expenses: number; supplierPayments: number; expected: number;
-  salesCount: number; salesTotal: number; byTender: Record<string, number>; returnsCount: number; returnsTotal: number;
-  discounts: number; vat: number; sd: number; voids: number; voidsCount: number;
-};
-/**
- * Expected cash = float + Σ cash sales − Σ cash refunds + khata cash collected + gift cards sold for cash
- *                 + Σ cash in − Σ cash out − Σ expenses paid from the drawer − Σ suppliers paid from the drawer.
- * Each figure comes from its source document (sale, return, entry), so nothing is counted twice.
- */
+/** The figures of a session. On the server they come with it (`summary`); here they are added up from the documents. */
 export function sessionSummary(db: Pick<ShopDb, "sales" | "returns" | "khata" | "giftCardTxns" | "cashMovements" | "expenses" | "supplierEntries">, s: RegisterSession): SessionSummary {
-  const sales = db.sales.filter(x => x.sessionId === s.id);
-  const cash = (x: Sale) => sum(x.payments.filter(p => p.method === "cash"), p => p.amount);
-  const byTender: Record<string, number> = {};
-  sales.forEach(x => x.payments.forEach(p => { byTender[p.method] = (byTender[p.method] ?? 0) + p.amount; }));
-  const voided = db.sales.filter(x => x.voidSessionId === s.id && x.status === "void");
-  const rets = db.returns.filter(r => r.sessionId === s.id);
-  const cashRefunds = sum(rets, r => sum(r.refunds.filter(x => x.method === "cash"), x => x.amount));
-  const voidRefunds = sum(voided, cash);
-  const collections = sum(db.khata.filter(e => e.sessionId === s.id), e => (e.kind === "got" ? e.amount : -e.amount));
-  const giftCardCash = sum(db.giftCardTxns.filter(t => t.sessionId === s.id && t.kind === "issue"), t => t.amount);
-  const moves = db.cashMovements.filter(m => m.sessionId === s.id);
-  const cashIn = sum(moves.filter(m => m.kind === "cash_in"), m => m.amount);
-  const cashOut = sum(moves.filter(m => m.kind === "cash_out"), m => m.amount);
-  const expenses = sum(db.expenses.filter(e => e.sessionId === s.id && !e.voidedAt), e => e.amount);
-  const supplierPayments = sum(db.supplierEntries.filter(e => e.sessionId === s.id), e => (e.kind === "payment" ? e.amount : -e.amount));
-  const cashSales = sum(sales, cash);
-  const expected = s.float + cashSales - cashRefunds - voidRefunds + collections + giftCardCash + cashIn - cashOut - expenses - supplierPayments;
-  const live = sales.filter(x => x.status !== "void");
-  return {
-    float: s.float, cashSales, cashRefunds, voidRefunds, collections, giftCardCash, cashIn, cashOut, expenses, supplierPayments, expected,
-    salesCount: live.length, salesTotal: sum(live, x => x.total), byTender, returnsCount: rets.length, returnsTotal: sum(rets, r => r.total),
-    discounts: sum(live, x => x.discountTotal), vat: sum(live, x => x.vatTotal), sd: sum(live, x => x.sdTotal),
-    voids: sum(voided, x => x.total), voidsCount: voided.length,
-  };
+  if (s.summary) return s.summary;
+  const mine = <T extends { sessionId?: string | null }>(xs: T[]) => xs.filter(x => x.sessionId === s.id);
+  return summarizeSession({
+    float: s.float, sales: mine(db.sales), voided: db.sales.filter(x => x.voidSessionId === s.id && x.status === "void"), returns: mine(db.returns), moves: mine(db.cashMovements),
+    collections: sum(mine(db.khata), e => (e.kind === "got" ? e.amount : -e.amount)),
+    giftCardCash: sum(mine(db.giftCardTxns).filter(t => t.kind === "issue"), t => t.amount),
+    expenses: sum(mine(db.expenses).filter(e => !e.voidedAt), e => e.amount),
+    supplierPayments: sum(mine(db.supplierEntries), e => (e.kind === "payment" ? e.amount : -e.amount)),
+  });
 }
 
 export type CloseInput = { sessionId: string; denoms?: Denoms; counted?: number; note?: string; discardHeld?: boolean };

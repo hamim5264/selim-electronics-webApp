@@ -1,10 +1,11 @@
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException, Inject, Logger } from "@nestjs/common";
 import * as Sentry from "@sentry/nestjs";
 import type { ErrorBody, ErrorCode } from "@devengine/contracts/errors";
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import { ClsService } from "nestjs-cls";
 import { ZodError } from "zod";
 import { AppError } from "./app-error.js";
+import { noteProblem } from "./problems.js";
 
 const HTTP_CODE: Record<number, ErrorCode> = {
   400: "validation_failed",
@@ -20,6 +21,9 @@ const HTTP_CODE: Record<number, ErrorCode> = {
   503: "unavailable",
 };
 
+/** The route, not the address: an address can hold a name or a token. */
+const placeOf = (req: Request): string => `${req.method} ${typeof req.route?.path === "string" ? req.route.path.replace(/^\/api\/v1/, "") : "(unknown address)"}`;
+
 /** Turns every thrown thing into `{ error: { code, message, details?, requestId } }`. */
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
@@ -34,6 +38,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     if (status >= 500) {
       this.log.error({ err: exception, requestId }, "unhandled error");
+      noteProblem({ source: "server", place: placeOf(host.switchToHttp().getRequest<Request>()), err: exception, tenantId: this.cls.isActive() ? this.cls.get("tenantId") : undefined, requestId });
       Sentry.captureException(exception, { tags: { requestId, tenantId: this.cls.isActive() ? this.cls.get("tenantId") : undefined } });
     }
 

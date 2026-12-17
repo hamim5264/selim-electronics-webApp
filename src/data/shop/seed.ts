@@ -14,6 +14,7 @@ import { phaseDSettings, phaseDTables, phaseESettings, phaseETables } from "./mi
 import { seedPhaseD } from "./seedMoney";
 import { seedPhaseE } from "./seedOrders";
 import { defaultStore, publishTx } from "./storefront";
+import { dhakaDay } from "./reportKit";
 import { allocateFefo, sellable } from "./stock";
 import type { Category, Customer, PriceList, Product, ShopDb, ShopSettings, Supplier, Tender, Unit } from "./types";
 
@@ -321,7 +322,7 @@ export function buildShopSeed(t: Tenant, now = new Date()): ShopDb {
   const opening: Record<string, number> = isEl ? Object.fromEntries(DEMO_CUSTOMERS.map(x => [x.id, x.due])) : { c1: 640000, c3: 1850000, c5: 220000 };
   const customers: Customer[] = (isEl ? DEMO_CUSTOMERS.map(x => ({ id: x.id, nameEn: x.nameEn, nameBn: x.nameBn, phone: x.phone, avatar: x.avatar, due: 0, loyaltyPoints: 0, optInSms: x.id !== "c6", tag: x.tagEn, createdAt: start.toISOString(), priceListId: x.id === "c3" ? "pl_dealer" : null }))
     : NAMES_EN.slice(0, 6).map((nm, i) => ({ id: `c${i + 1}`, nameEn: nm, nameBn: NAMES_BN[i], phone: `+88017${String(10000000 + i * 1234567).slice(0, 8)}`, avatar: demoAsset(`people/p${[12, 5, 13, 47, 59, 32][i]}.jpg`), due: 0, loyaltyPoints: 0, optInSms: true, createdAt: start.toISOString(), priceListId: t.vertical === "wholesale" && i === 2 ? "pl_dealer" : null })));
-  const suppliers: Supplier[] = c.suppliers.map(([name, phone], i) => ({ id: `sup${i + 1}`, name, phone, contact: "Sales desk", payable: 0, createdAt: start.toISOString() }));
+  const suppliers: Supplier[] = c.suppliers.map(([name, phone], i) => ({ id: `sup${i + 1}`, name, phone, contact: "Sales desk", payable: 0, createdAt: start.toISOString(), ...(i === 0 ? { bin: "000000000-0101", address: "Dhaka" } : {}) }));
   d = { ...d, customers, suppliers };
   for (const [id, due] of Object.entries(opening)) if (due > 0 && customers.some(x => x.id === id)) postKhata(d, { customerId: id, kind: "gave", amount: due, refType: "opening", note: "Balance brought forward from the paper khata", at: start.toISOString(), by: "seed" });
 
@@ -337,7 +338,7 @@ export function buildShopSeed(t: Tenant, now = new Date()): ShopDb {
     }));
     const po = savePoTx(d, { supplierId: suppliers[0].id, branchId: branches[0], lines: lines.map(l => ({ productId: l.productId, qty: l.qty, cost: l.cost })) }, { now: new Date(now.getTime() - 24 * DAY), by: "seed" });
     d = setPoStatusTx(po.db, po.po.id, "ordered", { now: new Date(now.getTime() - 24 * DAY), by: "seed" });
-    d = receiveGrnTx(d, { poId: po.po.id, supplierId: suppliers[0].id, branchId: branches[0], lines, charges: [{ label: "Transport", amount: tk(600) }] }, { now: new Date(now.getTime() - 21 * DAY), by: t.ownerName }).db;
+    d = receiveGrnTx(d, { poId: po.po.id, supplierId: suppliers[0].id, branchId: branches[0], lines, charges: [{ label: "Transport", amount: tk(600) }], vatInvoice: { no: "6.3-2201", date: dhakaDay(new Date(now.getTime() - 21 * DAY)), vat: Math.round((lines.reduce((s, l) => s + l.qty * l.cost, 0) * 15) / 115), paidByBank: true } }, { now: new Date(now.getTime() - 21 * DAY), by: t.ownerName }).db;
   } catch { /* demo data only */ }
 
   // pharmacy: a care-kit bundle

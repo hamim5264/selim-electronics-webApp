@@ -5,7 +5,7 @@ export type Queryable = { query: (sql: string) => Promise<{ rows: unknown[] }> }
 export type RlsProblem = { table: string; problem: string };
 
 /**
- * Shop tables Super Admin may reach in platform mode (the platform_all policy): account and
+ * Shop tables Super Admin may reach in platform mode (the platform_all policy, or platform_read for reading only): account and
  * subscription data needed to create and manage shops. Business data (products, sales, khata,
  * customers, …) is never on this list: Super Admin sees it only through a consented support
  * session (design §5.3 point 4). Adding a table here is a security decision: note it in MEMORY.md.
@@ -13,7 +13,19 @@ export type RlsProblem = { table: string; problem: string };
 export const PLATFORM_MANAGED_SHOP_TABLES = [
   "audit_log",
   "support_sessions",
+  "support_tickets",
+  "support_messages",
+  "billing_credit_ledger", // what a shop has with DevEngine and pays to it: only platform mode writes these seven (H8)
+  "coupon_redemptions",
+  "payment_attempts",
+  "platform_invoices",
+  "platform_payments",
+  "sms_senders",
+  "subscriptions",
   "branches",
+  "courier_accounts", // read only: how many shops use a courier
+  "shop_activity", // read only: how often a shop is used, as counts; what it sells stays its own
+  "store_status", // read only: which design a shop uses and whether its website is live
   "subscription_events",
   "tenant_addons",
   "tenant_members",
@@ -38,7 +50,7 @@ const TABLES_SQL = `
   select c.relname as tbl, c.relrowsecurity as rls, c.relforcerowsecurity as forced,
          exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped) as has_tenant,
          exists (select 1 from pg_policy p where p.polrelid = c.oid and p.polname = 'tenant_isolation') as has_policy,
-         exists (select 1 from pg_policy p where p.polrelid = c.oid and p.polname = 'platform_all') as has_platform,
+         exists (select 1 from pg_policy p where p.polrelid = c.oid and p.polname in ('platform_all', 'platform_read')) as has_platform,
          (select count(*)::int from pg_policy p where p.polrelid = c.oid) as policies,
          k.kind,
          has_table_privilege('devengine_app', c.oid, 'UPDATE') as can_update,
@@ -48,6 +60,12 @@ const TABLES_SQL = `
     left join app.table_kinds k on k.tbl = c.oid
    where n.nspname = 'public' and c.relkind in ('r', 'p') and c.relname <> '_prisma_migrations'
    order by c.relname`;
+
+/** A view runs with its owner's rights unless it says otherwise. Views of extensions (pg_stat_statements) show no rows of shops. */
+const VIEWS_SQL = `
+  select c.relname as tbl from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relkind in ('v', 'm') and not (c.relkind = 'v' and coalesce(c.reloptions, '{}') @> '{security_invoker=true}')
+     and not exists (select 1 from pg_depend d where d.objid = c.oid and d.deptype = 'e')`;
 
 const ROLE_SQL = `select rolsuper, rolbypassrls from pg_roles where rolname = 'devengine_app'`;
 
@@ -68,10 +86,11 @@ export async function checkRls(db: Queryable): Promise<RlsProblem[]> {
     if (t.has_tenant && global) add("has tenant_id but is registered as a global (platform*) table");
     if (!t.has_tenant && t.kind && !global) add("shop table without a tenant_id column");
     if (t.has_tenant && t.has_platform && !PLATFORM_MANAGED_SHOP_TABLES.includes(t.tbl)) {
-      add("shop table open to Super Admin (platform_all policy) but not in PLATFORM_MANAGED_SHOP_TABLES");
+      add("shop table open to Super Admin (platform_all or platform_read policy) but not in PLATFORM_MANAGED_SHOP_TABLES");
     }
     if ((t.kind === "ledger" || t.kind === "platform_ledger") && (t.can_update || t.can_delete)) add("ledger table is updatable or deletable by the app role");
     if ((t.kind === "record" || t.kind === "platform") && t.can_delete) add("the app role can delete rows (records are archived, not deleted)");
   }
+  for (const v of (await db.query(VIEWS_SQL)).rows as { tbl: string }[]) problems.push({ table: v.tbl, problem: "view without security_invoker = true: it would show every shop's rows" });
   return problems;
 }

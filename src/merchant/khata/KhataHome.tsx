@@ -5,6 +5,7 @@ import { useEntitlement } from "../../entitlements";
 import { mockNow } from "../../data/mock/store";
 import { khataTotals, lastKhataActivity, overdueCustomers } from "../../data/shop/ledger";
 import { useShop } from "../../data/shop/store";
+import { useKhataOverview } from "../../data/shop/useMoney";
 import { useLocale } from "../../i18n";
 import { toAsciiDigits } from "../../i18n/format";
 import Avatar from "../../ui/Avatar";
@@ -13,10 +14,11 @@ import { StatusBadge } from "../../ui/Display";
 import Icon from "../../ui/Icon";
 import { EmptyState } from "../../ui/States";
 import { relTime } from "../../workspace/kit";
-import { Card, Page, SearchBox, Tabs, useMerchantNav, useWritable } from "../kit";
+import { useCan } from "../access";
+import { Card, Page, SearchBox, Tabs, useMerchantNav } from "../kit";
 import EntrySheet, { type EntryKind } from "../customers/EntrySheet";
 import { ReminderSheet } from "../customers/ReminderSheet";
-import { BalanceText, dhakaToday, methodLabel } from "../money/shared";
+import { BalanceText, WhenLoaded, dhakaToday, methodLabel } from "../money/shared";
 import KhataSettings from "./KhataSettings";
 
 type View = "owing" | "overdue" | "advance" | "queue";
@@ -24,7 +26,9 @@ type View = "owing" | "overdue" | "advance" | "queue";
 export default function KhataHome() {
   const { tr, bn, money, num, date } = useLocale();
   const { can } = useEntitlement();
-  const writable = useWritable();
+  const allowed = useCan();
+  const writable = allowed("khata.write", { write: true });
+  const loaded = useKhataOverview();
   const { go } = useMerchantNav();
   const db = useShop(d => d);
   const now = mockNow();
@@ -36,8 +40,9 @@ export default function KhataHome() {
 
   const totals = khataTotals(db);
   const today = dhakaToday(now);
-  const todays = db.khata.filter(e => !e.reverses && !e.reversedBy && dhakaToday(new Date(e.at)) === today);
-  const collectedToday = todays.filter(e => e.kind === "got").reduce((t, e) => t + e.amount, 0);
+  const todays = db.khata.filter(e => !e.reverses && !e.reversedBy && e.refType !== "opening" && dhakaToday(new Date(e.at)) === today);
+  const collected = todays.filter(e => e.kind === "got" && e.refType !== "return" && e.refType !== "void"); // goods given back are not money collected
+  const collectedToday = collected.reduce((t, e) => t + e.amount, 0);
   const gaveToday = todays.filter(e => e.kind === "gave").reduce((t, e) => t + e.amount, 0);
   const overdue = useMemo(() => overdueCustomers(db, now), [db]); // eslint-disable-line react-hooks/exhaustive-deps
   const overdueIds = new Set(overdue.map(o => o.customer.id));
@@ -56,9 +61,10 @@ export default function KhataHome() {
   return (
     <Page title={tr("Khata", "খাতা")} subtitle={tr("Who owes you, and whom you owe", "কে আপনার কাছে বাকি, আপনি কার কাছে")}
       actions={<>
-        <Button variant="secondary" icon="settings" disabled={!writable} onClick={() => setSettingsOpen(true)}>{tr("Settings", "সেটিংস")}</Button>
+        <Button variant="secondary" icon="settings" disabled={!allowed("settings.manage", { write: true })} onClick={() => setSettingsOpen(true)}>{tr("Settings", "সেটিংস")}</Button>
         <Button variant="secondary" icon="customers" onClick={() => go("customers")}>{tr("All customers", "সব গ্রাহক")}</Button>
       </>}>
+      <WhenLoaded of={[loaded]}>
       <div className="grid grid-cols-2 gap-3">
         <div className="rounded-2xl border border-cyan-200 bg-cyan-50 p-4 sm:p-5">
           <div className="text-[12px] font-semibold uppercase tracking-[0.1em] text-cyan-800">{tr("You will get", "পাবেন")}</div>
@@ -72,7 +78,7 @@ export default function KhataHome() {
         </div>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Card><div className="text-[12px] text-neutral-500">{tr("Collected today", "আজ আদায়")}</div><div className="text-[20px] font-bold tabular-nums text-cyan-700">{money(collectedToday)}</div><div className="text-[12px] text-neutral-500">{tr(`${todays.filter(e => e.kind === "got").length} payments`, `${num(todays.filter(e => e.kind === "got").length)}টি পরিশোধ`)}</div></Card>
+        <Card><div className="text-[12px] text-neutral-500">{tr("Collected today", "আজ আদায়")}</div><div className="text-[20px] font-bold tabular-nums text-cyan-700">{money(collectedToday)}</div><div className="text-[12px] text-neutral-500">{tr(`${collected.length} payments`, `${num(collected.length)}টি পরিশোধ`)}</div></Card>
         <Card><div className="text-[12px] text-neutral-500">{tr("Given on credit today", "আজ বাকি দেওয়া")}</div><div className="text-[20px] font-bold tabular-nums text-red-600">{money(gaveToday)}</div><div className="text-[12px] text-neutral-500">{tr(`${todays.filter(e => e.kind === "gave").length} entries`, `${num(todays.filter(e => e.kind === "gave").length)}টি এন্ট্রি`)}</div></Card>
         <Card><div className="text-[12px] text-neutral-500">{tr("Overdue", "মেয়াদোত্তীর্ণ")}</div><div className="text-[20px] font-bold tabular-nums">{money(overdue.reduce((t, o) => t + o.customer.due, 0))}</div><div className="text-[12px] text-neutral-500">{tr(`${overdue.length} customers, over ${db.settings.khata.overdueDays} days`, `${num(overdue.length)} জন, ${num(db.settings.khata.overdueDays)} দিনের বেশি`)}</div></Card>
       </div>
@@ -102,7 +108,7 @@ export default function KhataHome() {
             return (
               <li key={c.id} className="flex items-center gap-3 px-3 py-2.5 sm:px-4">
                 <button onClick={() => go(`customers/${c.id}`)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-                  <Avatar name={c.nameEn} size={40} />
+                  <Avatar src={c.avatar} name={c.nameEn} size={40} />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2 truncate text-[14px] font-semibold text-black">{nm(c)}{overdueIds.has(c.id) && <StatusBadge tone="danger">{tr("Overdue", "মেয়াদোত্তীর্ণ")}</StatusBadge>}</span>
                     <span className="block truncate text-[12px] text-neutral-500">{last ? relTime(last, now, bn, num) : "—"} · {c.phone}</span>
@@ -119,6 +125,7 @@ export default function KhataHome() {
       ) : <EmptyState icon="book" title={view === "owing" ? tr("Nobody owes you", "কারো বাকি নেই") : tr("Nothing here", "এখানে কিছু নেই")} />}
 
       <RecentEntries />
+      </WhenLoaded>
 
       {writable && (
         <div className="sticky bottom-20 z-20 grid grid-cols-2 gap-2 rounded-2xl border border-neutral-200 bg-white/95 p-2 shadow-lg backdrop-blur sm:bottom-4">

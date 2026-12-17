@@ -3,11 +3,11 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useMockDb } from "../data/mock/store";
 import { apiOn } from "../api/config";
+import { lock } from "./database/pass";
 import { usePlatformSession } from "../api/platformSession";
-import { loadPlatformState, usePlatformStatus } from "./connected/platformState";
+import { loadPlatformState, useLoadPlatformState, usePlatformDb, usePlatformStatus } from "./connected/platformState";
 import type { AuditCategory, PlatformState } from "../platform/platformState";
-import { DevEngineLogo } from "../marketing/brand";
-import devEngineFaviconImg from "../../asstes/images/devengine_favicons.png";
+import { BrandIcon, DevEngineLogo } from "../marketing/brand";
 import Avatar from "../ui/Avatar";
 import Button from "../ui/Button";
 import Icon from "../ui/Icon";
@@ -15,7 +15,10 @@ import { useToast } from "../ui/Toast";
 import { ROLE_LABEL } from "./logic";
 import { logContent, switchMember } from "./actions";
 import { useMember, WsNav, type WsRoute } from "./kit";
+import { connected, useWsDb } from "./wsData";
 import Overview from "./sections/Overview";
+import { ShopPicture } from "./sections/shopParts";
+import { brand, say, useBrand } from "../brand";
 
 const Applications = lazy(() => import("./sections/Applications"));
 const Shops = lazy(() => import("./sections/Shops"));
@@ -27,14 +30,16 @@ const StoreDesigns = lazy(() => import("./sections/StoreDesigns"));
 const Addons = lazy(() => import("./sections/Catalogue").then(m => ({ default: m.Addons })));
 const Billing = lazy(() => import("./sections/Billing"));
 const Announcements = lazy(() => import("./sections/Announcements"));
+const Couriers = lazy(() => import("./sections/Couriers"));
 const Support = lazy(() => import("./sections/Support"));
 const Audit = lazy(() => import("./sections/Audit"));
 const Team = lazy(() => import("./sections/Team"));
+const Database = lazy(() => import("./database"));
 const Settings = lazy(() => import("./sections/Settings"));
 const WebsiteContent = lazy(() => import("./sections/WebsiteContent"));
 
 type NavItem = { id: string; label: string; icon: string; badge?: (c: Counts) => number };
-type Counts = { apps: number; tickets: number; pastDue: number };
+type Counts = { apps: number; tickets: number; pastDue: number; problems: number };
 const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Operate", items: [
     { id: "overview", label: "Overview", icon: "dashboard" },
@@ -47,6 +52,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { id: "addons", label: "Add-ons", icon: "package" },
     { id: "store-designs", label: "Store designs", icon: "layers" },
     { id: "catalogue", label: "Catalogue", icon: "book" },
+    ...(apiOn("platform") ? [{ id: "couriers", label: "Couriers", icon: "truck" }] : []), // in the prototype couriers are fixed
     { id: "flags", label: "Feature flags", icon: "zap" },
     { id: "billing", label: "Billing", icon: "wallet" },
   ] },
@@ -57,18 +63,18 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Admin", items: [
     { id: "team", label: "Team", icon: "employees" },
     { id: "audit", label: "Audit log", icon: "activity" },
-    { id: "settings", label: "Settings", icon: "settings" },
+    ...(apiOn("platform") ? [{ id: "database", label: "Database", icon: "database" }] : []), // the prototype has none
+    { id: "settings", label: "Settings", icon: "settings", badge: c => c.problems },
   ] },
 ];
 const ALL = NAV.flatMap(g => g.items);
 const SESSION_KEY = "devengine_ws_session";
 const ConnectedSignIn = lazy(() => import("./ConnectedSignIn"));
-const NotConnected = lazy(() => import("./ConnectedSignIn").then(m => ({ default: m.NotConnected })));
+const SiteContentEditor = lazy(() => import("./sections/SiteContentEditor"));
+const Account = lazy(() => import("./connected/Account"));
 const InviteAccept = lazy(() => import("./ConnectedSignIn").then(m => ({ default: m.InviteAccept })));
-/** API mode: the only Super Admin sections that run on the server so far. */
-const CONNECTED_SECTIONS = new Set(["applications", "shops", "plans", "addons", "catalogue", "audit", "team", "settings"]);
-/** Sections that read GET /platform/state (reloaded each time one opens). */
-const STATE_SECTIONS = new Set(["shops", "plans", "addons", "catalogue", "audit", "team", "settings"]);
+/** Sections that load their own data; all others read GET /platform/state, loaded again each time one opens. */
+const OWN_DATA = new Set(["applications", "account"]);
 
 export type LegacyBridge = {
   state: PlatformState;
@@ -85,7 +91,7 @@ export default function WorkspaceApp({ segments, navigate, onExit, onOpenShopAdm
   onOpenStorefront: (slug: string) => void;
   legacy: LegacyBridge;
 }) {
-  const route: WsRoute = { section: segments[0] && segments[0] !== "dashboard" ? segments[0] : apiOn("platform") ? "applications" : "overview", id: segments[1], tab: segments[2] };
+  const route: WsRoute = { section: segments[0] && segments[0] !== "dashboard" ? segments[0] : "overview", id: segments[1], tab: segments[2] };
   const go = (path: string) => navigate(`/workspace${path.startsWith("/") ? path : `/${path}`}`);
   if (apiOn("platform")) return <ConnectedWorkspace route={route} go={go} onExit={onExit} onOpenShopAdmin={onOpenShopAdmin} onOpenStorefront={onOpenStorefront} legacy={legacy} />;
   return <MockWorkspace route={route} go={go} segments={segments} onExit={onExit} onOpenShopAdmin={onOpenShopAdmin} onOpenStorefront={onOpenStorefront} legacy={legacy} />;
@@ -93,23 +99,29 @@ export default function WorkspaceApp({ segments, navigate, onExit, onOpenShopAdm
 
 type WsProps = { route: WsRoute; go: (path: string) => void; onExit: () => void; onOpenShopAdmin: (slug: string) => void; onOpenStorefront: (slug: string) => void; legacy: LegacyBridge };
 
-/** API mode: real Super Admin sign-in; unconnected sections say so instead of showing demo data. */
+/** API mode: real Super Admin sign-in, and every section from the server. */
 function ConnectedWorkspace({ route, go, onExit, onOpenShopAdmin, onOpenStorefront, legacy }: WsProps) {
   const session = usePlatformSession();
   const spinner = <div className="flex min-h-dvh items-center justify-center"><span className="h-7 w-7 animate-spin rounded-full border-2 border-black border-t-brand" /></div>;
+  useEffect(() => { if (session.status === "signedOut") lock(); }, [session.status]); // the database closes with the sign-in
   if (route.section === "invite") return <Suspense fallback={spinner}><InviteAccept onDone={() => go("/applications")} /></Suspense>;
   if (session.status === "loading") return spinner;
   if (session.status === "signedOut") return <Suspense fallback={spinner}><ConnectedSignIn onBack={onExit} /></Suspense>;
-  const item = ALL.find(i => i.id === route.section);
   return (
     <WsNav.Provider value={{ route, go, openShopAdmin: onOpenShopAdmin, openStorefront: onOpenStorefront }}>
+      <LoadSnapshot />
       <Shell route={route} go={go} onExit={onExit} onSignOut={() => { void session.logout().then(onExit); }}>
         <Suspense fallback={<div className="flex h-64 items-center justify-center"><span className="h-7 w-7 animate-spin rounded-full border-2 border-black border-t-brand" /></div>}>
-          {!CONNECTED_SECTIONS.has(route.section) ? <NotConnected title={item?.label ?? "This section"} /> : STATE_SECTIONS.has(route.section) ? <ServerData section={route.section}><Section route={route} legacy={legacy} /></ServerData> : <Section route={route} legacy={legacy} />}
+          {!OWN_DATA.has(route.section) ? <ServerData section={route.section}><Section route={route} legacy={legacy} /></ServerData> : <Section route={route} legacy={legacy} />}
         </Suspense>
       </Shell>
     </WsNav.Provider>
   );
+}
+
+function LoadSnapshot() {
+  useLoadPlatformState();
+  return null;
 }
 
 /** Loads the server snapshot for the section; shows loading and error states instead of stale or empty screens. */
@@ -151,21 +163,24 @@ function Section({ route, legacy }: { route: WsRoute; legacy: LegacyBridge }) {
     case "shops": return route.id ? <Shop360 /> : <Shops />;
     case "plans": return <Plans />;
     case "catalogue": return <Catalogue />;
+    case "couriers": return <Couriers />;
     case "flags": return <Flags />;
     case "addons": return <Addons />;
     case "store-designs": return <StoreDesigns />;
     case "billing": return <Billing />;
     case "announcements": return <Announcements />;
-    case "content": return <Content legacy={legacy} />;
+    case "content": return connected ? <SiteContentEditor /> : <Content legacy={legacy} />;
     case "support": return <Support />;
     case "audit": return <Audit />;
     case "team": return <Team />;
+    case "database": return connected ? <Database /> : <Overview />;
     case "settings": return <Settings />;
+    case "account": return connected ? <Account /> : <Overview />;
     default: return <Overview />;
   }
 }
 
-/** The legacy website editor (landing, pricing copy, guest app) still drives the marketing site. */
+/** The prototype's website editor (landing, pricing copy, guest app). */
 function Content({ legacy }: { legacy: LegacyBridge }) {
   return (
     <div className="ws-legacy space-y-4">
@@ -191,7 +206,7 @@ function SignIn({ onDone, onBack }: { onDone: () => void; onBack: () => void }) 
   const submitPassword = (e: React.FormEvent) => {
     e.preventDefault();
     const m = members.find(x => x.email.toLowerCase() === email.trim().toLowerCase());
-    if (!m) return setError("No DevEngine staff account with that email.");
+    if (!m) return setError(say("No DevEngine staff account with that email."));
     if (m.status === "disabled") return setError("This account is disabled. Ask an owner.");
     if (password.length < 6) return setError("Enter your password (any 6+ characters in the demo).");
     setError("");
@@ -213,7 +228,7 @@ function SignIn({ onDone, onBack }: { onDone: () => void; onBack: () => void }) 
         <div className="mx-auto w-full max-w-sm py-10">
           <DevEngineLogo tone="light" />
           <h1 className="mt-8 text-[28px] font-bold tracking-tight">Super Admin</h1>
-          <p className="mt-1 text-[14px] text-neutral-400">For DevEngine staff only. Every action is audited.</p>
+          <p className="mt-1 text-[14px] text-neutral-400">For {brand.short} staff only. Every action is audited.</p>
           {step === "password" ? (
             <form onSubmit={submitPassword} className="mt-8 space-y-3">
               <label className="block text-[12.5px] font-semibold text-neutral-300">Work email<input className={`${input} mt-1.5`} type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} /></label>
@@ -236,7 +251,7 @@ function SignIn({ onDone, onBack }: { onDone: () => void; onBack: () => void }) 
             <div className="mt-2 flex flex-wrap gap-1.5">{members.filter(m => m.status === "active").map(m => <button key={m.id} type="button" onClick={() => { setEmail(m.email); setStep("password"); }} className="rounded-full bg-white/10 px-2 py-0.5 text-neutral-200 hover:bg-white/20">{ROLE_LABEL[m.role]}</button>)}</div>
           </div>
         </div>
-        <p className="text-[12px] text-neutral-600">© DevEngine · Dhaka</p>
+        <p className="text-[12px] text-neutral-600">© {brand.short} · Dhaka</p>
       </section>
       <aside className="relative hidden overflow-hidden border-l border-white/10 lg:block">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(0,212,240,0.18),transparent_55%)]" />
@@ -256,19 +271,24 @@ function SignIn({ onDone, onBack }: { onDone: () => void; onBack: () => void }) 
 }
 
 // ── shell: floating "control dock" + floating header (the look of the original Super Admin) ──
-/** API mode: no demo counts in the sidebar (the server's counts arrive with those sections). */
-const NO_COUNTS: Counts = { apps: 0, tickets: 0, pastDue: 0 };
 function useCounts(): Counts {
-  return apiOn("platform") ? NO_COUNTS : useMockCounts(); // the flag is fixed per build
+  return apiOn("platform") ? useServerCounts() : useMockCounts(); // the flag is fixed per build
+}
+/** API mode: counts from the last server snapshot. */
+function useServerCounts(): Counts {
+  const tickets = usePlatformDb(d => d.platform.tickets.filter(t => t.status === "open").length);
+  const pastDue = usePlatformDb(d => d.tenants.filter(t => t.status === "past_due" || t.status === "restricted").length);
+  const apps = usePlatformDb(d => d.platform.waiting?.length ?? 0);
+  const problems = usePlatformDb(d => (d.platform.trouble?.problems ?? 0) + (d.platform.trouble?.jobsStopped ? 1 : 0));
+  return { apps, tickets, pastDue, problems };
 }
 function useMockCounts(): Counts {
   const apps = useMockDb(d => d.platform.applications.filter(a => a.status === "pending").length);
   const tickets = useMockDb(d => d.platform.tickets.filter(t => t.status === "open").length);
   const pastDue = useMockDb(d => d.tenants.filter(t => t.status === "past_due" || t.status === "restricted").length);
-  return { apps, tickets, pastDue };
+  return { apps, tickets, pastDue, problems: 0 };
 }
 
-const initials = (name: string) => name.split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
 const DOCK_KEY = "devengine_ws_dock_expanded";
 
 /** Dock body: brand tile, grouped nav, profile + expand toggle. `compact` = icon-only pill. */
@@ -278,22 +298,25 @@ function DockContents({ compact, active, go, onToggle, onTip }: {
 }) {
   const c = useCounts();
   const me = useMember();
+  const nav = useRef<HTMLElement>(null);
+  // on a short screen the last pages sit below the edge: bring the open one into view
+  useEffect(() => { nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" }); }, [active, compact]);
   return (
     <>
       <div className={`flex items-center border-b border-white/10 ${compact ? "justify-center pb-2" : "justify-between gap-2 px-1 pb-2.5"}`}>
-        <button type="button" onClick={() => go("/overview")} title="DevEngine POS · Overview" className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.06] transition hover:border-white/30 hover:bg-white/10">
-          <img src={devEngineFaviconImg} alt="DevEngine POS" className="h-5 w-5 object-contain" />
-          <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-brand ring-2 ring-[#050505]" title="Systems operational" />
+        <button type="button" onClick={() => go("/overview")} title={say("DevEngine POS · Overview")} className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.06] transition hover:border-white/30 hover:bg-white/10">
+          <BrandIcon className="h-5 w-5" />
+          <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-brand ring-2 ring-[#050505]" hidden={connected} />
         </button>
         {!compact && (
           <div className="min-w-0 flex-1">
             <div className="truncate text-[12px] font-extrabold tracking-tight text-white">Control Dock</div>
-            <div className="text-[9.5px] font-semibold uppercase tracking-[0.16em] text-brand">99.98% Live</div>
+            <div className="text-[9.5px] font-semibold uppercase tracking-[0.16em] text-brand">{connected ? "Super Admin" : "99.98% Live"}</div>
           </div>
         )}
       </div>
 
-      <nav aria-label="Super Admin navigation" className="my-2 min-h-0 flex-1 overflow-y-auto px-0.5">
+      <nav ref={nav} aria-label="Super Admin navigation" className="my-2 min-h-0 flex-1 overflow-y-auto px-0.5">
         {NAV.map((g, gi) => (
           <div key={g.group} className={gi > 0 ? "mt-2 border-t border-white/10 pt-2" : ""}>
             {!compact && <p className="mb-1.5 px-2 text-[9.5px] font-bold uppercase tracking-[0.18em] text-neutral-500">{g.group}</p>}
@@ -328,8 +351,8 @@ function DockContents({ compact, active, go, onToggle, onTip }: {
       </nav>
 
       <div className={`flex border-t border-white/10 ${compact ? "flex-col items-center gap-1.5 pt-2" : "items-center justify-between gap-2 pt-2.5"}`}>
-        <button type="button" onClick={() => go("/team")} title={`${me.name} (${ROLE_LABEL[me.role]})`} className={`flex items-center gap-2 rounded-xl transition hover:bg-white/10 ${compact ? "h-9 w-9 justify-center" : "min-w-0 flex-1 px-1.5 py-1"}`}>
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-[10px] font-black text-black">{initials(me.name)}</span>
+        <button type="button" onClick={() => go(connected ? "/account" : "/team")} title={`${me.name} (${ROLE_LABEL[me.role]})`} className={`flex items-center gap-2 rounded-xl transition hover:bg-white/10 ${compact ? "h-9 w-9 justify-center" : "min-w-0 flex-1 px-1.5 py-1"}`}>
+          <Avatar src={me.avatar} name={me.name} size={28} square light />
           {!compact && <span className="min-w-0 text-left"><b className="block truncate text-[12px] font-bold text-white">{me.name}</b><small className="block truncate text-[10px] text-neutral-400">{ROLE_LABEL[me.role]}</small></span>}
         </button>
         {onToggle && (
@@ -344,11 +367,11 @@ function DockContents({ compact, active, go, onToggle, onTip }: {
 
 /** Command search: pages + shops. Used inline in the header (desktop) and under it (phone). */
 function useSearchHits(q: string) {
-  const tenants = useMockDb(d => d.tenants);
+  const tenants = useWsDb(d => d.tenants);
   return useMemo(() => {
     const s = q.trim().toLowerCase();
     const pages = ALL.filter(i => !s || i.label.toLowerCase().includes(s));
-    const shops = s && !apiOn("platform") ? tenants.filter(t => `${t.name} ${t.slug} ${t.ownerName} ${t.ownerPhone}`.toLowerCase().includes(s)).slice(0, 5) : [];
+    const shops = s ? tenants.filter(t => `${t.name} ${t.slug} ${t.ownerName} ${t.ownerPhone}`.toLowerCase().includes(s)).slice(0, 5) : [];
     return { pages, shops };
   }, [q, tenants]);
 }
@@ -369,7 +392,7 @@ function SearchResults({ q, active, onPick }: { q: string; active: string; onPic
           <p className="px-2.5 pb-1 pt-3 text-[10px] font-black uppercase tracking-[0.15em] text-neutral-400">Shops</p>
           {shops.map(t => (
             <button key={t.id} type="button" onMouseDown={e => e.preventDefault()} onClick={() => onPick(`/shops/${t.id}`)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-neutral-50">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-black text-[10px] font-black text-white">{t.name.slice(0, 1)}</span>
+              <ShopPicture t={t} size={28} />
               <span className="min-w-0"><b className="block truncate text-[12.5px] text-black">{t.name}</b><small className="text-[11px] text-neutral-500">/{t.slug} · {t.district}</small></span>
               <span className="ml-auto text-[11px] text-neutral-400">Inspect →</span>
             </button>
@@ -394,15 +417,18 @@ function useOutside(open: boolean, close: () => void) {
 
 const READ_KEY = "devengine_ws_read_notifications";
 function useNotifications() {
-  const db = useMockDb(d => d);
+  const db = useWsDb(d => d);
   const [read, setRead] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(READ_KEY) || "[]") as string[]; } catch { return []; } });
   const items = useMemo(() => {
     const now = Date.now() + db.settings.clockOffsetDays * 86400000;
     const out: { id: string; title: string; detail: string; path: string }[] = [];
-    if (apiOn("platform")) return out; // server notifications arrive with their sections
+    if (db.platform.trouble?.jobsStopped) out.push({ id: "jobs-stopped", title: "The background jobs have stopped", detail: "Nothing is billed, reminded or sent", path: "/settings/system" });
+    if (db.platform.trouble?.problems) out.push({ id: `problems:${db.platform.trouble.problems}`, title: `${db.platform.trouble.problems} problem${db.platform.trouble.problems === 1 ? "" : "s"} to look at`, detail: "Settings → Problems", path: "/settings/problems" });
+    db.platform.waiting?.forEach(a => out.push({ id: `app:${a.id}`, title: `${a.businessName} is waiting for verification`, detail: `Sent ${new Date(a.submittedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`, path: `/applications/${a.id}` }));
     db.platform.applications.filter(a => a.status === "pending").forEach(a => out.push({ id: `app:${a.id}`, title: `${a.businessName} is waiting for verification`, detail: `${a.ownerName} · ${a.district}`, path: `/applications/${a.id}` }));
-    db.platform.tickets.filter(t => t.status !== "solved" && new Date(t.slaDueAt).getTime() < now).forEach(t => out.push({ id: `sla:${t.id}`, title: `${t.id} breached its SLA`, detail: t.subject, path: `/support/${t.id}` }));
-    db.tenants.filter(t => t.status === "past_due" || t.status === "restricted").forEach(t => out.push({ id: `due:${t.id}:${t.status}`, title: `${t.name} is ${t.status === "restricted" ? "restricted" : "past due"}`, detail: "Open invoice needs a payment or follow-up", path: `/shops/${t.id}/billing` }));
+    db.platform.tickets.filter(t => t.status !== "solved" && new Date(t.slaDueAt).getTime() < now).forEach(t => out.push({ id: `sla:${t.id}`, title: `${t.number ?? t.id} breached its SLA`, detail: t.subject, path: `/support/${t.id}` }));
+    db.tenants.filter(t => t.status === "past_due" || t.status === "restricted").forEach(t => out.push({ id: `due:${t.id}:${t.status}`, title: `${t.name} is ${t.status === "restricted" ? "restricted" : "past due"}`, detail: connected ? t.district || "Needs a follow-up" : "Open invoice needs a payment or follow-up", path: `/shops/${t.id}/billing` }));
+    db.platform.desk?.claims.filter(c => c.status === "open").forEach(c => out.push({ id: `claim:${c.id}`, title: `${db.tenants.find(t => t.id === c.tenantId)?.name ?? "A shop"} says it paid`, detail: `Check ${c.ref}`, path: "/billing/claims" }));
     db.platform.sessions.filter(s => s.status === "requested").forEach(s => out.push({ id: `ss:${s.id}`, title: "Support access waiting for owner consent", detail: db.tenants.find(t => t.id === s.tenantId)?.name ?? "", path: `/shops/${s.tenantId}/support` }));
     return out;
   }, [db]);
@@ -430,10 +456,11 @@ function Shell({ route, go, onSignOut, onExit, children }: { route: WsRoute; go:
   const searchRef = useOutside(searchOpen, () => setSearchOpen(false));
   const notifRef = useOutside(notifOpen, () => setNotifOpen(false));
   const profileRef = useOutside(profileOpen, () => setProfileOpen(false));
-  const title = ALL.find(i => i.id === route.section)?.label ?? "Overview";
+  const platformName = useBrand().name;
+  const title = route.section === "account" ? "My account" : ALL.find(i => i.id === route.section)?.label ?? "Overview";
 
   useEffect(() => localStorage.setItem(DOCK_KEY, expanded ? "1" : "0"), [expanded]);
-  useEffect(() => { document.title = `${title} · DevEngine Super Admin`; }, [title]);
+  useEffect(() => { document.title = say(`${title} · DevEngine Super Admin`); }, [title, platformName]);
   useEffect(() => { window.scrollTo(0, 0); }, [route.section, route.id]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -486,9 +513,9 @@ function Shell({ route, go, onSignOut, onExit, children }: { route: WsRoute; go:
             <div className="flex h-[58px] items-center justify-between gap-3 px-3.5 sm:px-4">
               <div className="flex min-w-0 items-center gap-2.5">
                 <button type="button" aria-label="Open menu" onClick={() => setDrawer(true)} className={`${iconBtn} shrink-0 bg-neutral-50 lg:hidden`}><Icon name="menu" size={16} /></button>
-                <button type="button" onClick={onExit} title="Return to the DevEngine website" className="hidden shrink-0 items-center gap-2 rounded-lg px-1.5 py-1 transition hover:bg-neutral-100 sm:flex">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-black"><img src={devEngineFaviconImg} alt="" className="h-4 w-4 object-contain" /></span>
-                  <span className="text-[13.5px] font-bold tracking-tight">DevEngine</span>
+                <button type="button" onClick={onExit} title={say("Return to the DevEngine website")} className="hidden shrink-0 items-center gap-2 rounded-lg px-1.5 py-1 transition hover:bg-neutral-100 sm:flex">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-black"><BrandIcon className="h-4 w-4" /></span>
+                  <span className="text-[13.5px] font-bold tracking-tight">{brand.short}</span>
                 </button>
                 <span className="hidden h-5 w-px bg-neutral-200 sm:block" />
                 <div className="flex min-w-0 items-center gap-2">
@@ -546,7 +573,7 @@ function Shell({ route, go, onSignOut, onExit, children }: { route: WsRoute; go:
                   {profileOpen && (
                     <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-[264px] overflow-hidden rounded-2xl border border-neutral-200 bg-white p-2 shadow-2xl">
                       <div className="border-b border-neutral-100 px-3 py-2.5"><b className="block text-[12.5px]">{me.name}</b><small className="mt-0.5 block truncate text-[11px] text-neutral-500">{ROLE_LABEL[me.role]} · {me.email}</small></div>
-                      {[["settings", "Platform settings", "/settings"], ["activity", "Audit log", "/audit"], ["employees", "Team & roles", "/team"]].map(([i, l, p]) => (
+                      {[...(connected ? [["user", "My account", "/account"]] : []), ["settings", "Platform settings", "/settings"], ["activity", "Audit log", "/audit"], ["employees", "Team & roles", "/team"]].map(([i, l, p]) => (
                         <button key={p} type="button" onClick={() => { setProfileOpen(false); go(p); }} className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[12.5px] font-semibold hover:bg-neutral-50"><Icon name={i} size={14} className="text-neutral-500" />{l}</button>
                       ))}
                       {!apiOn("platform") && <p className="px-3 pb-1 pt-2.5 text-[10px] font-black uppercase tracking-[0.15em] text-neutral-400">Demo: switch role</p>}

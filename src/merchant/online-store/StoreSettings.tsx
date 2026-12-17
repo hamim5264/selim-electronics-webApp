@@ -1,29 +1,32 @@
 // Store settings (docs/phase-F §4.3): name, contact, checkout rules, accounts, SEO and tracking, closed mode, policies.
 import { useState } from "react";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { POLICY_KINDS, saveStoreSettingsTx } from "../../data/shop/storefront";
-import { useShop } from "../../data/shop/store";
-import type { PolicyKind, StoreSettings } from "../../data/shop/types";
+import { POLICY_KINDS, type PolicyKind, type StoreSettings } from "@devengine/core/storefront";
+import { shopConnected } from "../../data/shop/connected";
+import { useSaving } from "../../data/shop/shopActions";
 import { useEntitlement } from "../../entitlements";
 import { useLocale } from "../../i18n";
 import { MoneyInput, Select, StickySaveBar, TextInput, Toggle } from "../../ui/Form";
 import { useToast } from "../../ui/Toast";
 import { Card, PlanNote, Textarea, useWritable } from "../kit";
+import GatewayCard from "./GatewayCard";
+import ImageField from "./ImageField";
+import { useOnlineStore } from "./store";
 
 export default function StoreSettingsPanel() {
   const { tr } = useLocale();
   const { can } = useEntitlement();
   const writable = useWritable();
-  const run = useShopRun();
+  const st = useOnlineStore();
+  const [busy, saving] = useSaving();
   const toast = useToast();
-  const current = useShop(d => d.store.settings);
+  const current = st.settings;
   const [s, setS] = useState<StoreSettings>(current);
   const dirty = JSON.stringify(s) !== JSON.stringify(current);
   const c = s.checkout;
   const setC = (p: Partial<StoreSettings["checkout"]>) => setS({ ...s, checkout: { ...c, ...p } });
   const online = can("storefront.online_payment");
   const accounts = can("storefront.customer_accounts");
-  const save = () => { try { run((d, x) => saveStoreSettingsTx(d, s, x)); toast(tr("Settings saved", "সেটিংস সেভ হয়েছে")); } catch (e) { toast(errorText(e), "error"); } };
+  const save = () => void saving(async () => { setS((await st.saveSettings(s)).settings); toast(tr("Settings saved", "সেটিংস সেভ হয়েছে")); });
   const POLICY: Record<PolicyKind, string> = { shipping: tr("Shipping", "ডেলিভারি"), returns: tr("Returns & refunds", "ফেরত ও রিফান্ড"), privacy: tr("Privacy", "গোপনীয়তা"), terms: tr("Terms", "শর্তাবলি") };
   return (
     <fieldset disabled={!writable} className="space-y-4">
@@ -44,6 +47,7 @@ export default function StoreSettingsPanel() {
           <div className="space-y-3">
             <Toggle checked={c.cod} onChange={v => setC({ cod: v })} label={tr("Cash on delivery", "ক্যাশ অন ডেলিভারি")} />
             <Toggle checked={c.online && online} disabled={!online} onChange={v => setC({ online: v })} label={tr("Online payment (bKash, Nagad, card)", "অনলাইন পেমেন্ট (বিকাশ, নগদ, কার্ড)")} description={online ? undefined : tr("Not in your plan", "আপনার প্ল্যানে নেই")} />
+            {online && shopConnected && c.online && !st.gateway && <PlanNote>{tr("Connect SSLCommerz below, or customers won't see this choice.", "নিচে SSLCommerz যুক্ত করুন, নাহলে গ্রাহক এই অপশন দেখবেন না।")}</PlanNote>}
             {!online && <PlanNote>{tr("Online payment needs a higher plan.", "অনলাইন পেমেন্টের জন্য বড় প্ল্যান লাগবে।")}</PlanNote>}
             <Select label={tr("Delivery charge in advance (COD)", "আগে ডেলিভারি চার্জ (সিওডি)")} value={c.advanceDeliveryCharge} onChange={v => setC({ advanceDeliveryCharge: v as StoreSettings["checkout"]["advanceDeliveryCharge"] })}
               hint={tr("Risky buyers must verify by OTP or pay the delivery charge first.", "ঝুঁকিপূর্ণ ক্রেতাকে ওটিপি যাচাই বা ডেলিভারি চার্জ আগে দিতে হবে।")}
@@ -58,7 +62,7 @@ export default function StoreSettingsPanel() {
           <div className="space-y-3">
             <TextInput label={tr("Page title", "পেজ টাইটেল")} value={s.seo.title} onChange={e => setS({ ...s, seo: { ...s.seo, title: e.target.value } })} hint={`${s.seo.title.length}/60`} />
             <Textarea label={tr("Description", "বিবরণ")} value={s.seo.description} onChange={v => setS({ ...s, seo: { ...s.seo, description: v } })} hint={`${s.seo.description.length}/160`} />
-            <TextInput label={tr("Share image URL", "শেয়ার ছবির URL")} value={s.seo.ogImage} onChange={e => setS({ ...s, seo: { ...s.seo, ogImage: e.target.value } })} />
+            <ImageField label={shopConnected ? tr("Picture when the link is shared", "লিংক শেয়ার করলে যে ছবি") : tr("Share image URL", "শেয়ার ছবির URL")} value={s.seo.ogImage} onChange={v => setS({ ...s, seo: { ...s.seo, ogImage: v } })} />
             <div className="grid gap-3 sm:grid-cols-2">
               <TextInput label="Facebook Pixel ID" value={s.pixelId} onChange={e => setS({ ...s, pixelId: e.target.value.replace(/\D/g, "") })} />
               <TextInput label="Google Analytics 4 ID" placeholder="G-XXXXXXX" value={s.ga4Id} onChange={e => setS({ ...s, ga4Id: e.target.value.trim() })} />
@@ -77,7 +81,8 @@ export default function StoreSettingsPanel() {
           {POLICY_KINDS.map(k => <Textarea key={k} label={POLICY[k]} rows={5} value={s.policies[k]} onChange={v => setS({ ...s, policies: { ...s.policies, [k]: v } })} />)}
         </div>
       </Card>
-      <StickySaveBar dirty={dirty} onSave={save} onDiscard={() => setS(current)} />
+      {shopConnected && <GatewayCard allowed={online} writable={writable} />}
+      <StickySaveBar dirty={dirty} saving={busy} onSave={save} onDiscard={() => setS(current)} />
     </fieldset>
   );
 }

@@ -87,6 +87,7 @@ Body:
 
 ### 3.3 Platform settings tabs
 
+- **Branding** (API mode, added 16 Dec 2026): platform name, logo, logo for dark backgrounds, tab icon. Used on the website, sign-in pages, shop admins, messages, PDFs and receipts.
 - **General:** platform name, support WhatsApp, default language.
 - **Lifecycle:** grace days, restriction days, retention days, trial default.
 - **Tax:** VAT on SaaS invoices, platform BIN.
@@ -387,3 +388,8 @@ Format notes:
 - **Gateway keys:** these are masked placeholders. Real credentials will live only in Worker secrets.
 - **Still simulated:** SMS, email, KYC image zoom, courier area-mapping upload and real payments. Each shows a "simulated" toast.
 
+These notes are about the prototype only. In API mode (`npm run dev:connected`) Super Admin shows only the server's data: see `backend/docs/phases/H1-identity-platform.md`, "Super Admin completed".
+
+**Database (16 Dec 2026, API mode, owner only).** `/workspace/database`: size, growth, use and slowest queries; every table with its rows, structure, connections and size; search, filter, add, edit, delete, CSV, JSON and a ZIP of everything. See ADR-012.
+
+**Map of all connections.** `/workspace/database/map` (and `/map/<table>`): all tables and links in one picture. Map puts them in areas; Tree opens branch by branch from the middle. Light runs from a table to the one it belongs to; pressing a table lights its links. Only structure, so no password. Movement stops with the pause button or when the device asks for less motion.

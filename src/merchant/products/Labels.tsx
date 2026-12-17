@@ -16,12 +16,20 @@ import { EmptyState } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
 import { Card, Page, ProductPicker, QtyInput, printNode, productName, useMerchantNav, useWritable } from "../kit";
 import { code128Modules, code128Valid, ean13Complete, ean13Modules } from "./barcode";
+import { packPrice } from "@devengine/core/packs";
+import { packsOf } from "../pos/cartLines";
+import { unitName } from "../kit";
 import { ModuleTabs } from "./shared";
 
-type TemplateId = "roll38" | "roll50" | "a4_3x8" | "a4_4x10";
-const TEMPLATES: Record<TemplateId, { en: string; bn: string; w: number; h: number; cols?: number; rows?: number }> = {
+type QItem = { productId: string; qty: number; unitId?: string };
+const qKey = (q: QItem) => `${q.productId}|${q.unitId ?? ""}`;
+
+type TemplateId = "roll38" | "roll50" | "roll50x30" | "a4_65" | "a4_3x8" | "a4_4x10";
+const TEMPLATES: Record<TemplateId, { en: string; bn: string; w: number; h: number; cols?: number; rows?: number; /** margins and gap of a ready-cut sheet */ pad?: string; gap?: string }> = {
   roll38: { en: "Roll 38 × 25 mm", bn: "রোল ৩৮ × ২৫ মিমি", w: 38, h: 25 },
   roll50: { en: "Roll 50 × 25 mm", bn: "রোল ৫০ × ২৫ মিমি", w: 50, h: 25 },
+  roll50x30: { en: "Roll 50 × 30 mm", bn: "রোল ৫০ × ৩০ মিমি", w: 50, h: 30 },
+  a4_65: { en: "A4 sheet, 5 × 13", bn: "A4 শিট, ৫ × ১৩", w: 38.1, h: 21.2, cols: 5, rows: 13, pad: "10.7mm 4.75mm", gap: "2.5mm" },
   a4_3x8: { en: "A4 sheet, 3 × 8", bn: "A4 শিট, ৩ × ৮", w: 70, h: 37.125, cols: 3, rows: 8 },
   a4_4x10: { en: "A4 sheet, 4 × 10", bn: "A4 শিট, ৪ × ১০", w: 52.5, h: 29.7, cols: 4, rows: 10 },
 };
@@ -84,9 +92,10 @@ export default function Labels({ grnId }: { grnId?: string }) {
   const run = useShopRun();
   const db = useShop(d => d);
   const queue = db.labelQueue;
-  const [tpl, setTpl] = useState<TemplateId>("roll50");
-  const [symbology, setSymbology] = useState<Symbology>("code128");
-  const [fields, setFields] = useState<Fields>({ nameEn: true, nameBn: false, price: true, mrp: false, barcode: true, sku: false, shop: true });
+  const saved = db.settings.labels;
+  const [tpl, setTpl] = useState<TemplateId>(() => ({ "38x25": "roll38", "50x25": "roll50", "50x30": "roll50x30", a4_65: "a4_65" } as const)[saved.size]);
+  const [symbology, setSymbology] = useState<Symbology>(saved.barcode);
+  const [fields, setFields] = useState<Fields>(() => ({ nameEn: saved.fields.name, nameBn: false, price: saved.fields.price, mrp: saved.fields.mrp, barcode: saved.fields.barcode, sku: saved.fields.sku, shop: saved.fields.shop }));
   const [picker, setPicker] = useState(false);
   const added = useRef<string | null>(null);
 
@@ -98,21 +107,26 @@ export default function Labels({ grnId }: { grnId?: string }) {
     if (!grn) { toast(tr("That delivery wasn't found", "চালানটি পাওয়া যায়নি"), "error"); go("products/labels"); return; }
     run(d => {
       const q = d.labelQueue.map(x => ({ ...x }));
-      grn.lines.forEach(l => { const ex = q.find(x => x.productId === l.productId); if (ex) ex.qty += Math.ceil(l.qty); else q.push({ productId: l.productId, qty: Math.ceil(l.qty) }); });
+      grn.lines.forEach(l => { const ex = q.find(x => x.productId === l.productId && !x.unitId); if (ex) ex.qty += Math.ceil(l.qty); else q.push({ productId: l.productId, qty: Math.ceil(l.qty) }); });
       return { ...d, labelQueue: q };
     });
     toast(tr("Labels added for {no}", "{no}-এর লেবেল যোগ হয়েছে", { no: grn.number }));
     go("products/labels");
   }, [grnId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const setQueue = (fn: (q: { productId: string; qty: number }[]) => { productId: string; qty: number }[]) => run(d => ({ ...d, labelQueue: fn(d.labelQueue.map(x => ({ ...x }))).filter(x => x.qty > 0) }));
-  const add = (p: Product) => setQueue(q => { const ex = q.find(x => x.productId === p.id); if (ex) ex.qty += 1; else q.push({ productId: p.id, qty: 1 }); return q; });
+  const setQueue = (fn: (q: QItem[]) => QItem[]) => run(d => ({ ...d, labelQueue: fn(d.labelQueue.map(x => ({ ...x }))).filter(x => x.qty > 0) }));
+  const add = (p: Product) => setQueue(q => { const ex = q.find(x => x.productId === p.id && !x.unitId); if (ex) ex.qty += 1; else q.push({ productId: p.id, qty: 1 }); return q; });
 
+  /** The carton as a label shows it: its own barcode and price. The name says how many are in it (nameOf). */
+  const labelOf = (p: Product, unitId?: string): Product & { pack?: string } => {
+    const k = unitId ? packsOf(p).find(x => x.unitId === unitId && x.barcode) : undefined;
+    return k ? { ...p, barcode: k.barcode, price: packPrice(k, { price: p.price, priceListId: null }).price, mrp: undefined, pack: `${unitName(db, k.unitId)} (${k.factor})` } : p;
+  };
   const t = TEMPLATES[tpl];
-  const items = queue.map(q => ({ q, p: db.products.find(p => p.id === q.productId) })).filter((x): x is { q: { productId: string; qty: number }; p: Product } => !!x.p);
+  const items = queue.map(q => ({ q, p: db.products.find(p => p.id === q.productId) })).filter((x): x is { q: QItem; p: Product } => !!x.p).map(x => ({ ...x, p: labelOf(x.p, x.q.unitId) }));
   const total = items.reduce((s, x) => s + x.q.qty, 0);
   const sheetCount = t.cols ? Math.ceil(total / (t.cols * (t.rows ?? 1))) : 0;
-  const nameOf = (p: Product) => productName(db, p, false);
+  const nameOf = (p: Product & { pack?: string }) => `${productName(db, p, false)}${p.pack ? ` · ${p.pack}` : ""}`;
   const nameBnOf = (p: Product) => { const parent = p.parentId ? db.products.find(x => x.id === p.parentId) : undefined; const b = parent?.nameBn || p.nameBn; return b ? (p.attributes && parent ? `${b} · ${Object.values(p.attributes).join(" / ")}` : b) : ""; };
   const shop = bn ? db.settings.nameBn || db.settings.nameEn : db.settings.nameEn;
   const render = (p: Product, key: string | number) => <Label key={key} p={p} t={t} fields={fields} symbology={symbology} shop={shop} name={nameOf(p)} nameBn={nameBnOf(p)} money={n => money(n)} />;
@@ -128,14 +142,14 @@ export default function Labels({ grnId }: { grnId?: string }) {
       const pages = Array.from({ length: Math.ceil(flat.length / per) }, (_, i) => flat.slice(i * per, i * per + per));
       printNode(
         <>{pages.map((pg, i) => (
-          <div key={i} style={{ width: "210mm", height: "297mm", display: "grid", gridTemplateColumns: `repeat(${t.cols}, ${t.w}mm)`, gridAutoRows: `${t.h}mm`, alignContent: "start", pageBreakAfter: i < pages.length - 1 ? "always" : "auto", breakAfter: i < pages.length - 1 ? "page" : "auto", overflow: "hidden" }}>
+          <div key={i} style={{ width: "210mm", height: "297mm", display: "grid", gridTemplateColumns: `repeat(${t.cols}, ${t.w}mm)`, gridAutoRows: `${t.h}mm`, alignContent: "start", boxSizing: "border-box", padding: t.pad, columnGap: t.gap, pageBreakAfter: i < pages.length - 1 ? "always" : "auto", breakAfter: i < pages.length - 1 ? "page" : "auto", overflow: "hidden" }}>
             {pg.map((p, j) => render(p, j))}
           </div>
         ))}</>,
         "A4", "0",
       );
     } else {
-      printNode(<>{flat.map((p, i) => <div key={i} style={{ pageBreakAfter: i < flat.length - 1 ? "always" : "auto", breakAfter: i < flat.length - 1 ? "page" : "auto" }}>{render(p, i)}</div>)}</>, `${t.w}mm ${t.h}mm`, "0");
+      printNode(<>{flat.map((p, i) => <div key={i} style={{ pageBreakAfter: i < flat.length - 1 ? "always" : "auto", breakAfter: i < flat.length - 1 ? "page" : "auto" }}>{render(p, i)}</div>)}</>, `${t.w}mm ${t.h}mm`, "0", { label: { w: t.w, h: t.h } });
     }
   };
 
@@ -161,14 +175,20 @@ export default function Labels({ grnId }: { grnId?: string }) {
           ) : (
             <ul className="divide-y divide-neutral-100">
               {items.map(({ q, p }) => (
-                <li key={q.productId} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <li key={qKey(q)} className="flex flex-wrap items-center gap-3 px-4 py-3">
                   <ProductThumb src={p.img} name={p.nameEn} size={40} className="rounded-xl" />
                   <span className="min-w-0 flex-1 basis-40">
                     <span className="block truncate text-[13.5px] font-semibold">{productName(db, p, bn)}</span>
                     <span className="block truncate text-[12px] text-neutral-500">{p.barcode || p.sku} · {money(p.price)}{!p.barcode ? ` · ${tr("no barcode, SKU used", "বারকোড নেই, SKU")}` : ""}</span>
                   </span>
-                  <QtyInput size="sm" min={0} max={999} value={q.qty} label={`Labels for ${p.nameEn}`} onChange={n => setQueue(qs => qs.map(x => (x.productId === q.productId ? { ...x, qty: n } : x)))} />
-                  <button aria-label={tr("Remove", "সরান")} disabled={!writable} onClick={() => setQueue(qs => qs.filter(x => x.productId !== q.productId))} className="p-1 text-neutral-400 hover:text-red-600"><Icon name="trash" size={16} /></button>
+                  {packsOf(p).length > 0 && (
+                    <select aria-label={tr("Label for", "লেবেল")} value={q.unitId ?? ""} disabled={!writable} onChange={e => { const unitId = e.target.value || undefined; setQueue(qs => (qs.some(x => x.productId === q.productId && x.unitId === unitId) ? qs : qs.map(x => (qKey(x) === qKey(q) ? { ...x, unitId } : x)))); }} className="h-8 max-w-[150px] rounded-xl border border-neutral-200 bg-white px-2 text-[12.5px] font-semibold">
+                      <option value="">{unitName(db, p.unitId, bn)}</option>
+                      {packsOf(p).map(k => <option key={k.unitId} value={k.unitId} disabled={!k.barcode}>{unitName(db, k.unitId, bn)} ({k.factor}){k.barcode ? "" : ` · ${tr("no barcode", "বারকোড নেই")}`}</option>)}
+                    </select>
+                  )}
+                  <QtyInput size="sm" min={0} max={999} value={q.qty} label={`Labels for ${p.nameEn}`} onChange={n => setQueue(qs => qs.map(x => (qKey(x) === qKey(q) ? { ...x, qty: n } : x)))} />
+                  <button aria-label={tr("Remove", "সরান")} disabled={!writable} onClick={() => setQueue(qs => qs.filter(x => qKey(x) !== qKey(q)))} className="p-1 text-neutral-400 hover:text-red-600"><Icon name="trash" size={16} /></button>
                 </li>
               ))}
             </ul>

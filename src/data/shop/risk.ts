@@ -1,8 +1,10 @@
 // COD risk (docs/phase-E §3.3, §5.6): delivery success for one phone number, from this shop's orders and,
 // when the shop shares, the platform network. The network only ever holds counts per hashed phone.
+import { riskSnapshot } from "@devengine/core/orders";
 import { normalizePhone } from "./smartPaste";
-import type { RiskLevel, RiskSnapshot, ShopDb } from "./types";
+import type { RiskSnapshot, ShopDb } from "./types";
 
+export { levelFor } from "@devengine/core/orders";
 const DAY = 86400000;
 /**
  * Stand-in for sha256(pepper + E.164) (phase H hashes on the server with a secret pepper).
@@ -42,28 +44,11 @@ export function shopCounts(db: Pick<ShopDb, "orders">, phone: string, now: Date,
   return c;
 }
 
-export function levelFor(delivered: number, returned: number, blocked: boolean, recentReturn: boolean): RiskLevel {
-  if (blocked) return "high";
-  const total = delivered + returned;
-  if (!total) return "new";
-  const pct = (delivered / total) * 100;
-  if (pct < 60) return "high";
-  if (pct < 85 || recentReturn) return "watch";
-  return delivered >= 3 ? "trusted" : "new";
-}
-
 /** The badge for a phone. `network` is false when the shop opted out of sharing (then it cannot read the network either). */
 export function riskFor(db: Pick<ShopDb, "orders" | "blocklist" | "settings">, phone: string, now: Date, opts: { network?: boolean; excludeOrderId?: string } = {}): RiskSnapshot {
   const p = normalizePhone(phone) ?? "";
   const own = shopCounts(db, p, now, opts.excludeOrderId);
   const useNet = (opts.network ?? true) && db.settings.orders.networkSharing;
   const net = useNet ? NETWORK[phoneHash(p)] : undefined;
-  const delivered = own.delivered + (net?.delivered ?? 0), returned = own.returned + (net?.returned ?? 0), cancelled = own.cancelled + (net?.cancelled ?? 0);
-  const blocked = db.blocklist.some(b => normalizePhone(b.phone) === p);
-  const hasOwn = own.delivered + own.returned + own.cancelled > 0, hasNet = !!net && net.delivered + net.returned + net.cancelled > 0;
-  return {
-    level: levelFor(delivered, returned, blocked, own.recentReturn), delivered, returned, cancelled,
-    successPct: delivered + returned ? Math.round((delivered / (delivered + returned)) * 100) : null,
-    source: hasOwn && hasNet ? "both" : hasOwn ? "shop" : hasNet ? "network" : "none", blocked, recentReturn: own.recentReturn, at: now.toISOString(),
-  };
+  return riskSnapshot(own, net, db.blocklist.some(b => normalizePhone(b.phone) === p), now);
 }

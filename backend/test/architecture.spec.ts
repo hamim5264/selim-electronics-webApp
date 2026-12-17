@@ -37,6 +37,16 @@ describe("architecture rules", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("only billing works in a shop and in platform mode at once (ADR-009)", () => {
+    const offenders = all.filter((f) => !f.path.startsWith("modules/billing/") && f.path !== "db/tenant-db.ts" && /\brunBilling\b/.test(f.text)).map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+
+  it("only the database manager opens the database like that (ADR-012)", () => {
+    const offenders = all.filter((f) => !f.path.startsWith("modules/database/") && !f.path.startsWith("db/") && /\bDataDb\b/.test(f.text)).map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+
   it("never uses the unsafe raw-SQL methods", () => {
     const offenders = all.filter((f) => /\$(queryRawUnsafe|executeRawUnsafe)\b/.test(f.text)).map((f) => f.path);
     expect(offenders).toEqual([]);

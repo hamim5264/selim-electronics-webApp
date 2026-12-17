@@ -1,6 +1,7 @@
 // Browser-only mock database. Screens never touch this directly: they go through
 // src/data/source.ts (DataSource) or the hooks in src/data/hooks.ts.
 
+import { anyApi } from "../../api/config";
 import { useRef, useSyncExternalStore } from "react";
 import type { MockDb, Tenant } from "../types";
 import { FEATURE_KEYS, type FeatureKey } from "../../entitlements/catalogue";
@@ -125,5 +126,5 @@ export function useMockDb<T>(select: (db: MockDb) => T): T {
 
 /** "Now" including the developer clock offset (used to demo trials and expiries). */
 export function mockNow(): Date {
-  return new Date(Date.now() + db.settings.clockOffsetDays * 86400000);
+  return new Date(Date.now() + (anyApi() ? 0 : db.settings.clockOffsetDays * 86400000)); // connected: the real clock
 }

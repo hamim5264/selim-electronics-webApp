@@ -2,6 +2,7 @@
 // Moved out of the old components/SuperAdminViews.tsx (the rest of that file was replaced by workspace/sections).
 import { useState } from "react";
 import { AuditCategory, PlatformContentState, PlatformState } from "../../platform/platformState";
+import { say } from "../../brand";
 
 export type WebsiteContentProps = {
   state: PlatformState;
@@ -111,7 +112,7 @@ export default function WebsiteContent(props: WebsiteContentProps) {
       <PanelTitle
         eyebrow="Live public CMS"
         title="Website content & customer app"
-        text="Edit homepage hero copy, service maintenance banners, Play Store / App Store guest app links, and featured buyer apps — updates reflect live on the public DevEngine website."
+        text={say("Edit homepage hero copy, service maintenance banners, Play Store / App Store guest app links, and featured buyer apps — updates reflect live on the public DevEngine website.")}
         action={
           <button
             type="button"

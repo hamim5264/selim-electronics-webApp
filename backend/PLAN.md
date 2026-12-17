@@ -40,7 +40,7 @@ Versions checked on 11 Dec 2026 with `npm view` and Docker Hub. Re-check before 
 | Web server | Caddy | 2.11 | On-demand TLS for shops' own domains |
 | Files | Cloudflare R2 (S3 API) | — | From H2 |
 | Hosting | Docker Compose on Hostinger KVM VPS | — | Staging and production in H10 |
-| Storefront | Next.js | current at H6 | Added in H6 |
+| Storefront | Next.js | 16.5 | `storefront/`, no database access |
 
 **Not using:** Supabase, Cloudflare Workers, GraphQL, microservices, Kubernetes, schema-per-tenant.
 
@@ -66,7 +66,7 @@ Request pipeline, tenancy and roles: design §5 and §7. API conventions (paths,
 
 ```
 SELIM ELECTRONICS/
-├── package.json                  web app + workspaces: ["backend", "packages/*"] (+ "storefront" in H6)
+├── package.json                  web app + workspaces: ["backend", "packages/*", "storefront"]
 ├── src/  index.html  vite.config.ts  tsconfig.json      web app (unchanged location)
 ├── packages/
 │   ├── core/                     @devengine/core: pure business rules + their tests (no React, no I/O)
@@ -118,15 +118,17 @@ Status: ☐ not started · ◐ in progress · ☑ done (all exit criteria verifi
 | Step | Area | Status | File | Exit criteria (short) |
 |---|---|---|---|---|
 | H0 | Foundation (local) | ☑ | [H0-foundation.md](docs/phases/H0-foundation.md) | Web still runs; API + worker start; RLS + isolation harness works and bites; 43 backend tests green. (CI runs once pushed) |
-| H1 | Identity and platform | ◐ (parts 1–3 done; flags/announcements/tickets left) | [H1-identity-platform.md](docs/phases/H1-identity-platform.md) | Sign-up → approve → owner signs in → `/context` returns entitlements; Super Admin on real data |
-| H2 | Catalogue and stock | ☐ | [H2-catalogue-stock.md](docs/phases/H2-catalogue-stock.md) | Stock equals the sum of movements; images upload to R2 |
-| H3 | Sales and POS | ☐ | [H3-sales-pos.md](docs/phases/H3-sales-pos.md) | Last-unit concurrency test; offline sale syncs once after retries; Z-report matches |
-| H4 | Money and customers | ☐ | [H4-money-customers.md](docs/phases/H4-money-customers.md) | Khata and supplier balances match ledgers; promotions match `core` |
-| H5 | Orders and delivery | ☐ | [H5-orders-delivery.md](docs/phases/H5-orders-delivery.md) | Two couriers in sandbox; webhooks update status; payout matching |
-| H6 | Storefront | ☐ | [H6-storefront.md](docs/phases/H6-storefront.md) | Server-rendered product pages; Lighthouse ≥ 90; COD + online checkout in staging |
-| H7 | Settings, staff, HR, notifications | ☐ | [H7-settings-staff-hr.md](docs/phases/H7-settings-staff-hr.md) | Payroll matches fixtures; live notifications; real SMS to test numbers |
-| H8 | DevEngine billing | ☐ | [H8-billing.md](docs/phases/H8-billing.md) | Full lifecycle with a shifted clock |
-| H9 | Reports and VAT | ☐ | [H9-reports-vat.md](docs/phases/H9-reports-vat.md) | Reports match fixtures; accountant signs off Mushak |
+| H1 | Identity and platform | ☑ (local) | [H1-identity-platform.md](docs/phases/H1-identity-platform.md) | Sign-up → approve → owner signs in → `/context` returns entitlements; Super Admin on real data, completed 16 Dec 2026 |
+| H2 | Catalogue and stock | ☑ (local; R2 in H10) | [H2-catalogue-stock.md](docs/phases/H2-catalogue-stock.md) | Stock equals the sum of movements; images upload to R2 |
+| H3 | Sales and POS | ☑ (local) | [H3-sales-pos.md](docs/phases/H3-sales-pos.md) | Last-unit concurrency test; offline sale syncs once after retries; Z-report matches |
+| H4 | Money and customers | ☑ (local) | [H4-money-customers.md](docs/phases/H4-money-customers.md) | Khata and supplier balances match ledgers; promotions match `core` |
+| H5 | Orders and delivery | ◐ (local; courier accounts open) | [H5-orders-delivery.md](docs/phases/H5-orders-delivery.md) | Two couriers in sandbox; webhooks update status; payout matching |
+| H6 | Storefront | ◐ (local; staging and SSLCommerz account open) | [H6-storefront.md](docs/phases/H6-storefront.md) | Server-rendered product pages; Lighthouse ≥ 90; COD + online checkout in staging |
+| H7 | Settings, staff, HR, notifications | ◐ (local; SMS account open) | [H7-settings-staff-hr.md](docs/phases/H7-settings-staff-hr.md) | Payroll matches fixtures; live notifications; real SMS to test numbers |
+| H8 | DevEngine billing | ◐ (local; SSLCommerz account and staging open) | [H8-billing.md](docs/phases/H8-billing.md) | Full lifecycle with a shifted clock |
+| H9 | Reports and VAT | ◐ (local; VAT professional's review open) | [H9-reports-vat.md](docs/phases/H9-reports-vat.md) | Reports match fixtures; accountant signs off Mushak |
+| H9b | Market features and new plans | ◐ (local; WhatsApp, Facebook, TikTok and SMS accounts open) | [H9b-market-features.md](docs/phases/H9b-market-features.md) | Everything the market research found missing |
+| H9c | Websites by kind of business | ✅ (local) | [H9c-business-designs.md](docs/phases/H9c-business-designs.md) | Every kind of business has a design on the cheapest plan with a website |
 | H10 | Deploy, hardening and launch | ☐ | [H10-hardening-launch.md](docs/phases/H10-hardening-launch.md) | Staging + production up with backups restored once; design §15 checklist all ticked |
 
 After launch: Flutter shop/POS app (phase I), then a customer app if shops ask for it.
@@ -192,10 +194,10 @@ Sizing, memory limits per container, backups, server security and alerts: design
 | Product domain name (`app.`, `api.`, `cdn.`, shop subdomains) | H10 (deploy) | Open |
 | Hostinger data centre (by latency from Dhaka) | H10 (deploy) | Open |
 | Accounts: Cloudflare, Hostinger, Sentry, GitHub Container Registry access | H10 (deploy) | Open |
-| SMS aggregator | H1 (OTP) | Open |
+| SMS aggregator: SSL Wireless or Alpha SMS (both built in); an account with API access | H10 (deploy) | Open |
 | Courier sandbox accounts (Steadfast, Pathao first) | H5 | Open |
-| SSLCommerz and bKash merchant accounts (sandbox first; apply early) | H6 / H8 | Open |
-| Accountant for the Mushak review | H9 | Open |
+| SSLCommerz merchant account (sandbox first; apply early) | H6 / H8 | Open |
+| VAT professional for the Mushak review (samples: `docs/vat-review`) | Before launch | Open |
 | Lawyer for terms and privacy | H10 | Open |
 
 Local work never waits on these: H0–H9 are built and tested on a laptop. Where a provider is needed earlier (SMS, couriers, SSLCommerz), its sandbox is used, or a stub until the sandbox account exists. R2 uploads (H2) use a local S3-compatible container until the Cloudflare account exists.

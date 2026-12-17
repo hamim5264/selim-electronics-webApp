@@ -1,8 +1,8 @@
 // Khata settings: the reminder message, quiet (DND) hours, how long statement links last, when a due is overdue,
 // and the drawer variance that needs a reason.
 import { useState } from "react";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { saveCashSettingsTx, saveKhataSettingsTx } from "../../data/shop/setup";
+import { useMoneyActions } from "../../data/shop/moneyActions";
+import { useSaving } from "../../data/shop/shopActions";
 import { useShop } from "../../data/shop/store";
 import { useLocale } from "../../i18n";
 import Button from "../../ui/Button";
@@ -14,22 +14,21 @@ import { TakaInput } from "../inventory/shared";
 
 export default function KhataSettings({ onClose }: { onClose: () => void }) {
   const { tr, num } = useLocale();
-  const run = useShopRun();
+  const actions = useMoneyActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const settings = useShop(d => d.settings);
   const [k, setK] = useState(settings.khata);
   const [variance, setVariance] = useState(settings.cash.varianceReasonOver);
   const hours = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }));
-  const save = () => {
-    try {
-      run((d, ctx) => saveCashSettingsTx(saveKhataSettingsTx(d, k, ctx), { varianceReasonOver: variance }, ctx));
-      toast(tr("Settings saved", "সেটিংস সংরক্ষিত"), "success");
-      onClose();
-    } catch (e) { toast(errorText(e), "error"); }
-  };
+  const save = () => saving(async () => {
+    await actions.saveKhataSettings(k, variance);
+    toast(tr("Settings saved", "সেটিংস সংরক্ষিত"), "success");
+    onClose();
+  });
   return (
     <Dialog open onClose={onClose} size="lg" title={tr("Khata and cash settings", "খাতা ও নগদ সেটিংস")}
-      footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button onClick={save}>{tr("Save", "সংরক্ষণ")}</Button></>}>
+      footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button loading={busy} onClick={() => void save()}>{tr("Save", "সংরক্ষণ")}</Button></>}>
       <div className="space-y-3">
         <Textarea label={tr("Reminder message", "রিমাইন্ডার বার্তা")} value={k.reminderTemplate} onChange={v => setK({ ...k, reminderTemplate: v })} rows={3}
           hint={tr("Use {customer} {shop} {amount} {pay_link}", "{customer} {shop} {amount} {pay_link} ব্যবহার করুন")} />

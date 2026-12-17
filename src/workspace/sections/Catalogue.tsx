@@ -1,6 +1,6 @@
 // /workspace/catalogue, /flags and /addons.
+import { say } from "../../brand";
 import { useState } from "react";
-import { useMockDb } from "../../data/mock/store";
 import type { Addon, FeatureFlag } from "../../data/types";
 import { FEATURES, FEATURES_BN, FEATURE_GROUPS, FEATURE_KEYS, LIMITS, LIMIT_KEYS, type FeatureKey, type LimitKey } from "../../entitlements";
 import { useLocale } from "../../i18n";
@@ -11,9 +11,8 @@ import Icon from "../../ui/Icon";
 import Sheet from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
 import { useConfirm, usePrompt } from "../../ui/Confirm";
-import { saveFlag } from "../actions";
 import { W, connected, errorText, useWsDb } from "../wsData";
-import { effectiveFor } from "./Shop360";
+import { effectiveFor } from "../effective";
 import { Card, NoPermission, SearchBox, Textarea, useCan } from "../kit";
 
 // ── catalogue ───────────────────────────────────────────────────────────────────
@@ -46,13 +45,13 @@ export default function Catalogue() {
     toast(`${label(k)} resumed`);
   };
   const [open, setOpen] = useState<FeatureKey | null>(null);
-  const label = (k: FeatureKey) => edits[k]?.labelEn ?? FEATURES[k].label;
+  const label = (k: FeatureKey) => edits[k]?.labelEn ?? say(FEATURES[k].label);
   const inPlans = (k: FeatureKey) => plans.filter(p => versions.some(v => v.planId === p.id && v.features.includes(k))).map(p => p.nameEn);
   const sel = open ? { k: open, e: edits[open] ?? {} } : null;
   const [form, setForm] = useState({ labelEn: "", labelBn: "", description: "", beta: false, showOnPricing: true });
   const start = (k: FeatureKey) => {
     const e = edits[k] ?? {};
-    setForm({ labelEn: e.labelEn ?? FEATURES[k].label, labelBn: e.labelBn ?? FEATURES_BN[k].label, description: e.description ?? FEATURES[k].description, beta: !!e.beta, showOnPricing: e.showOnPricing ?? true });
+    setForm({ labelEn: e.labelEn ?? say(FEATURES[k].label), labelBn: e.labelBn ?? say(FEATURES_BN[k].label), description: e.description ?? say(FEATURES[k].description), beta: !!e.beta, showOnPricing: e.showOnPricing ?? true });
     setOpen(k);
   };
 
@@ -83,7 +82,7 @@ export default function Catalogue() {
                         {edits[k]?.beta && <StatusBadge tone="brand" dot={false}>beta</StatusBadge>}
                         {edits[k]?.showOnPricing === false && <StatusBadge dot={false}>hidden on pricing</StatusBadge>}
                       </div>
-                      <div className="mt-0.5 truncate text-[12.5px] text-neutral-500">{edits[k]?.paused ? `Paused: ${edits[k]!.paused!.reason}` : edits[k]?.description ?? FEATURES[k].description}</div>
+                      <div className="mt-0.5 truncate text-[12.5px] text-neutral-500">{edits[k]?.paused ? `Paused: ${edits[k]!.paused!.reason}` : edits[k]?.description ?? say(FEATURES[k].description)}</div>
                     </div>
                     <span className="hidden shrink-0 text-[12px] text-neutral-500 sm:block">{inPlans(k).join(", ") || "No plan"}</span>
                   </button>
@@ -132,29 +131,54 @@ export default function Catalogue() {
 
 // ── flags ───────────────────────────────────────────────────────────────────────
 export function Flags() {
-  const flags = useMockDb(d => d.platform.flags);
-  const tenants = useMockDb(d => d.tenants);
+  const flags = useWsDb(d => d.platform.flags);
+  const tenants = useWsDb(d => d.tenants);
   const can = useCan();
   const toast = useToast();
   const [edit, setEdit] = useState<FeatureFlag | null>(null);
+  const [adding, setIsAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const isNew = !!edit && !flags.some(f => f.key === edit.key);
+  const valid = !!edit && edit.label.trim().length > 1 && /^flag\.[a-z0-9_]{2,40}$/.test(edit.key);
+  const save = async () => {
+    if (!edit) return;
+    setBusy(true);
+    try {
+      await W.saveFlag({ ...edit, label: edit.label.trim() });
+      toast(`${edit.label} saved`);
+      setEdit(null);
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
   const MODE: Record<FeatureFlag["mode"], string> = { off: "Off", tenants: "Listed shops", percent: "% rollout", all: "On for all" };
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Sell" title="Feature flags" subtitle="Rollout switches for unfinished work. Kept separate from what plans sell." />
+      <PageHeader eyebrow="Sell" title="Feature flags" subtitle="Rollout switches for unfinished work. Kept separate from what plans sell." actions={can("catalogue.edit") && <Button icon="plus" onClick={() => { setIsAdding(true); setEdit({ key: "flag.", label: "", description: "", mode: "off", percent: 0, tenantIds: [], updatedAt: "" }); }}>New flag</Button>} />
+      {flags.length === 0 && <Card><p className="text-[13px] text-neutral-500">No flags yet. Add one when a feature should reach a few shops before everyone.</p></Card>}
       <div className="grid gap-3 md:grid-cols-2">
         {flags.map(f => (
           <Card key={f.key} title={f.label} subtitle={f.description} actions={<StatusBadge tone={f.mode === "off" ? "neutral" : f.mode === "all" ? "success" : "brand"}>{f.mode === "percent" ? `${f.percent}%` : f.mode === "tenants" ? `${f.tenantIds.length} shops` : MODE[f.mode]}</StatusBadge>}>
             <div className="flex items-center justify-between gap-3">
               <code className="text-[12px] text-neutral-500">{f.key}</code>
-              {can("catalogue.edit") ? <Button size="sm" variant="secondary" onClick={() => setEdit(f)}>Change rollout</Button> : <span className="text-[12px] text-neutral-400">View only</span>}
+              {can("catalogue.edit") ? <Button size="sm" variant="secondary" onClick={() => { setIsAdding(false); setEdit(f); }}>Change rollout</Button> : <span className="text-[12px] text-neutral-400">View only</span>}
             </div>
             {f.mode === "percent" && <div className="mt-3 h-2 overflow-hidden rounded-full bg-neutral-100"><div className="h-full rounded-full bg-brand" style={{ width: `${f.percent}%` }} /></div>}
           </Card>
         ))}
       </div>
-      <Sheet open={!!edit} onClose={() => setEdit(null)} title={edit?.label ?? ""} footer={<Button block onClick={() => { if (edit) { saveFlag(edit); toast(`${edit.label} updated`); setEdit(null); } }}>Save rollout</Button>}>
+      <Sheet open={!!edit} onClose={() => setEdit(null)} title={adding ? "New flag" : edit?.label ?? ""} footer={<Button block disabled={!valid || (adding && !isNew)} loading={busy} onClick={() => void save()}>{adding ? "Add flag" : "Save rollout"}</Button>}>
         {edit && (
           <div className="space-y-4">
+            {adding && (
+              <>
+                <TextInput label="Name" value={edit.label} onChange={e => setEdit({ ...edit, label: e.target.value })} />
+                <TextInput label="Key" value={edit.key} onChange={e => setEdit({ ...edit, key: e.target.value.toLowerCase() })} hint='Starts with "flag." then small letters, digits or _. The code checks this key.' error={!isNew ? "This key is already used." : undefined} />
+                <Textarea label="What it switches on" value={edit.description} onChange={v => setEdit({ ...edit, description: v })} />
+              </>
+            )}
             <div className="grid grid-cols-2 gap-2">
               {(Object.keys(MODE) as FeatureFlag["mode"][]).map(m => <button key={m} onClick={() => setEdit({ ...edit, mode: m })} className={`rounded-xl border p-3 text-left text-[13px] font-semibold ${edit.mode === m ? "border-black ring-2 ring-black/5" : "border-neutral-200"}`}>{MODE[m]}</button>)}
             </div>
@@ -203,7 +227,7 @@ export function Addons() {
                 <div className="text-right"><div className="text-[16px] font-bold">{money(a.price, { decimals: 0 })}</div><div className="text-[11px] text-neutral-500">{a.billing === "once" ? "one-time" : `per ${a.billing === "year" ? "year" : "month"}`}</div></div>
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5 text-[11.5px]">
-                {a.grantsFeatures.map(f => <span key={f} className="rounded-full bg-cyan-50 px-2 py-0.5 font-medium text-cyan-800">{FEATURES[f].label}</span>)}
+                {a.grantsFeatures.map(f => <span key={f} className="rounded-full bg-cyan-50 px-2 py-0.5 font-medium text-cyan-800">{say(FEATURES[f].label)}</span>)}
                 {Object.entries(a.limitIncrements).map(([k, v]) => <span key={k} className="rounded-full bg-neutral-100 px-2 py-0.5 font-medium">+{v} {LIMITS[k as LimitKey].label.toLowerCase()}</span>)}
               </div>
               <div className="mt-auto flex items-center justify-between pt-4 text-[12px] text-neutral-500">
@@ -236,7 +260,7 @@ export function Addons() {
             <div>
               <div className="mb-1.5 text-[12.5px] font-semibold">Grants features</div>
               <select multiple value={edit.grantsFeatures} onChange={e => setEdit({ ...edit, grantsFeatures: [...e.target.selectedOptions].map(o => o.value as FeatureKey) })} className="h-40 w-full rounded-xl border border-neutral-200 p-2 text-[13px]">
-                {FEATURE_KEYS.map(k => <option key={k} value={k}>{FEATURES[k].label}</option>)}
+                {FEATURE_KEYS.map(k => <option key={k} value={k}>{say(FEATURES[k].label)}</option>)}
               </select>
               <div className="mt-1 text-[12px] text-neutral-500">Ctrl/⌘-click to pick several.</div>
             </div>

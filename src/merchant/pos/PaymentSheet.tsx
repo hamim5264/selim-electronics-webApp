@@ -2,11 +2,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "../../i18n";
 import { toAsciiDigits } from "../../i18n/format";
+import { cardKey } from "@devengine/core/rewards";
+import { useOnline } from "../../api/online";
+import { errorText } from "../../data/shop/actions";
+import { useMoneyActions } from "../../data/shop/moneyActions";
 import { mockNow } from "../../data/mock/store";
 import { trxSeen, type SaleFeatures } from "../../data/shop/core";
 import { cardProblem, findCard, pointsFor, pointsValue } from "../../data/shop/money";
 import { quickCash, settle } from "../../data/shop/posMath";
+import { shopConnected } from "../../data/shop/connected";
 import { useShop } from "../../data/shop/store";
+import { useTrxUsed } from "../../data/shop/useSales";
 import type { Customer, SalePayment, Tender } from "../../data/shop/types";
 import Button from "../../ui/Button";
 import Icon from "../../ui/Icon";
@@ -20,25 +26,45 @@ const NEEDS_TRX: Tender[] = ["bkash", "nagad", "rocket", "upay", "card", "bangla
 const toPaisa = (s: string) => Math.round((Number(toAsciiDigits(s).replace(/[^0-9.]/g, "")) || 0) * 100);
 const toTaka = (p: number) => (p / 100).toFixed(p % 100 ? 2 : 0);
 
-export default function PaymentSheet({ open, onClose, total, hasCustomer, canSplit, splitNote, busy, onComplete, customer = null, features = {} }: {
+export default function PaymentSheet({ open, onClose, total, hasCustomer, canSplit, splitNote, busy, onComplete, customer = null, features = {}, credit = true, onShow }: {
   open: boolean; onClose: () => void; total: number; hasCustomer: boolean; canSplit: boolean; splitNote: string; busy: boolean;
-  /** phase D: gift card and points tenders, and the credit-limit warning */ customer?: Customer | null; features?: SaleFeatures;
+  /** phase D: gift card and points tenders, and the credit-limit warning */ customer?: Customer | null; features?: SaleFeatures; /** may be sold on khata */ credit?: boolean;
   onComplete: (payments: SalePayment[]) => void;
+  /** what is being chosen, for the customer's screen */ onShow?: (p: { payments: SalePayment[]; change: number } | null) => void;
 }) {
   const { tr, bn, money, num } = useLocale();
   const settings = useShop(d => d.settings.payments);
+  const pay = useShop(d => d.settings.pay);
   const db = useShop(d => d);
   const [rows, setRows] = useState<Row[]>([]);
   const [active, setActive] = useState(0);
   const amountRef = useRef<HTMLInputElement>(null);
   const loyaltyCfg = db.settings.loyalty;
-  const loyaltyOn = !!features.loyalty && loyaltyCfg.enabled;
-  const tenders: Tender[] = [...ORDER.filter(m => m === "khata" || (settings as unknown as Record<string, boolean>)[m]),
-    ...(features.giftCards ? ["gift_card" as Tender] : []), ...(loyaltyOn ? ["loyalty" as Tender] : [])];
+  const online = useOnline() || !shopConnected;
+  // a card's or a customer's balance can't be checked without a connection
+  const loyaltyOn = !!features.loyalty && loyaltyCfg.enabled && online;
+  const tenders: Tender[] = [...(shopConnected ? [...new Set([...pay.order, ...ORDER])].filter(m => ORDER.includes(m)) : ORDER).filter(m => m === "khata" ? credit : (settings as unknown as Record<string, boolean>)[m]),
+    ...(features.giftCards && online ? ["gift_card" as Tender] : []), ...(loyaltyOn ? ["loyalty" as Tender] : [])];
+
+  // a typed card is looked up on the server: its balance now, whatever this till last saw
+  const { findCard: lookUp } = useMoneyActions();
+  const [looked, setLooked] = useState<Record<string, string>>({}); // card → "" found or not found, else what went wrong
+  const keys = [...new Set(rows.filter(r => r.method === "gift_card").map(r => cardKey(r.code ?? "")).filter(k => k.length >= 10))].join();
+  useEffect(() => { if (open) setLooked({}); }, [open]);
+  useEffect(() => {
+    if (!open || !shopConnected || !keys) return;
+    let live = true;
+    const id = setTimeout(() => {
+      for (const k of keys.split(",")) void lookUp(k).then(() => "", errorText).then(why => { if (live) setLooked(m => ({ ...m, [k]: why })); });
+    }, 300);
+    return () => { live = false; clearTimeout(id); };
+  }, [open, keys, lookUp]);
+
+  const first = tenders.includes("cash") ? "cash" : tenders[0] ?? "cash"; // a shop can switch cash off
 
   useEffect(() => {
-    if (open) { setRows([{ method: "cash", amount: toTaka(total), trxId: "" }]); setActive(0); }
-  }, [open, total]);
+    if (open) { setRows([{ method: first, amount: toTaka(total), trxId: "" }]); setActive(0); }
+  }, [open, total, first]);
 
   const payments = useMemo(() => rows.map(r => {
     const p: SalePayment = { method: r.method, amount: toPaisa(r.amount), trxId: r.trxId.trim() || undefined };
@@ -48,6 +74,9 @@ export default function PaymentSheet({ open, onClose, total, hasCustomer, canSpl
   }), [rows, db, loyaltyCfg.redeemValuePerPoint]);
   const s = settle(total, payments);
   const row = rows[active];
+  const showRef = useRef(onShow);
+  showRef.current = onShow;
+  useEffect(() => { showRef.current?.(open ? { payments, change: Math.max(0, s.change) } : null); }, [open, payments, s.change]);
   const missingTrx = payments.some(p => NEEDS_TRX.includes(p.method) && !p.trxId);
   const khataNoCustomer = payments.some(p => p.method === "khata" && p.amount > 0) && !hasCustomer;
   const zero = payments.some(p => p.amount <= 0);
@@ -58,6 +87,10 @@ export default function PaymentSheet({ open, onClose, total, hasCustomer, canSpl
     if (r.method !== "gift_card") return null;
     const card = findCard(db, r.code ?? "");
     if (!r.code?.trim()) return tr("Enter the card code", "কার্ড কোড দিন");
+    const known = shopConnected ? looked[cardKey(r.code)] : "";
+    if (shopConnected && cardKey(r.code).length < 10) return tr("Enter the whole code", "পুরো কোড দিন");
+    if (known === undefined) return tr("Checking the card…", "কার্ড দেখা হচ্ছে…");
+    if (known) return known;
     const why = cardProblem(card, now);
     if (why) return why;
     const used = rows.reduce((sum, x, j) => (x.method === "gift_card" && findCard(db, x.code ?? "")?.id === card!.id ? sum + payments[j].amount : sum), 0);
@@ -100,8 +133,11 @@ export default function PaymentSheet({ open, onClose, total, hasCustomer, canSpl
     return () => window.removeEventListener("keydown", h);
   });
 
+  const used = useTrxUsed(open ? rows.map(r => r.trxId) : []);
+
   if (!open || !row) return null;
-  const dup = rows.map(r => (r.trxId.trim().length >= 4 ? trxSeen(db, r.trxId, now) : undefined));
+  const dup = rows.map((r, i) => (r.trxId.trim().length >= 4 ? used[i] ?? trxSeen(db, r.trxId, now)?.invoiceNo : undefined));
+  const wallet = (m: Tender) => (shopConnected ? (pay.wallets as Record<string, { number: string } | undefined>)[m]?.number : settings.walletNumber);
 
   return (
     <Dialog open={open} onClose={onClose} title={tr("Payment", "পেমেন্ট")} size="lg"
@@ -161,8 +197,8 @@ export default function PaymentSheet({ open, onClose, total, hasCustomer, canSpl
                     <input value={r.trxId} onChange={e => patch(i, { trxId: toAsciiDigits(e.target.value).toUpperCase().slice(0, 24) })} onFocus={() => setActive(i)}
                       placeholder={r.method === "card" ? tr("Card approval code or last 4 digits", "কার্ড অনুমোদন কোড বা শেষ ৪ সংখ্যা") : tr("TrxID or last 4 digits", "TrxID বা শেষ ৪ সংখ্যা")}
                       aria-label="TrxID" className="h-11 w-full rounded-xl border border-neutral-200 px-3.5 font-mono text-[14px] uppercase focus:border-black focus:outline-none" />
-                    {dup[i] && <p className="mt-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-amber-700"><Icon name="alertCircle" size={14} />{tr("This TrxID was already used on {inv}. Check before completing.", "এই TrxID {inv} তে ব্যবহৃত হয়েছে। যাচাই করুন।", { inv: dup[i]!.invoiceNo })}</p>}
-                    {r.method !== "card" && settings.walletNumber && <p className="mt-1.5 text-[12px] text-neutral-500">{tr("Merchant number", "মার্চেন্ট নম্বর")}: <span className="font-mono font-medium text-black">{settings.walletNumber}</span></p>}
+                    {dup[i] && <p className="mt-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-amber-700"><Icon name="alertCircle" size={14} />{tr("This TrxID was already used on {inv}. Check before completing.", "এই TrxID {inv} তে ব্যবহৃত হয়েছে। যাচাই করুন।", { inv: dup[i]! })}</p>}
+                    {r.method !== "card" && wallet(r.method) && <p className="mt-1.5 text-[12px] text-neutral-500">{tr("Merchant number", "মার্চেন্ট নম্বর")}: <span className="font-mono font-medium text-black">{wallet(r.method)}</span></p>}
                   </div>
                 )}
                 {r.method === "gift_card" && (() => {
@@ -172,7 +208,7 @@ export default function PaymentSheet({ open, onClose, total, hasCustomer, canSpl
                     <div className="mt-2">
                       <input value={r.code ?? ""} onChange={e => patch(i, { code: e.target.value.toUpperCase().replace(/\s/g, "") })} onFocus={() => setActive(i)}
                         placeholder={tr("Gift card code", "গিফট কার্ড কোড")} aria-label={tr("Gift card code", "গিফট কার্ড কোড")} className="h-11 w-full rounded-xl border border-neutral-200 px-3.5 font-mono text-[14px] uppercase focus:border-black focus:outline-none" />
-                      {r.code && (issue ? <p className="mt-1.5 text-[12.5px] font-medium text-red-600">{issue}</p>
+                      {r.code && (issue ? <p className={`mt-1.5 text-[12.5px] font-medium ${shopConnected && looked[cardKey(r.code)] === undefined ? "text-neutral-500" : "text-red-600"}`}>{issue}</p>
                         : card && <p className="mt-1.5 text-[12.5px] font-medium text-cyan-700">{tr("Balance {a}", "ব্যালেন্স {a}", { a: money(card.balance) })}</p>)}
                     </div>
                   );

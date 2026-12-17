@@ -3,7 +3,7 @@ import type { ShopAudit, ShopDb } from "./types";
 
 export type ShopErrorCode =
   | "empty" | "not_found" | "stock" | "serial" | "batch" | "payment" | "trx" | "customer" | "approval" | "window"
-  | "limit_reached" | "duplicate" | "state" | "invalid" | "auth";
+  | "limit_reached" | "duplicate" | "state" | "invalid" | "auth" | "offline";
 export class ShopError extends Error {
   code: ShopErrorCode;
   constructor(code: ShopErrorCode, message: string) {

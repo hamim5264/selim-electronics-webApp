@@ -10,10 +10,12 @@ import { Page, PlanNote, SearchBox, useMerchantNav } from "../kit";
 import ReportFrame from "./ReportFrame";
 import { useCan } from "../access";
 import { NoAccess } from "../settings";
+import { inMenu } from "@devengine/core/menu";
+import { useShop } from "../../data/shop/store";
 import VatCentre from "./VatCentre";
 
-/** Profit and cost reports need "see profit and cost" on the member's role (docs/phase-G §5.1). */
-const needsProfit = (r: ReportDef | undefined) => r?.group === "profit";
+/** Profit reports, and the VAT books that show what goods cost, need "see profit and cost" on the member's role (docs/phase-G §5.1). */
+const needsProfit = (r: ReportDef | undefined) => !!r?.permission;
 
 export default function ReportsModule({ sub }: { sub: string[] }) {
   const can = useCan();
@@ -28,16 +30,17 @@ function ReportCatalogue() {
   const { go } = useMerchantNav();
   const [q, setQ] = useState("");
   const seeProfit = useCan()("reports.profit.view");
-  const match = (r: ReportDef) => (seeProfit || !needsProfit(r)) && !q.trim() || `${r.en} ${r.bn} ${r.descEn}`.toLowerCase().includes(q.trim().toLowerCase());
+  const match = (r: ReportDef) => (seeProfit || !needsProfit(r)) && (!q.trim() || `${r.en} ${r.bn} ${r.descEn}`.toLowerCase().includes(q.trim().toLowerCase()));
   const open = (r: ReportDef) => go(`reports/${r.key}`);
+  const showVat = inMenu(useShop(d => d.settings.menu), "vat");
   const anyVat = can("reports.vat_mushak");
   return (
     <Page title={tr("Reports", "রিপোর্ট")} subtitle={tr("Every report reads the same ledger your sales, stock and khata write to", "বিক্রি, স্টক ও খাতার একই হিসাব থেকে প্রতিটি রিপোর্ট")}
-      actions={<Button variant="secondary" icon="receipt" onClick={() => go("reports/vat")}>{tr("VAT centre", "ভ্যাট কেন্দ্র")}</Button>}>
+      actions={showVat && <Button variant="secondary" icon="receipt" onClick={() => go("reports/vat")}>{tr("VAT centre", "ভ্যাট কেন্দ্র")}</Button>}>
       <div className="max-w-md"><SearchBox value={q} onChange={setQ} placeholder={tr("Find a report", "রিপোর্ট খুঁজুন")} /></div>
       {!can("reports.advanced") && <UpgradeCard compact feature="reports.advanced" onUpgrade={() => go("billing")} />}
       {REPORT_GROUPS.map(g => {
-        const list = REPORTS.filter(r => r.group === g.key && match(r));
+        const list = REPORTS.filter(r => r.group === g.key && match(r) && (showVat || g.key !== "vat"));
         if (!list.length) return null;
         return (
           <section key={g.key} className="space-y-2.5">

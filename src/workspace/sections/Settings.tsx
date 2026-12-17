@@ -1,43 +1,46 @@
-// /workspace/settings/:tab: platform settings (doc §3.3). Gateway keys are masked placeholders:
-// real credentials live only in Worker secrets (phase H) and never reach the browser.
-import { useEffect, useState } from "react";
+// /workspace/settings/:tab: platform settings (doc §3.3). In API mode DevEngine's gateway and SMS keys live in the
+// server's environment and never reach the browser; the demo shows masked placeholders.
+import { useState } from "react";
 import { mockStore, useMockDb } from "../../data/mock/store";
 import type { PlatformSettings } from "../../data/types";
 import Button from "../../ui/Button";
 import { PageHeader, StatusBadge } from "../../ui/Display";
-import { MoneyInput, Select, StickySaveBar, TextInput, Toggle } from "../../ui/Form";
+import { PEOPLE_TEMPLATE_INFO } from "@devengine/core/platform/messages";
+import { MoneyInput, Select, TextInput, Toggle } from "../../ui/Form";
 import { useConfirm } from "../../ui/Confirm";
 import { useToast } from "../../ui/Toast";
-import { W, connected, errorText, useWsDb } from "../wsData";
+import { connected, useWsDb } from "../wsData";
 import { Card, NoPermission, Tabs, Textarea, useCan, useWs } from "../kit";
+import { Save, useDraft } from "./settingsDraft";
+import Problems from "./Problems";
+import { GettingPaid, Replies, Signups, SmsStatus, System } from "./ServerSettings";
+import Branding from "./Branding";
 
-const TABS = [["general", "General"], ["lifecycle", "Lifecycle"], ["tax", "Tax"], ["gateways", "Payment gateways"], ["sms", "SMS"], ["couriers", "Couriers"], ["templates", "Templates"], ["security", "Security"], ["reservedSlugs", "Reserved slugs"], ["demo", "Demo data"]] as const;
+const TABS = [["branding", "Branding"], ["general", "General"], ["signup", "Sign-ups"], ["lifecycle", "Lifecycle"], ["tax", "Tax"], ["gateways", "Payment gateways"], ["sms", "SMS"], ["couriers", "Couriers"], ["templates", "Templates"], ["support", "Support replies"], ["security", "Security"], ["reservedSlugs", "Reserved slugs"], ["problems", "Problems"], ["system", "System"], ["demo", "Demo data"]] as const;
 type Tab = (typeof TABS)[number][0];
-/** API mode: sections the server keeps. Gateways, SMS, couriers and templates arrive with H5/H8; demo data doesn't exist there. */
-const CONNECTED_TABS: Tab[] = ["general", "lifecycle", "tax", "security", "reservedSlugs"];
-const tabsShown = TABS.filter(([k]) => !connected || CONNECTED_TABS.includes(k));
+/** Couriers have a page of their own in API mode, and there is no demo data. The prototype has no server to look at. */
+const ONLY_DEMO: Tab[] = ["couriers", "demo"], ONLY_SERVER: Tab[] = ["branding", "signup", "support", "problems", "system"];
+const tabsShown = TABS.filter(([k]) => !(connected ? ONLY_DEMO : ONLY_SERVER).includes(k)).map(([k, label]) => [k, connected && k === "gateways" ? "Getting paid" : connected && k === "sms" ? "SMS & email" : label] as const);
+/** Part of billing: whoever handles the money may change them. */
+const MONEY_TABS: Tab[] = ["gateways", "sms", "templates"];
 
-/** Local draft of one settings section with a sticky save bar. */
-function useDraft<K extends keyof PlatformSettings>(key: K) {
-  const saved = useWsDb(d => d.platform.settings[key]);
-  const [draft, setDraft] = useState(saved);
-  useEffect(() => setDraft(saved), [saved]);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
-  return { draft, setDraft, dirty, reset: () => setDraft(saved) };
-}
+/** Nothing to change here, so everybody on the team can open the lines; the buttons ask for the right themselves. */
+const READ_TABS: Tab[] = ["problems", "system"];
 
 const num = (v: string) => Math.max(0, Number(v.replace(/\D/g, "")) || 0);
 
 export default function Settings() {
   const { route, go } = useWs();
   const can = useCan();
+  const problems = useWsDb(d => d.platform.trouble?.problems);
   const tab = (tabsShown.some(([k]) => k === route.id) ? route.id : "general") as Tab;
+  const may = can(connected && MONEY_TABS.includes(tab) ? "billing.manage" : "settings.edit");
   return (
     <div className="space-y-4 pb-20">
       <PageHeader eyebrow="Admin" title="Platform settings" />
-      <Tabs value={tab} onChange={v => go(`/settings/${v}`)} tabs={tabsShown.map(([value, label]) => ({ value, label }))} />
-      {!can("settings.edit") && <NoPermission what="change platform settings" />}
-      <div className={can("settings.edit") ? "" : "pointer-events-none opacity-70"}>
+      <Tabs value={tab} onChange={v => go(`/settings/${v}`)} tabs={tabsShown.map(([value, label]) => ({ value, label, count: value === "problems" && problems ? problems : undefined }))} />
+      {!may && <NoPermission what="change platform settings" />}
+      <div className={may || READ_TABS.includes(tab) ? "" : "pointer-events-none opacity-70"}>
         {tab === "demo" ? <DemoData /> : <Section tab={tab} />}
       </div>
     </div>
@@ -45,25 +48,26 @@ export default function Settings() {
 }
 
 function Section({ tab }: { tab: Exclude<Tab, "demo"> }) {
+  const can = useCan();
   // keyed so each tab gets a fresh draft
   return (
     <div key={tab}>
+      {tab === "branding" && <Branding />}
       {tab === "general" && <General />}
       {tab === "lifecycle" && <Lifecycle />}
       {tab === "tax" && <Tax />}
-      {tab === "gateways" && <Gateways />}
-      {tab === "sms" && <Sms />}
+      {tab === "gateways" && (connected ? <GettingPaid /> : <Gateways />)}
+      {tab === "sms" && (connected ? <SmsStatus /> : <Sms />)}
       {tab === "couriers" && <Couriers />}
-      {tab === "templates" && <Templates />}
+      {tab === "signup" && <Signups />}
+      {tab === "templates" && <div className="space-y-8"><Templates />{connected && (can("settings.edit") ? <PeopleTexts /> : <NoPermission what="change the texts about applications and accounts" />)}</div>}
+      {tab === "support" && <Replies />}
+      {tab === "problems" && <Problems />}
+      {tab === "system" && <System />}
       {tab === "security" && <Security />}
       {tab === "reservedSlugs" && <Reserved />}
     </div>
   );
-}
-
-function Save<K extends keyof PlatformSettings>({ k, d }: { k: K; d: ReturnType<typeof useDraft<K>> }) {
-  const toast = useToast();
-  return <StickySaveBar dirty={d.dirty} onDiscard={d.reset} onSave={() => { W.saveSettings(k, d.draft).then(() => toast("Settings saved"), e => toast(errorText(e), "error")); }} />;
 }
 
 function General() {
@@ -71,11 +75,14 @@ function General() {
   return (
     <Card title="General" className="max-w-2xl">
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextInput label="Platform name" value={d.draft.name} onChange={e => d.setDraft({ ...d.draft, name: e.target.value })} />
+        {!connected && <TextInput label="Platform name" value={d.draft.name} onChange={e => d.setDraft({ ...d.draft, name: e.target.value })} />}
         <TextInput label="Support WhatsApp" value={d.draft.supportWhatsapp} onChange={e => d.setDraft({ ...d.draft, supportWhatsapp: e.target.value })} />
         <TextInput label="Support email" value={d.draft.supportEmail} onChange={e => d.setDraft({ ...d.draft, supportEmail: e.target.value })} />
+        {connected && <TextInput label="Support phone" inputMode="tel" maxLength={20} value={d.draft.supportPhone ?? ""} onChange={e => d.setDraft({ ...d.draft, supportPhone: e.target.value })} />}
+        {connected && <TextInput label="When you answer" maxLength={80} placeholder="e.g. Every day, 10 am to 8 pm" value={d.draft.supportHours ?? ""} onChange={e => d.setDraft({ ...d.draft, supportHours: e.target.value })} />}
         <Select label="Default language for new shops" value={d.draft.defaultLang} onChange={v => d.setDraft({ ...d.draft, defaultLang: v as "en" | "bn" })} options={[{ value: "en", label: "English (US)" }, { value: "bn", label: "বাংলা" }]} />
       </div>
+      {connected && <p className="mt-4 text-[12.5px] text-neutral-500">Shops see the phone, WhatsApp, email and hours under Help &amp; support, and visitors on the Contact page. Leave a field empty to hide it.</p>}
       <Save k="general" d={d} />
     </Card>
   );
@@ -89,11 +96,11 @@ function Lifecycle() {
       <div className="grid gap-4 sm:grid-cols-2">
         {f("graceDays", "Grace days", "Past due → restricted after this many days")}
         {f("restrictionDays", "Restriction days", "Restricted → suspended after this many more days")}
-        {f("retentionDays", "Retention days", "Closed shops' data is kept this long")}
-        {f("trialDays", "Default trial days", "Used when approving a new shop")}
+        {f("retentionDays", "Retention days", connected ? "Suspended → closed after this many more days" : "Closed shops' data is kept this long")}
+        {f("trialDays", "Default trial days", connected ? "For new plans, and when you put a shop back on trial. Each plan has its own trial length." : "Used when approving a new shop")}
       </div>
       <div className="mt-4 rounded-xl bg-neutral-50 p-3 text-[12.5px] text-neutral-600">
-        Timeline: due date → <b>past due</b> → +{d.draft.graceDays}d <b>restricted</b> → +{d.draft.restrictionDays}d <b>suspended</b> → owner closes or +{d.draft.retentionDays}d data deleted.
+        Timeline: due date → <b>past due</b> → +{d.draft.graceDays}d <b>restricted</b> → +{d.draft.restrictionDays}d <b>suspended</b> → {connected ? <>+{d.draft.retentionDays}d <b>closed</b>. No data is deleted by itself: you do that under the shop's Data tab.</> : <>owner closes or +{d.draft.retentionDays}d data deleted.</>}
       </div>
       <Save k="lifecycle" d={d} />
     </Card>
@@ -103,7 +110,13 @@ function Lifecycle() {
 function Tax() {
   const d = useDraft("tax");
   return (
-    <Card title="Tax on SaaS invoices" className="max-w-2xl">
+    <Card title={connected ? "Your bills to shops" : "Tax on SaaS invoices"} subtitle={connected ? "Printed on every new bill. Bills that are out already don't change." : undefined} className="max-w-2xl">
+      {connected && (
+        <div className="mb-4 grid gap-4 sm:grid-cols-2">
+          <TextInput label="Legal name" maxLength={120} value={d.draft.legalName ?? ""} onChange={e => d.setDraft({ ...d.draft, legalName: e.target.value })} hint="As on your own trade licence. Empty: the platform name." />
+          <TextInput label="Address" maxLength={300} value={d.draft.address ?? ""} onChange={e => d.setDraft({ ...d.draft, address: e.target.value })} />
+        </div>
+      )}
       <div className="grid gap-4 sm:grid-cols-3">
         <TextInput label="VAT %" inputMode="numeric" value={String(d.draft.vatPct)} onChange={e => d.setDraft({ ...d.draft, vatPct: Math.min(100, num(e.target.value)) })} />
         <TextInput label="Platform BIN" value={d.draft.bin} onChange={e => d.setDraft({ ...d.draft, bin: e.target.value })} />
@@ -164,29 +177,49 @@ function Couriers() {
   );
 }
 
-function Templates() {
-  const d = useDraft("templates");
-  const [sel, setSel] = useState(0);
-  const t = d.draft[sel];
-  const set = (patch: Partial<typeof t>) => d.setDraft(d.draft.map((x, j) => (j === sel ? { ...x, ...patch } : x)));
+/** Pick a text on the left, write it in both languages on the right. */
+function TextEditor({ items, fields, sms, onChange }: { items: { id: string; name: string; en: string; bn: string; tag?: string; when?: string }[]; fields: string; sms: (id: string) => boolean; onChange: (id: string, patch: { en?: string; bn?: string }) => void }) {
+  const [sel, setSel] = useState(items[0]?.id);
+  const t = items.find(x => x.id === sel) ?? items[0];
+  if (!t) return null;
   return (
     <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
       <Card pad={false}>
-        <ul className="p-2">{d.draft.map((x, i) => (
-          <li key={x.id}><button onClick={() => setSel(i)} className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-[13px] ${i === sel ? "bg-black text-white" : "hover:bg-neutral-100"}`}><span className="font-semibold">{x.name}</span><span className="text-[11px] uppercase opacity-70">{x.channel}</span></button></li>
+        <ul className="p-2">{items.map(x => (
+          <li key={x.id}><button onClick={() => setSel(x.id)} className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13px] ${x.id === t.id ? "bg-black text-white" : "hover:bg-neutral-100"}`}><span className="font-semibold">{x.name}</span>{x.tag && <span className="text-[11px] uppercase opacity-70">{x.tag}</span>}</button></li>
         ))}</ul>
       </Card>
-      {t && (
-        <Card title={t.name} subtitle="Variables: {shop} {owner} {amount} {date} {link}">
-          <div className="space-y-4">
-            <Textarea label="English" value={t.en} onChange={v => set({ en: v })} />
-            <Textarea label="বাংলা" value={t.bn} onChange={v => set({ bn: v })} />
-            {t.channel === "sms" && <p className="text-[12px] text-neutral-500">Bangla SMS is billed per 70 characters: about {Math.ceil(t.bn.length / 70)} part(s).</p>}
-          </div>
-          <Save k="templates" d={d} />
-        </Card>
-      )}
+      <Card title={t.name} subtitle={`${t.when ? `${t.when}. ` : ""}${fields}`}>
+        <div className="space-y-4">
+          <Textarea label="English" value={t.en} onChange={v => onChange(t.id, { en: v })} />
+          <Textarea label="বাংলা" value={t.bn} onChange={v => onChange(t.id, { bn: v })} />
+          {sms(t.id) && <p className="text-[12px] text-neutral-500">Bangla SMS is billed per 70 characters: about {Math.ceil(t.bn.length / 70)} part(s).</p>}
+        </div>
+      </Card>
     </div>
+  );
+}
+
+function Templates() {
+  const d = useDraft("templates");
+  return (
+    <section className="space-y-2">
+      {connected && <h2 className="text-[14.5px] font-bold">About bills</h2>}
+      <TextEditor items={d.draft.map(t => ({ ...t, tag: connected ? undefined : t.channel }))} fields={connected ? "Sent by SMS, email and in the app. You can use {shop} {owner} {amount} {date} {link}" : "Variables: {shop} {owner} {amount} {date} {link}"} sms={id => connected || d.draft.find(t => t.id === id)?.channel === "sms"} onChange={(id, patch) => d.setDraft(d.draft.map(t => (t.id === id ? { ...t, ...patch } : t)))} />
+      <Save k="templates" d={d} />
+    </section>
+  );
+}
+
+/** API mode: what DevEngine writes about applications, sign-ins and closed shops. */
+function PeopleTexts() {
+  const d = useDraft("messages");
+  return (
+    <section className="space-y-2">
+      <h2 className="text-[14.5px] font-bold">About applications and accounts</h2>
+      <TextEditor items={(d.draft ?? []).map(t => ({ ...t, name: PEOPLE_TEMPLATE_INFO[t.id].name, when: PEOPLE_TEMPLATE_INFO[t.id].when }))} fields="Sent by SMS and email, with a link added. You can use {owner} {shop} {message} {date}" sms={() => true} onChange={(id, patch) => d.setDraft((d.draft ?? []).map(t => (t.id === id ? { ...t, ...patch } : t)))} />
+      <Save k="messages" d={d} />
+    </section>
   );
 }
 

@@ -1,33 +1,38 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { LimitKey } from "@devengine/core/entitlements/catalogue";
-import type { LifecycleStatus } from "@devengine/core/entitlements/resolver";
-import { allowedTransitions, downgradeBlockers, platformRoleCan, type PlatformPermission } from "@devengine/core/platform/rules";
+import { downgradeBlockers, platformRoleCan, type PlatformPermission } from "@devengine/core/platform/rules";
 import type {
-  AddonInput, AuditView, FeatureEditInput, OverrideInput, PlanCreateInput, PlanSaveInput, PlanSaveResult, PlatformState,
-  TenantPlanInput, TenantStatusInput,
+  AddonInput, FeatureEditInput, OverrideInput, PlanCreateInput, PlanSaveInput, PlanSaveResult, PlatformState,
 } from "@devengine/contracts/platform";
 import { ClsService } from "nestjs-cls";
 import type { RequestContext } from "../../common/context/request-context.js";
 import { AppError } from "../../common/errors/app-error.js";
 import { newId } from "../../common/ids.js";
+import { ENV, storeUrl, type Env } from "../../config/env.js";
 import { audit } from "../../db/audit.js";
 import { PlatformDb } from "../../db/platform-db.js";
 import type { JsonInput, Tx } from "../../db/tenant-db.js";
 import { readSettings } from "../../db/settings.js";
+import { PlatformBillingService } from "../billing/platform-billing.service.js";
 import { supportView } from "../access/support-view.js";
 import { loadCatalog } from "../tenancy/catalog.service.js";
+import { ROLE_LABEL, applicationNames, auditView, staffNames } from "./audit-view.js";
+import { readDesigns } from "./designs.controller.js";
+import { readEngage } from "./engage.service.js";
+import { SystemService } from "./system.service.js";
 import { memberView } from "./team-view.js";
 import { tenantView } from "../tenancy/tenant-view.js";
+import { brandShort } from "../../common/brand.js";
 
 const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
-const DAY = 86_400_000;
+type ActivityRow = { activeDays: number; sales7: number; sales30: number; lastSaleAt: Date | null; setup: string[]; updatedAt: Date };
+const activityView = (a: ActivityRow | undefined) => (a ? { activeDays: a.activeDays, sales7: a.sales7, sales30: a.sales30, lastSaleAt: iso(a.lastSaleAt), setup: a.setup, updatedAt: a.updatedAt.toISOString() } : null);
 /** Shops that no longer count: never migrated, never shown as subscribers. */
 const GONE = ["closed", "rejected"];
-const ROLE_LABEL: Record<string, string> = { owner: "Owner", finance: "Finance", support: "Support", reviewer: "Reviewer", viewer: "Viewer" };
 
 /**
  * Super Admin's own screens on real data: plans (versioned), add-ons, the feature catalogue
- * (labels, pause/resume), shops (status, plan, add-ons, overrides) and the audit log.
+ * (labels, pause/resume), overrides of shops and the audit log. Status, plan and add-ons of a shop change its bill: modules/billing.
  * Rules come from @devengine/core so the UI and the API agree. Every change writes audit_log
  * in the same transaction.
  */
@@ -36,11 +41,15 @@ export class PlatformAdminService {
   constructor(
     @Inject(PlatformDb) private readonly db: PlatformDb,
     @Inject(ClsService) private readonly cls: ClsService<RequestContext>,
+    @Inject(PlatformBillingService) private readonly billing: PlatformBillingService,
+    @Inject(SystemService) private readonly system: SystemService,
+    @Inject(ENV) private readonly env: Env,
   ) {}
 
   // ── reads ───────────────────────────────────────────────────────────────────────────
 
-  state(): Promise<PlatformState> {
+  async state(): Promise<PlatformState> {
+    const jobsStopped = await this.system.jobsStopped();
     return this.db.run("platform.state", async (tx) => {
       const now = new Date();
       const [catalog, tenants, addons, overrides, usage, branches, events, auditRows, staff, settings, sessions] = await Promise.all([
@@ -51,12 +60,19 @@ export class PlatformAdminService {
         tx.tenantUsage.findMany(),
         tx.branch.groupBy({ by: ["tenantId"], where: { archivedAt: null }, _count: { _all: true } }),
         tx.subscriptionEvent.findMany({ orderBy: { at: "desc" }, take: 500 }),
-        tx.auditLog.findMany({ orderBy: { at: "desc" }, take: 500 }),
+        tx.auditLog.findMany({ orderBy: { at: "desc" }, take: 100 }) /* the newest; all of it is at /platform/audit */,
         tx.platformUser.findMany({ orderBy: { createdAt: "asc" } }),
         readSettings(tx),
         tx.supportSession.findMany({ orderBy: { requestedAt: "desc" }, take: 200 }),
       ]);
-      const names = new Map(staff.map((s) => [s.id, `${s.name} (${ROLE_LABEL[s.role] ?? s.role})`]));
+      const { billing, subscriptions } = await this.billing.state(tx);
+      const engage = await readEngage(tx), designs = await readDesigns(tx);
+      const waiting = await tx.shopApplication.findMany({ where: { status: "pending" }, select: { id: true, businessName: true, submittedAt: true }, orderBy: { submittedAt: "asc" }, take: 500 });
+      const problems = await tx.platformProblem.count({ where: { fixedAt: null } });
+      const couriers = await tx.courier.groupBy({ by: ["active"], _count: true });
+      const names = staffNames(staff), apps = await applicationNames(tx, auditRows);
+      const activity = new Map((await tx.shopActivity.findMany()).map((a) => [a.tenantId, a]));
+      const seen = new Map((await tx.tenantMember.groupBy({ by: ["tenantId"], _max: { lastSeenAt: true } })).map((m) => [m.tenantId, m._max.lastSeenAt]));
       const by = <T extends { tenantId: string }>(rows: T[]) => {
         const m = new Map<string, T[]>();
         for (const r of rows) m.set(r.tenantId, [...(m.get(r.tenantId) ?? []), r]);
@@ -84,29 +100,22 @@ export class PlatformAdminService {
           })),
           usage: Object.fromEntries((usageBy.get(t.id) ?? []).map((u) => [u.key, Number(u.used)])),
           branchCount: branchCount.get(t.id) ?? 0,
+          subscription: subscriptions.get(t.id) ?? { cycle: "month", nextCycle: null, credit: 0, autoRenew: false, cancelledAt: null, couponCode: null },
+          activity: activityView(activity.get(t.id)),
+          lastSeenAt: iso(seen.get(t.id)),
+          erasedAt: iso(t.erasedAt),
         })),
         events: events.map((e) => ({ id: e.id, tenantId: e.tenantId, from: e.fromStatus, to: e.toStatus, reason: e.reason, actor: this.actorName(e.actor, names), at: e.at.toISOString() })),
-        audit: auditRows.map(
-          (a): AuditView => ({
-            id: a.id,
-            at: a.at.toISOString(),
-            tenantId: a.tenantId,
-            actorKind: a.actorKind,
-            actor:
-              a.actorKind === "platform" ? (names.get(a.actorId ?? "") ?? "DevEngine staff")
-              : a.actorKind === "support" ? `${names.get(a.actorId ?? "") ?? "DevEngine staff"} · support`
-              : a.actorKind === "system" ? "System"
-              : a.actorKind === "user" ? "Shop owner"
-              : a.actorKind === "member" ? "Shop staff"
-              : a.actorKind,
-            action: a.action,
-            target: a.target,
-            details: a.details,
-          }),
-        ),
+        audit: auditRows.map((a) => auditView(a, names, apps)),
         settings,
         team: staff.map(memberView),
         supportSessions: sessions.map((r) => supportView(r, now.getTime())),
+        ...engage,
+        designs: { ...designs, use: designs.use.map((u) => { const t = u.live && tenants.find((x) => x.id === u.tenantId); return t && !t.erasedAt ? { ...u, url: storeUrl(this.env, t.slug) } : u; }) },
+        billing,
+        trouble: { problems, jobsStopped },
+        waiting: waiting.map((a) => ({ id: a.id, businessName: a.businessName, submittedAt: a.submittedAt.toISOString() })),
+        couriers: { on: couriers.find((c) => c.active)?._count ?? 0, total: couriers.reduce((n, c) => n + c._count, 0) },
       };
     });
   }
@@ -141,7 +150,7 @@ export class PlatformAdminService {
           priceMonth: srcV?.priceMonth ?? 0n,
           priceYear: srcV?.priceYear ?? 0n,
           setupFee: 0n,
-          trialDays: srcV?.trialDays ?? 14,
+          trialDays: srcV?.trialDays ?? (await readSettings(tx)).lifecycle.trialDays,
           overageAllowed: false,
           features: srcV?.features ?? ["pos.core"],
           limits: (srcV?.limits as JsonInput) ?? { "limit.products": 100, "limit.staff": 1, "limit.branches": 1, "limit.registers": 1 },
@@ -304,75 +313,6 @@ export class PlatformAdminService {
 
   // ── shops ───────────────────────────────────────────────────────────────────────────
 
-  setStatus(tenantId: string, input: TenantStatusInput): Promise<void> {
-    this.assert("tenants.control");
-    return this.db.run("tenants.status", async (tx) => {
-      const t = await this.tenant(tx, tenantId);
-      const from = t.status as LifecycleStatus;
-      if (!allowedTransitions(from).includes(input.to)) throw new AppError("version_conflict", `A shop can't move from ${from} to ${input.to}.`);
-      const now = new Date();
-      let trialDays = 14;
-      if (input.to === "trialing" && t.planVersionId) trialDays = (await tx.planVersion.findUnique({ where: { id: t.planVersionId } }))?.trialDays || 14;
-      await tx.tenant.update({
-        where: { id: tenantId },
-        data: {
-          status: input.to,
-          ...(input.to === "trialing" ? { trialEndsAt: new Date(now.getTime() + trialDays * DAY) } : {}),
-          ...(input.to === "active" && from !== "past_due" ? { currentPeriodEnd: new Date(now.getTime() + 30 * DAY) } : {}),
-        },
-      });
-      await tx.subscriptionEvent.create({ data: { id: newId(), tenantId, fromStatus: from, toStatus: input.to, reason: input.reason, actor: `platform:${this.me()}` } });
-      await this.log(tx, { tenantId, action: "tenant.status", target: `tenant:${tenantId}`, summary: `Moved ${from} → ${input.to}`, extra: { from, to: input.to, reason: input.reason } });
-    });
-  }
-
-  changePlan(tenantId: string, input: TenantPlanInput): Promise<void> {
-    this.assert("tenants.control");
-    return this.db.run("tenants.plan", async (tx) => {
-      const t = await this.tenant(tx, tenantId);
-      const target = await tx.planVersion.findUnique({ where: { id: input.versionId } });
-      if (!target) throw new AppError("not_found", "Plan version not found.");
-      const usage = (await this.usageOf(tx, [tenantId])).get(tenantId) ?? {};
-      const blockers = downgradeBlockers(usage, target.limits as Partial<Record<LimitKey, number>>);
-      if (blockers.length) {
-        throw new AppError("limit_reached", `Usage is above the new plan's limits: ${blockers.map((b) => `${b.key.replace("limit.", "")} ${b.used}/${b.limit}`).join(", ")}.`, blockers);
-      }
-      await tx.tenant.update({
-        where: { id: tenantId },
-        data: input.timing === "now" ? { planVersionId: target.id, pendingPlanVersionId: null } : { pendingPlanVersionId: target.id },
-      });
-      await this.log(tx, {
-        tenantId,
-        action: "tenant.plan",
-        target: `tenant:${tenantId}`,
-        summary: `Plan change ${input.timing === "now" ? "applied now" : "scheduled at renewal"} → ${target.planId.replace("plan_", "")} v${target.version}`,
-        extra: { from: t.planVersionId, to: target.id, timing: input.timing },
-      });
-    });
-  }
-
-  setAddon(tenantId: string, addonId: string, qty: number): Promise<void> {
-    this.assert("tenants.control");
-    return this.db.run("tenants.addon", async (tx) => {
-      const t = await this.tenant(tx, tenantId);
-      const addon = await tx.addon.findUnique({ where: { id: addonId } });
-      if (!addon) throw new AppError("not_found", "Add-on not found.");
-      if (qty > addon.maxQty) throw new AppError("validation_failed", `At most ${addon.maxQty} of this add-on.`, [{ path: "qty", message: "too_big" }]);
-      const now = new Date();
-      const current = await tx.tenantAddon.findFirst({ where: { tenantId, addonId, OR: [{ endsAt: null }, { endsAt: { gt: now } }] } });
-      if (qty > 0 && !current) {
-        if (addon.archived) throw new AppError("validation_failed", "This add-on is retired.");
-        const planId = t.planVersionId ? (await tx.planVersion.findUnique({ where: { id: t.planVersionId }, select: { planId: true } }))?.planId : undefined;
-        if (addon.allowedPlanIds.length && (!planId || !addon.allowedPlanIds.includes(planId))) throw new AppError("validation_failed", "This add-on isn't sold with the shop's plan.");
-        await tx.tenantAddon.create({ data: { id: newId(), tenantId, addonId, qty } });
-      } else if (current) {
-        // records are never deleted: removing an add-on ends it
-        await tx.tenantAddon.update({ where: { id: current.id }, data: qty > 0 ? { qty } : { endsAt: now } });
-      }
-      await this.log(tx, { tenantId, action: "tenant.addon", target: `tenant:${tenantId}`, summary: `Add-on ${addon.nameEn} qty ${current?.qty ?? 0} → ${qty}`, extra: { addonId, from: current?.qty ?? 0, to: qty } });
-    });
-  }
-
   addOverride(tenantId: string, input: OverrideInput): Promise<void> {
     this.assert("tenants.control");
     return this.db.run("tenants.override", async (tx) => {
@@ -414,11 +354,11 @@ export class PlatformAdminService {
 
   private async myName(tx: Tx): Promise<string> {
     const u = await tx.platformUser.findUnique({ where: { id: this.me() }, select: { name: true, role: true } });
-    return u ? `${u.name} (${ROLE_LABEL[u.role] ?? u.role})` : "DevEngine staff";
+    return u ? `${u.name} (${ROLE_LABEL[u.role] ?? u.role})` : `${brandShort()} staff`;
   }
 
   private actorName(actor: string, names: Map<string, string>): string {
-    if (actor.startsWith("platform:")) return names.get(actor.slice(9)) ?? "DevEngine staff";
+    if (actor.startsWith("platform:")) return names.get(actor.slice(9)) ?? `${brandShort()} staff`;
     return actor === "system" ? "System" : actor;
   }
 

@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import Icon from "./Icon";
 
-function useEscAndLock(open: boolean, onClose: () => void, ref: React.RefObject<HTMLDivElement | null>) {
+export function useEscAndLock(open: boolean, onClose: () => void, ref: React.RefObject<HTMLDivElement | null>) {
   // Keep the latest onClose without re-running the effect: parents that re-render (timers, inline
   // callbacks) must not re-trigger the initial focus and steal it from the field being typed in.
   const closeRef = useRef(onClose);

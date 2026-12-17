@@ -3,13 +3,14 @@
 // → delivered (online invoice, COD receivable) | returned (RTO, then received back after inspection). Cancel before
 // shipping releases the reservation; on_hold parks any pre-shipped order. Every write is a pure transaction.
 import { audit, fail, nextNo, sum, uid, branchCode, type Ctx } from "./base";
+import { PAYMENT_MINUTES, PRE_SHIP, canEditOrder, orderPayment } from "@devengine/core/orders";
 import { ADAPTERS, chargeFor, codFee, nextEvents, zoneFor } from "./couriers";
 import { move, priceCart, type PromoCtx } from "./core";
 import { riskFor } from "./risk";
 import { normalizePhone } from "./smartPaste";
 import { allocateFefo, avgCost, holdsStock, round3, sellable } from "./stock";
 import type {
-  AdvanceMethod, CartLine, CourierKey, Customer, Order, OrderLine, OrderSource, OrderStatus, Sale, SaleLine, SalePayment, ShipTo, Shipment, ShipmentStatus, ShopDb,
+  AdvanceMethod, CartLine, CourierKey, Customer, Order, OrderLine, OrderPayment, OrderSource, OrderStatus, Sale, SaleLine, SalePayment, ShipTo, Shipment, ShipmentStatus, ShopDb,
 } from "./types";
 
 const iso = (d: Date) => d.toISOString();
@@ -19,7 +20,7 @@ const put = (d: ShopDb, o: Order) => { d.orders = d.orders.map(x => (x.id === o.
 function setStatus(o: Order, to: OrderStatus, ctx: Ctx, note?: string): Order {
   return { ...o, status: to, updatedAt: iso(ctx.now), events: [...o.events, { from: o.status, to, at: iso(ctx.now), by: ctx.by, note }] };
 }
-export const PRE_SHIP: OrderStatus[] = ["pending_payment", "new", "confirmed", "packed", "on_hold"];
+export { PAYMENT_MINUTES, PRE_SHIP } from "@devengine/core/orders";
 export const dhakaMonthKey = (d: Date | string) => new Date(new Date(d).getTime() + 6 * 3600000).toISOString().slice(0, 7);
 export const ordersThisMonth = (db: Pick<ShopDb, "orders">, now: Date) => db.orders.filter(o => dhakaMonthKey(o.createdAt) === dhakaMonthKey(now)).length;
 export const fulfilmentBranch = (db: ShopDb) => (db.settings.orders.branchId && db.branchIds.includes(db.settings.orders.branchId) ? db.settings.orders.branchId : db.branchIds[0]);
@@ -38,12 +39,9 @@ export function priceOrder(db: ShopDb, items: ItemInput[], discount: number, pro
   return { lines, subtotal: priced.subtotal, discount: priced.discountTotal, goods: priced.total, priced };
 }
 
-function paymentFor(total: number, advance: number, method?: AdvanceMethod | null, trxId?: string) {
-  const adv = Math.max(0, Math.round(advance));
-  if (adv > total) fail("invalid", "The advance is more than the order total");
-  if (adv > 0 && !method) fail("payment", "How was the advance paid?");
-  if (adv > 0 && method !== "cash" && !trxId?.trim()) fail("trx", "Enter the TrxID of the advance");
-  return { mode: adv === 0 ? "cod" as const : adv === total ? "prepaid" as const : "advance_cod" as const, advance: adv, codAmount: total - adv, method: adv ? method ?? null : null, trxId: adv ? trxId?.trim() : undefined };
+function paymentFor(total: number, advance: number, method?: AdvanceMethod | null, trxId?: string): OrderPayment {
+  const p = orderPayment(total, advance, method, trxId);
+  return "code" in p ? fail(p.code, p.message) : p;
 }
 
 /** Every line can be taken from the branch, counting what other orders already hold. */
@@ -137,8 +135,7 @@ export type OrderEdit = { items?: ItemInput[]; shipTo?: ShipTo; discount?: numbe
 export function editOrderTx(db: ShopDb, id: string, e: OrderEdit, ctx: Ctx): ShopDb {
   const d = draft(db);
   const o = getOrder(d, id);
-  const from = o.status === "on_hold" ? o.holdFrom ?? "new" : o.status;
-  if (from !== "new" && from !== "confirmed") fail("state", "Items can't change once the order is packed");
+  if (!canEditOrder(o)) fail("state", "Items can't change once the order is packed");
   const shipTo = e.shipTo ? { ...e.shipTo, phone: normalizePhone(e.shipTo.phone) ?? fail("invalid", "Enter a valid mobile number") } : o.shipTo;
   const items = e.items ?? o.items.map(l => ({ productId: l.productId, qty: l.qty, unitPrice: l.unitPrice }));
   if (!items.filter(l => l.qty > 0).length) fail("empty", "An order needs at least one item");
@@ -156,7 +153,6 @@ export function editOrderTx(db: ShopDb, id: string, e: OrderEdit, ctx: Ctx): Sho
 }
 
 // ── storefront payments ──────────────────────────────────────────────────────────
-export const PAYMENT_MINUTES = 30;
 /** The gateway answered (the IPN in phase H). Success records the advance and sends the order to the inbox as New. */
 export function paymentResultTx(db: ShopDb, id: string, r: { ok: boolean; trxId?: string; reason?: string }, ctx: Ctx): ShopDb {
   const d = draft(db);

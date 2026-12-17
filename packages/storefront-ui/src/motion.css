@@ -1,0 +1,106 @@
+/* ── Movement on shops' websites ─────────────────────────────────────────────────────────
+   Everything here runs without JavaScript and only changes transform and opacity, so it never shifts the page or
+   holds up a tap. Browsers without scroll timelines, and people who asked for less motion, get the finished page. */
+.sf-root :is(h1, h2, .sf-head) { font-family: var(--sf-head); text-wrap: balance; }
+/* designs with letters of their own have one size of section title */
+.sf-root:is([data-sf-font="display"], [data-sf-font="grotesk"], [data-sf-font="tech"]) .sf-h2 { font-size: clamp(1.5em, 3.2vw, 2.15em); line-height: 1.25; }
+.sf-root[data-sf-font="display"] :is(h1, h2, .sf-head) { font-weight: 560; }
+.sf-root p { text-wrap: pretty; }
+.sf-root { scroll-behavior: smooth; overflow-x: clip; }
+.sf-sec { scroll-margin-top: 5.5rem; }
+.sf-rail { display: grid; grid-auto-flow: column; grid-auto-columns: var(--sf-rail, minmax(min(62vw, 250px), 1fr)); gap: 1rem; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 0.75rem; scrollbar-width: thin; }
+.sf-rail > * { scroll-snap-align: start; }
+.sf-faq summary { list-style: none; cursor: pointer; }
+.sf-faq summary::-webkit-details-marker { display: none; }
+.sf-faq .sf-mark { transition: transform 0.25s; }
+.sf-faq details[open] .sf-mark { transform: rotate(45deg); }
+
+.sf-art { --ink: var(--sf-primary); --deep: var(--sf-primary); --soft: color-mix(in srgb, var(--sf-primary) 20%, white); --pop: var(--sf-accent); --paper: #fff; --glow: color-mix(in srgb, var(--sf-accent) 34%, #fff3cf); --leaf: color-mix(in srgb, var(--sf-primary) 30%, #5a9a52); --glass: color-mix(in srgb, var(--sf-primary) 12%, white); }
+.sf-art-dark { --ink: #fff; --deep: color-mix(in srgb, var(--sf-primary) 62%, black); --soft: color-mix(in srgb, var(--sf-primary) 70%, white); --pop: color-mix(in srgb, var(--sf-accent) 82%, white); --glow: color-mix(in srgb, var(--sf-accent) 30%, #ffedb8); --glass: color-mix(in srgb, var(--sf-primary) 45%, white); }
+.sf-art svg { display: block; width: 100%; height: 100%; overflow: visible; font-family: var(--sf-head, inherit); }
+.sf-art svg[preserveAspectRatio$="slice"] { overflow: hidden; }
+.sf-art svg * { transform-box: view-box; }
+.sf-marquee { display: flex; width: max-content; }
+
+@media (prefers-reduced-motion: reduce) { .sf-root { scroll-behavior: auto; } }
+@media (prefers-reduced-motion: no-preference) {
+  .sf-a-float { animation: sf-float 7s ease-in-out infinite alternate; }
+  .sf-a-spin { animation: sf-spin 70s linear infinite; }
+  .sf-a-back { animation-direction: reverse; }
+  .sf-a-draw { stroke-dasharray: 1; animation: sf-draw 1.8s ease-out both; }
+  .sf-a-trace { stroke-dasharray: 0.35 0.65; animation: sf-trace 3.2s linear infinite; }
+  .sf-a-blink { animation: sf-blink 3.6s ease-in-out infinite alternate; }
+  .sf-a-blink-soft { animation: sf-soft 4s ease-in-out infinite alternate; }
+  .sf-a-drift { animation: sf-drift 26s ease-in-out infinite alternate; }
+  .sf-a-swing { animation: sf-swing 4.5s ease-in-out infinite alternate; }
+  .sf-a-sway { animation: sf-sway 8s ease-in-out infinite alternate; }
+  .sf-a-pulse { animation: sf-pulse 3.4s ease-in-out infinite alternate; }
+  .sf-a-beat { animation: sf-beat 1.6s ease-in-out infinite; }
+  .sf-a-ring { animation: sf-ring 3.6s ease-out infinite; }
+  .sf-a-steam { animation: sf-steam 4.2s ease-in-out infinite; }
+  .sf-a-glint { animation: sf-glint 4s ease-in-out infinite; transform-box: fill-box !important; transform-origin: center; }
+  .sf-a-type { animation: sf-type 0.7s ease-out both; transform-box: fill-box !important; transform-origin: left; }
+  .sf-a-open { animation: sf-open 1.3s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .sf-a-grow { animation: sf-grow 1.3s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .sf-a-drop { animation: sf-drop 0.9s cubic-bezier(0.3, 1.3, 0.5, 1) both; }
+  .sf-a-leaf { animation: sf-leaf 5s ease-in-out infinite alternate; }
+  .sf-a-bounce { animation: sf-float 2.4s ease-in-out infinite alternate; }
+  .sf-a-level { animation: sf-level 4s ease-in-out infinite alternate; }
+  .sf-a-write { animation: sf-write 3.4s ease-in-out infinite alternate; }
+  .sf-a-travel { animation: sf-travel 12s ease-in-out infinite; }
+  .sf-marquee { animation: sf-marquee var(--sf-marquee, 32s) linear infinite; }
+  .sf-marquee-box:hover .sf-marquee { animation-play-state: paused; }
+  .sf-art-still * { animation-play-state: paused !important; }
+  :is(a, button, .group):hover > .sf-art-still *, .sf-art-still:hover * { animation-play-state: running !important; }
+  .sf-art-still :is(.sf-a-draw, .sf-a-type, .sf-a-open, .sf-a-grow, .sf-a-drop) { animation: none !important; }
+
+  /* The top of the page is there at once: its words only settle into place. */
+  .sf-root:not([data-sf-motion="off"]) .sf-hero > * { animation: sf-settle 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .sf-root:not([data-sf-motion="off"]) .sf-hero > :nth-child(2) { animation-delay: 0.07s; }
+  .sf-root:not([data-sf-motion="off"]) .sf-hero > :nth-child(3) { animation-delay: 0.14s; }
+  .sf-root[data-sf-motion="lively"] .sf-hero-photo { animation: sf-zoom 24s ease-out both; }
+  .sf-root[data-sf-motion="lively"] .sf-card { transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.35s; }
+  @media (hover: hover) { .sf-root[data-sf-motion="lively"] .sf-card:hover { transform: translateY(-5px); } }
+  .sf-root:not([data-sf-motion="off"]) .sf-btn { transition: transform 0.18s; }
+  .sf-root:not([data-sf-motion="off"]) .sf-btn:active { transform: scale(0.97); }
+
+  @supports (animation-timeline: view()) {
+    .sf-root[data-sf-motion="calm"] .sf-in, .sf-root[data-sf-motion="lively"] .sf-in { animation: sf-rise linear both; animation-timeline: view(); animation-range: entry 0% entry 45%; --sf-rise: 18px; }
+    .sf-root[data-sf-motion="lively"] .sf-in { --sf-rise: 44px; animation-range: entry 0% entry 75%; }
+    .sf-root[data-sf-motion="lively"] .sf-group > .sf-in:nth-child(3n + 2) { animation-range: entry 8% entry 88%; }
+    .sf-root[data-sf-motion="lively"] .sf-group > .sf-in:nth-child(3n) { animation-range: entry 16% entry 100%; }
+    .sf-root[data-sf-motion="lively"] .sf-shift { animation: sf-shift linear both; animation-timeline: view(); }
+    .sf-root[data-sf-motion="lively"] .sf-stage-art { animation: sf-sink linear both; animation-timeline: scroll(); animation-range: 0 80vh; }
+  }
+}
+.sf-root[data-sf-motion="off"] :is(.sf-art *, .sf-marquee) { animation: none !important; }
+@media print { .sf-root * { animation: none !important; } }
+
+@keyframes sf-float { from { transform: translateY(-7px); } to { transform: translateY(9px); } }
+@keyframes sf-spin { to { transform: rotate(360deg); } }
+@keyframes sf-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes sf-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes sf-blink { 0%, 60% { opacity: 0.95; } 100% { opacity: 0.15; } }
+@keyframes sf-soft { from { opacity: 0.34; } to { opacity: 0.2; } }
+@keyframes sf-drift { from { transform: translateX(-30px); } to { transform: translateX(60px); } }
+@keyframes sf-swing { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+@keyframes sf-sway { from { transform: translateX(-6px) skewX(-0.6deg); } to { transform: translateX(8px) skewX(0.8deg); } }
+@keyframes sf-pulse { from { transform: scale(1); } to { transform: scale(1.06); } }
+@keyframes sf-beat { 0%, 40%, 100% { transform: scale(1); } 15% { transform: scale(1.05); } 28% { transform: scale(0.99); } }
+@keyframes sf-ring { from { transform: scale(0.8); opacity: 0.9; } to { transform: scale(1.22); opacity: 0; } }
+@keyframes sf-steam { 0% { transform: translateY(16px); opacity: 0; } 40% { opacity: 0.7; } 100% { transform: translateY(-18px); opacity: 0; } }
+@keyframes sf-glint { 0%, 70%, 100% { transform: translate(var(--x, 0)) scale(0); } 85% { transform: scale(1); } }
+@keyframes sf-type { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes sf-open { from { transform: scale(0.2); opacity: 0; } to { transform: scale(1); } }
+@keyframes sf-grow { from { transform: translateY(45%); } to { transform: none; } }
+@keyframes sf-drop { from { transform: translateY(-70px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes sf-leaf { from { transform: rotate(-3deg); } to { transform: rotate(4deg); } }
+@keyframes sf-level { from { transform: translateX(-7px); } to { transform: translateX(7px); } }
+@keyframes sf-write { from { transform: translate(-40px, 10px); } to { transform: translate(24px, -6px); } }
+@keyframes sf-travel { from { offset-distance: 4%; } to { offset-distance: 96%; } }
+@keyframes sf-marquee { to { transform: translateX(-50%); } }
+@keyframes sf-settle { from { transform: translateY(14px); } to { transform: none; } }
+@keyframes sf-zoom { from { transform: scale(1.08); } to { transform: scale(1); } }
+@keyframes sf-rise { from { opacity: 0; transform: translateY(var(--sf-rise, 18px)); } to { opacity: 1; transform: none; } }
+@keyframes sf-shift { from { transform: translateY(5%) scale(1.06); } to { transform: translateY(-5%) scale(1.06); } }
+@keyframes sf-sink { to { transform: translateY(12%); } }

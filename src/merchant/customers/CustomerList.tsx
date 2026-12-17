@@ -50,7 +50,7 @@ export default function CustomerList() {
   const name = (c: Customer) => (bn && c.nameBn ? c.nameBn : c.nameEn);
   const totalDue = db.customers.reduce((t, c) => t + Math.max(0, c.due), 0);
 
-  const exportList = async (format: "csv" | "pdf") => {
+  const exportList = async (format: "csv" | "pdf" | "xlsx") => {
     await exportTables(format, "customers", [{
       title: "Customers", subtitle: `${rows.length} customers`,
       columns: [{ header: "Name" }, { header: "Phone" }, { header: "Group" }, { header: "Due", align: "right", money: true }, { header: "Points", align: "right" }, { header: "Last purchase" }],
@@ -61,7 +61,7 @@ export default function CustomerList() {
 
   const columns: Column<Customer>[] = [
     { key: "n", header: tr("Customer", "গ্রাহক"), render: c => (
-      <span className="flex items-center gap-3"><Avatar name={c.nameEn} size={32} />
+      <span className="flex items-center gap-3"><Avatar src={c.avatar} name={c.nameEn} size={32} />
         <span className="min-w-0"><span className="block truncate font-semibold text-black">{name(c)}</span>{(c.tags?.length ?? 0) > 0 && <span className="block truncate text-[12px] text-neutral-500">{c.tags!.join(", ")}</span>}</span>
       </span>
     ) },
@@ -101,7 +101,7 @@ export default function CustomerList() {
         empty={<EmptyState icon="customers" title={tr("No customers match", "কোনো গ্রাহক মেলেনি")} action={writable ? <Button icon="userPlus" onClick={() => setForm(null)}>{tr("Add customer", "গ্রাহক যোগ")}</Button> : undefined} />}
         renderCard={c => (
           <div className="flex items-center gap-3">
-            <Avatar name={c.nameEn} size={40} />
+            <Avatar src={c.avatar} name={c.nameEn} size={40} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] font-semibold text-black">{name(c)}</span>
               <span className="block truncate text-[12px] text-neutral-500">{c.phone}{groupName(c.groupId) ? ` · ${groupName(c.groupId)}` : ""}{last.get(c.id) ? ` · ${relTime(last.get(c.id)!, now, bn, num)}` : ""}</span>

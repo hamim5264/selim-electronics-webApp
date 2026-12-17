@@ -100,7 +100,7 @@ backend/               NestJS (handbook: README, AGENTS, MEMORY, PLAN, docs/phas
                      delivery, storefront, settings, team, hr, notifications, sms, files, reports, vat,
                      search, exports, webhooks, realtime
                      (each: *.module.ts, *.controller.ts, *.service.ts, *.repo.ts, dto via contracts, *.spec.ts)
-  src/adapters/      payments/{sslcommerz,bkash,nagad}  couriers/{steadfast,pathao,redx,ecourier,paperfly}
+  src/adapters/      payments/{sslcommerz,bkash,nagad}  (couriers need none: they are data, §11.4)
                      sms/{provider}  email/  push/fcm  storage/r2
   src/jobs/          BullMQ processors and schedules (run by the worker entry point)
   src/worker.ts      worker entry point (same code base, no HTTP routes)
@@ -112,6 +112,7 @@ backend/               NestJS (handbook: README, AGENTS, MEMORY, PLAN, docs/phas
 storefront/            Next.js (added in step H6)
 packages/
   core/                pure business rules shared by web, storefront and api (no React, no I/O)
+  storefront-ui/       React screens and themes of shops' websites (web preview, demo and storefront/)
   contracts/           Zod request/response schemas, error codes, permission and feature keys
   config/              shared tsconfig, eslint, prettier
 infra/
@@ -347,7 +348,7 @@ The worker container runs these queues. Every job is idempotent, retried with ba
 
 | Queue / schedule | Does | Replaces in the prototype |
 |---|---|---|
-| `webhooks` | Process stored payment, courier and SMS delivery events | — |
+| `webhooks` | Process stored payment and SMS delivery events (courier events are processed on arrival, with a 5-minute sweep, §11.4) | — |
 | `payments.expire` (every minute) | Cancel unpaid online orders after 30 min | `expirePendingTx` |
 | `orders.autocancel` (hourly) | Auto-cancel stale orders per shop settings | `autoCancelTx` |
 | `courier.poll` (every 15 min) | Status for couriers without webhooks | Demo courier events |
@@ -356,11 +357,12 @@ The worker container runs these queues. Every job is idempotent, retried with ba
 | `loyalty.expire`, `giftcards.expire` (nightly) | Expire points and cards | `expirePointsTx` |
 | `khata.remind` (daily, 10:00 Dhaka) | Reminders per shop rules | Reminder buttons |
 | `billing.renew`, `billing.dunning` (hourly) | Renewals, grace, restriction, suspension | Lifecycle simulator |
-| `reports.rollup` (nightly) | Daily sales, profit and VAT aggregates | Reports computed in the browser |
+| ~~`reports.rollup`~~ | Not built: reports read the live tables (ADR-010) | Reports computed in the browser |
 | `ledgers.verify` (nightly) | Recompute balances from ledgers, alert on drift | "Verify ledgers" button |
 | `images.process` | Re-encode uploads, generate sizes | — |
 | `exports` | CSV and PDF exports to R2, emailed link | Client-side CSV |
-| `hr.attendance.close` (nightly) | Mark absences, lock past days | Computed in the UI |
+| `sms.reports` (every 15 min) | Asks the SMS provider what arrived; gives credits back for what didn't | — |
+| `messages.dispatch` (every 15 min) | Sends what waited for the quiet hours to end | — |
 
 ---
 
@@ -370,41 +372,59 @@ Verify every detail with the provider's current documentation and sandbox before
 
 ### 11.1 Payments for shop orders (each shop's own gateway account)
 
-- **Credentials:** stored per shop in `tenant_secrets`, encrypted with AES-256-GCM using a data key. The data key is encrypted with a master key held only in the server's environment (envelope encryption). Rotation is supported by keeping the key version on each row.
-- **SSLCommerz (v4):** start a session with `tran_id = payment_session.id` → customer pays → on IPN **always** call the Validation API with `val_id` → check amount, currency and `tran_id` → `risk_level=1` puts the order `on_hold`. The raw payload is stored. The browser redirect is never trusted.
-- **bKash Tokenized Checkout:** grant token (cached in Redis until expiry) → create → execute → query. Agreement mode only with the shop's consent.
-- **Nagad:** checkout API with RSA signature keys from `tenant_secrets`.
+- **Credentials:** stored per shop in `tenant_secrets`, encrypted with AES-256-GCM using a data key. The data key is encrypted with a master key held only in the server's environment (envelope encryption). Rotation is supported by keeping the key version on each row. The shop types them in Online store → Settings; they are tried with SSLCommerz before they are saved, and never shown again.
+- **SSLCommerz (v4)** is the gateway of shops' websites (built in H6). The order waits as `pending_payment` with its stock reserved for 30 minutes. A session starts with a random `tran_id` → the customer pays (bKash, Nagad, cards: the gateway's page asks) → on the IPN **and** when the browser comes back the server **always** calls the Validation API → amount, currency and `tran_id` are checked → `risk_level=1` puts the order `on_hold`. The raw answer is stored. The browser redirect alone is never trusted.
+- **Return addresses** (success, fail, cancel, IPN) are on `API_ORIGIN`, one random token per session; the browser is then sent to `/order/<token>` on the shop's website.
+- **Too late or twice:** money for an order that was cancelled or already paid tags the order `refund_due`. The shop sends it back from its own gateway account and marks it (`POST /orders/:id/refunded`). DevEngine never moves a shop's money.
+- **bKash Tokenized Checkout and Nagad directly** (without SSLCommerz) are not built; add them when shops ask.
 - **Manual MFS** (no API): TrxID field with duplicate detection. The default for small shops.
 
 ### 11.2 Payments for DevEngine's own billing
 
-DevEngine's own SSLCommerz and bKash merchant accounts. Invoice → pay link → webhook → `platform_payments` → subscription updated. **At launch, manual payment is enough:** Super Admin records a bKash payment and the plan extends. The entitlement and lifecycle rules are enforced by the server from day one either way.
+Built in H8. DevEngine's own SSLCommerz store takes bKash, Nagad, Rocket and cards, so there is no separate bKash integration. Invoice → payment page → webhook checked with the Validation API → `platform_payments` → subscription updated. **At launch, payment by hand is enough:** the shop sends the money and types in its transaction number, Super Admin confirms it (or records it) and the plan extends. The entitlement and lifecycle rules are enforced by the server from day one either way.
 
 ### 11.3 Shops' own domains
 
 1. The shop adds its domain in Online store → Domain, and we show a CNAME target (`stores.<domain>`) and a TXT record.
-2. A job checks DNS; when both match, the domain is marked `verified`.
+2. A job checks DNS every 10 minutes (or the shop presses Check); when both match, the domain is marked `verified`. A domain belongs to one shop at a time.
 3. The shop's DNS points directly at the VPS (not through our Cloudflare). Caddy's **on-demand TLS** asks `GET /api/v1/internal/domains/allow?domain=…`, which answers 200 only for verified domains, then issues the certificate.
 4. Later, if many shops use their own domains, move to Cloudflare for SaaS (custom hostnames) to put them behind Cloudflare too.
 
 Our own wildcard `*.<domain>` stays proxied by Cloudflare, with a Cloudflare Origin certificate in Caddy and SSL mode **Full (strict)**.
 
+### 11.3a How shops' websites are drawn (built in H6, ADR-007)
+
+- `storefront/` is a Next.js app without a database: it reads `/api/v1/store/:slug/…` and forwards the browser's `/api/v1/store/*` calls (cookies stay on the shop's host name).
+- The screens, themes, templates and palettes are in **`packages/storefront-ui`**, used by three places through one `StoreClient` interface: the Next.js app, the preview in the theme editor, and the demo in the browser.
+- The shop comes from the host name (`<shop>.<domain>` or its own domain, resolved and cached by the storefront); `localhost:3001/<shop>` locally.
+- Public pages are kept for 60 seconds and thrown away at once when the shop saves something (`POST /api/revalidate` with `STOREFRONT_KEY`). Cart, checkout, orders and the account are never cached.
+- Every price, delivery charge, coupon and stock number is worked out again by the API at checkout (`409 price_changed`).
+- Customers sign in with an SMS code; their cookie (`de_store_<slug>`, httpOnly) is only good for that shop.
+
 ### 11.4 Couriers
 
-- Implement the phase E `CourierAdapter` interface per courier. Credentials go in `tenant_secrets`.
-- Webhook URLs are per shop with a random token (`/hooks/steadfast/:token`), never the tenant ID.
-- Polling fallback through `courier.poll`.
-- `courier_area_map` is built from each courier's area API, with mismatches reviewed by hand.
+**A courier is data, not code (ADR-006).** One generic engine runs every courier from a *definition* that Super Admin edits at `/workspace/couriers` while DevEngine is live. There is no adapter class per courier.
+
+- **Definition** (`packages/core/src/couriers/definition.ts`; tables `couriers`, `courier_versions`): base addresses (live, test), the keys a shop types in, headers, optional sign-in for a token, key check, pickup stores, area lists, booking, status, cancel, status words → our statuses, webhook, tracking page, payout columns. Placeholders such as `{{order.cod | taka}}` are filled in from a fixed list; nothing in a definition is executed. Every save is a new version and can be restored.
+- **Steadfast, Pathao, RedX and "manual"** ship as definitions (`builtin.ts`). Editing them in Super Admin wins over the shipped copy.
+- **Supported:** JSON or form APIs over HTTPS; fixed keys, Basic auth or a sign-in token; webhooks proven by bearer token, own header, HMAC-SHA256 or the secret address alone. **Not supported without code:** XML/SOAP, and APIs that want every request signed over a canonical string. Such a courier can still be used by hand (tracking number typed in).
+- **Outgoing calls:** https to public addresses only (checked after DNS), no redirects, 20 s, 1 MB. `COURIER_ALLOW_LOCAL` opens localhost for development and is refused in staging and production.
+- **Credentials** go in `tenant_secrets` (envelope encryption) and are never returned.
+- **Booking never happens twice by accident.** Transaction → call outside a transaction → transaction. A refusal is *failed*; a timeout or 5xx after connecting is *unsure*, and the shop must look in the courier's panel before booking again or typing in the number.
+- **Webhook addresses** are per shop with a random token (`/hooks/:courier/:token`), never the tenant ID. Events are stored raw, de-duplicated and processed in the request; a sweep every 5 minutes retries what failed. Rows are deleted after 90 days.
+- **Polling fallback** through `courier.poll`.
+- **Areas** are read live from the courier (cached 24 h) and picked by name, or as the shop chose last time for that district and upazila. There is no hand-kept `courier_area_map`.
+- A status word nobody mapped changes nothing, and shows in Super Admin to be given a meaning.
 
 ### 11.5 SMS, email, push
 
-- **SMS:** one aggregator to start (non-masking for OTP and transactional; masking when a shop registers a sender ID). Credits are debited in `sms_credit_ledger` before sending.
-- **Email:** Resend or SES; only receipts, invoices, exports and password reset.
+- **SMS:** one aggregator to start (non-masking for OTP and transactional; masking when a shop registers a sender ID). Credits are debited in `sms_credit_ledger` before sending and given back when it fails. Built in H7: SSL Wireless and Alpha SMS, chosen with `SMS_PROVIDER`; delivery is asked for every 15 minutes.
+- **Email:** Resend; invitations, password codes and notifications (later receipts, invoices and exports).
 - **Push:** FCM HTTP v1 for the Flutter app; device tokens per member, removed when stale.
 
 ### 11.6 Address data
 
-`geo_areas` loaded from `nuhil/bangladesh-geocode` (MIT, keep the attribution).
+Districts and upazilas are static data in `packages/core/src/address.ts`, shared by the web and the API (from `nuhil/bangladesh-geocode`, MIT, keep the attribution). No `geo_areas` table: the list changes about once in years.
 
 ---
 
@@ -426,11 +446,11 @@ Each step follows the same pattern:
 | **H2** | Catalogue and stock | categories, brands, units, products, variants, price lists, stock levels and movements, serials, batches, purchases (POs, GRN), transfers, counts, adjustments, labels, CSV import, R2 uploads | Stock always equals the sum of movements; product images upload and show through `cdn.` |
 | **H3** | Sales and POS | sales, returns, exchanges, voids, receipts, doc sequences, register sessions and cash, **offline outbox** | The last-unit concurrency test passes; an offline sale syncs once even after 3 retries; the Z-report matches fixtures |
 | **H4** | Money and customers | customers, khata, suppliers and payables, promotions, coupons, gift cards, store credit, loyalty, expenses | Khata and supplier balances match the ledgers; promotions results match the `core` engine tests |
-| **H5** | Orders and delivery | orders, smart paste, risk, shipments, zones, courier adapters (≥ 2 in sandbox), webhooks, COD payouts and matching, disputes | Sandbox booking with 2 couriers; webhook → status; payout statement matches |
+| **H5** | Orders and delivery | orders, smart paste, risk, shipments, zones, couriers as data (§11.4; ≥ 2 in sandbox), webhooks, COD payouts and matching, disputes | Sandbox booking with 2 couriers; webhook → status; payout statement matches |
 | **H6** | Storefront | Public store API, **Next.js storefront** reusing the current storefront components, themes and templates, checkout (COD + OTP, SSLCommerz sandbox), custom domains | Product pages render on the server with correct Open Graph tags; Lighthouse mobile ≥ 90; COD and online checkout work in staging |
 | **H7** | Settings, staff and HR, notifications | All 14 settings sections, staff and roles, attendance, leave, payroll, advances, payslips, notification centre + SSE, SMS through the real aggregator (test numbers) | Payroll results match `hr.test.ts` fixtures; notifications arrive live in two browsers |
 | **H8** | DevEngine billing | Platform invoices, payments (manual first, then gateway), coupons, renewals, dunning, lifecycle | Full lifecycle in staging with a shifted clock: trial → past_due → restricted → paid → active |
-| **H9** | Reports and VAT | Nightly rollups, the 37 reports on the server, Mushak registers, exports | Reports match hand-calculated fixtures; an accountant signs off the Mushak forms |
+| **H9** | Reports and VAT | The 37 reports on the server, Mushak registers, exports | Reports match hand-calculated fixtures; an accountant signs off the Mushak forms |
 | **H10** | Hardening and launch | Load test, security review, runbooks, restore drill, production VPS, legal pages, beta onboarding | §15 checklist all ticked |
 
 After launch: **Flutter shop/POS app** (phase I), then the Flutter customer app if shops ask for it.
@@ -568,7 +588,7 @@ The `localStorage` demo data is not migrated. Real shops start fresh through sig
 | Product domain name (for `app.`, `api.`, `cdn.`, shop subdomains) | H0 | Register it on Cloudflare |
 | Hostinger data centre | H0 | Pick by measured latency from Dhaka |
 | SMS aggregator | H1 (OTP) | Compare OTP delivery speed, non-masking price and API quality with test numbers |
-| SSLCommerz and bKash merchant accounts (DevEngine's own) | H6 / H8 | Sandbox first; production approval takes time, so apply early |
+| SSLCommerz merchant account (DevEngine's own) | H6 / H8 | Sandbox first; production approval takes time, so apply early |
 | Courier sandbox accounts (Steadfast, Pathao first) | H5 | |
 | Accountant for Mushak review | H9 | |
 | Lawyer for terms and privacy | H10 | |

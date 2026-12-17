@@ -97,10 +97,10 @@ export function buildPlatformSeed(tenants: Tenant[], versions: PlanVersion[]): P
     a(2, "Hamim (Owner)", "announcement", "Published banner: courier booking", "an_1", null),
     a(3, "System", "lifecycle", "Moved to restricted (grace period over)", "Tara Boutique", "t_tara-boutique", { actorKind: "system", before: { status: "past_due" }, after: { status: "restricted" } }),
     a(5, "Hamim (Owner)", "override", "Granted reports.vat_mushak until 31 Dec", "Rang Fashion", "t_rang", { reason: "Trial extension for VAT demo requested by owner", after: { key: "reports.vat_mushak", value: true } }),
-    a(6, "Nadia (Reviewer)", "application", "Approved application · Starter, 14-day trial", "Rang Fashion", "t_rang"),
+    a(6, "Nadia (Reviewer)", "application", "Approved application · Haat, 30-day trial", "Rang Fashion", "t_rang"),
     a(9, "Hamim (Owner)", "lifecycle", "Suspended shop", "Barishal Fresh", "t_barishal-fresh", { before: { status: "restricted" }, after: { status: "suspended" }, reason: "Unpaid for 45 days after restriction" }),
     a(14, "Sadia (Finance)", "coupon", "Created coupon BOISHAKH26", "BOISHAKH26", null),
-    a(30, "Hamim (Owner)", "plan", "Published Growth v1", "Growth", null),
+    a(30, "Hamim (Owner)", "plan", "Published Gonj v1", "Gonj", null),
   ];
 
   return {
@@ -140,14 +140,14 @@ export function buildPlatformSeed(tenants: Tenant[], versions: PlanVersion[]): P
     catalogue: {},
     settings: {
       general: { name: "DevEngine POS", supportWhatsapp: "+8801700000000", supportEmail: "support@devengine.app", defaultLang: "en" },
-      lifecycle: { graceDays: 7, restrictionDays: 14, retentionDays: 90, trialDays: 14 },
+      lifecycle: { graceDays: 14, restrictionDays: 365, retentionDays: 90, trialDays: 30 },
       tax: { vatPct: 5, bin: "004512345-0101", invoicePrefix: "DE-2026-" },
       gateways: [
         { id: "sslcommerz", name: "SSLCommerz", enabled: true, mode: "sandbox", key: "devengine_test_••••••7f2a" },
         { id: "bkash", name: "bKash Payment Gateway", enabled: true, mode: "sandbox", key: "bk_app_••••••91c0" },
         { id: "nagad", name: "Nagad", enabled: false, mode: "sandbox", key: "" },
       ],
-      sms: { providers: [{ id: "ssl_wireless", name: "SSL Wireless", enabled: true }, { id: "bulksmsbd", name: "BulkSMSBD", enabled: true }, { id: "alpha", name: "Alpha SMS", enabled: false }], sender: "DevEngine", resalePrice: 40 },
+      sms: { providers: [{ id: "ssl_wireless", name: "SSL Wireless", enabled: true }, { id: "bulksmsbd", name: "BulkSMSBD", enabled: true }, { id: "alpha", name: "Alpha SMS", enabled: false }], sender: "DevEngine", resalePrice: 50 },
       couriers: [{ id: "steadfast", name: "Steadfast", enabled: true }, { id: "pathao", name: "Pathao", enabled: true }, { id: "redx", name: "RedX", enabled: true }, { id: "ecourier", name: "eCourier", enabled: false }, { id: "paperfly", name: "Paperfly", enabled: false }],
       templates: [
         { id: "tpl_renew", name: "Renewal reminder", channel: "sms", en: "{shop}: your DevEngine plan renews on {date}. Pay ৳{amount}: {link}", bn: "{shop}: আপনার DevEngine প্ল্যান {date} তারিখে নবায়ন হবে। ৳{amount} পরিশোধ করুন: {link}" },

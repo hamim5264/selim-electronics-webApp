@@ -3,7 +3,9 @@ import { useState } from "react";
 import { useEntitlement } from "../../entitlements";
 import { UpgradeCard } from "../../entitlements/ui";
 import { mockNow } from "../../data/mock/store";
-import { currentSession, sessionSummary } from "../../data/shop/money";
+import { shopConnected } from "../../data/shop/connected";
+import { currentSession } from "../../data/shop/money";
+import { figuresOf, useSession } from "../../data/shop/useSales";
 import { useShop, useShopTenant } from "../../data/shop/store";
 import type { RegisterSession } from "../../data/shop/types";
 import { useLocale } from "../../i18n";
@@ -27,7 +29,8 @@ export default function CashModule({ sub }: { sub: string[] }) {
 
 function CashPage() {
   const { tr, money, num, date } = useLocale();
-  const seeExpected = useCan()("cash.view_expected");
+  const canDo = useCan();
+  const seeExpected = canDo("cash.view_expected"), seesExpenses = canDo("expenses.view");
   const t = useShopTenant();
   const { go, branchId } = useMerchantNav();
   const names = useNames();
@@ -45,17 +48,17 @@ function CashPage() {
     { key: "r", header: tr("Register", "রেজিস্টার"), render: s => <span>{names.register(s.registerId)} <span className="text-neutral-500">· {names.branch(s.branchId)}</span></span> },
     { key: "o", header: tr("Opened", "খোলা"), hideMd: true, render: s => <span className="text-neutral-600">{date(s.openedAt, true)}</span> },
     { key: "c", header: tr("Closed", "বন্ধ"), hideMd: true, render: s => (s.closedAt ? <span className="text-neutral-600">{date(s.closedAt, true)}</span> : <StatusBadge tone="success">{tr("Open", "খোলা")}</StatusBadge>) },
-    ...(!seeExpected ? [] : [{ key: "e", header: tr("Expected", "প্রত্যাশিত"), align: "right", render: s => <span className="tabular-nums">{money(s.status === "closed" ? s.expected ?? 0 : sessionSummary(db, s).expected)}</span> }] as Column<RegisterSession>[]),
+    ...(!seeExpected ? [] : [{ key: "e", header: tr("Expected", "প্রত্যাশিত"), align: "right", render: s => { const x = s.status === "closed" ? s.expected : figuresOf(db, s)?.expected; return <span className="tabular-nums">{x == null ? "—" : money(x)}</span>; } }] as Column<RegisterSession>[]),
     { key: "v", header: tr("Variance", "পার্থক্য"), align: "right", render: s => (s.variance == null ? <span className="text-neutral-400">—</span> : <span className={`font-semibold tabular-nums ${s.variance < 0 ? "text-red-600" : s.variance > 0 ? "text-amber-700" : "text-cyan-700"}`}>{s.variance === 0 ? tr("Exact", "সঠিক") : money(s.variance)}</span>) },
   ];
 
   return (
     <Page title={tr("Cash drawer", "ক্যাশ ড্রয়ার")} subtitle={tr("Open each register with a counted float and close it with a count", "গুনে রেজিস্টার খুলুন, গুনে বন্ধ করুন")}
-      actions={<Button variant="secondary" icon="expenses" onClick={() => go("expenses")}>{tr("Expenses", "খরচ")}</Button>}>
+      actions={shopConnected && !seesExpenses ? undefined : <Button variant="secondary" icon="expenses" onClick={() => go("expenses")}>{tr("Expenses", "খরচ")}</Button>}>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label={tr("Open registers", "খোলা রেজিস্টার")} value={`${num(open.length)} / ${num(registers.length)}`} icon="pos" />
-        {seeExpected && <StatCard label={tr("Cash expected now", "এখন প্রত্যাশিত নগদ")} value={money(open.reduce((x, s) => x + sessionSummary(db, s).expected, 0))} icon="banknote" />}
-        <StatCard label={tr(`Short in ${range} days`, `${num(range)} দিনে কম`)} value={money(Math.abs(short))} icon="alertCircle" trend={short ? "down" : undefined} sub={tr(`${closed.filter(s => (s.variance ?? 0) < 0).length} sessions`, `${num(closed.filter(s => (s.variance ?? 0) < 0).length)} সেশন`)} />
+        {seeExpected && <StatCard label={tr("Cash expected now", "এখন প্রত্যাশিত নগদ")} value={money(open.reduce((x, s) => x + (figuresOf(db, s)?.expected ?? 0), 0))} icon="banknote" />}
+        {(seeExpected || !shopConnected) && <StatCard label={tr(`Short in ${range} days`, `${num(range)} দিনে কম`)} value={money(Math.abs(short))} icon="alertCircle" trend={short ? "down" : undefined} sub={tr(`${closed.filter(s => (s.variance ?? 0) < 0).length} sessions`, `${num(closed.filter(s => (s.variance ?? 0) < 0).length)} সেশন`)} />}
         <StatCard label={tr("Sessions", "সেশন")} value={num(history.length)} icon="clock" sub={tr(`last ${range} days`, `শেষ ${num(range)} দিন`)} />
       </div>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -73,7 +76,7 @@ function CashPage() {
         renderCard={s => (
           <div className="flex items-center justify-between gap-3">
             <span className="min-w-0"><span className="block text-[14px] font-semibold">{s.number} · {names.register(s.registerId)}</span><span className="block text-[12px] text-neutral-500">{date(s.openedAt, true)}{s.note ? ` · ${s.note}` : ""}</span></span>
-            {s.variance == null ? <StatusBadge tone="success">{tr("Open", "খোলা")}</StatusBadge> : <span className={`text-[14px] font-bold tabular-nums ${s.variance < 0 ? "text-red-600" : ""}`}>{money(s.variance)}</span>}
+            {s.status === "open" ? <StatusBadge tone="success">{tr("Open", "খোলা")}</StatusBadge> : s.variance == null ? <StatusBadge tone="neutral">{tr("Closed", "বন্ধ")}</StatusBadge> : <span className={`text-[14px] font-bold tabular-nums ${s.variance < 0 ? "text-red-600" : ""}`}>{money(s.variance)}</span>}
           </div>
         )} />
     </Page>
@@ -87,23 +90,26 @@ function RegisterPanel({ registerId, branchId }: { registerId: string; branchId:
   const names = useNames();
   const db = useShop(d => d);
   const s = currentSession(db, registerId);
+  useSession(s?.id); // its figures follow every sale
   const [dlg, setDlg] = useState<null | "open" | "in" | "out" | "close">(null);
-  const sum = s ? sessionSummary(db, s) : null;
+  const sum = s ? figuresOf(db, s) : null;
   const seeExpected = useCan()("cash.view_expected");
   return (
     <Card title={names.register(registerId)} subtitle={names.branch(branchId)} actions={<StatusBadge tone={s ? "success" : "neutral"}>{s ? tr("Open", "খোলা") : tr("Closed", "বন্ধ")}</StatusBadge>}>
-      {s && sum ? (
+      {s ? (
         <div className="space-y-3">
           <div className="text-[12px] text-neutral-500">{s.number} · {tr("since", "থেকে")} {date(s.openedAt, true)} · {names.staff(s.openedBy)}</div>
           <div className="space-y-0.5 text-[13px]">
-            <KV k={tr("Float", "ফ্লোট")} v={money(sum.float)} />
+            <KV k={tr("Float", "ফ্লোট")} v={money(s.float)} />
+            {sum && <>
             <KV k={tr("Cash sales", "নগদ বিক্রি")} v={money(sum.cashSales)} />
             {sum.collections !== 0 && <KV k={tr("Dues collected", "বাকি আদায়")} v={money(sum.collections)} />}
             {(sum.cashRefunds + sum.voidRefunds) > 0 && <KV k={tr("Refunds", "ফেরত")} v={`−${money(sum.cashRefunds + sum.voidRefunds)}`} />}
             {(sum.cashIn - sum.cashOut) !== 0 && <KV k={tr("Cash in / out", "জমা / উত্তোলন")} v={money(sum.cashIn - sum.cashOut)} />}
             {(sum.expenses + sum.supplierPayments) > 0 && <KV k={tr("Paid out", "পরিশোধ")} v={`−${money(sum.expenses + sum.supplierPayments)}`} />}
+            </>}
           </div>
-          {seeExpected && <div className="flex items-center justify-between rounded-xl bg-neutral-50 px-3 py-2"><span className="text-[13px] font-semibold">{tr("Expected in drawer", "ড্রয়ারে থাকার কথা")}</span><span className="text-[18px] font-bold tabular-nums">{money(sum.expected)}</span></div>}
+          {seeExpected && sum && <div className="flex items-center justify-between rounded-xl bg-neutral-50 px-3 py-2"><span className="text-[13px] font-semibold">{tr("Expected in drawer", "ড্রয়ারে থাকার কথা")}</span><span className="text-[18px] font-bold tabular-nums">{money(sum.expected)}</span></div>}
           <div className="grid grid-cols-2 gap-2">
             <Button variant="secondary" size="sm" icon="plus" disabled={!writable} onClick={() => setDlg("in")}>{tr("Cash in", "জমা")}</Button>
             <Button variant="secondary" size="sm" icon="minus" disabled={!writable} onClick={() => setDlg("out")}>{tr("Cash out", "উত্তোলন")}</Button>

@@ -2,7 +2,10 @@
 // code in the Worker, so the receipt the cashier sees is the one the server stores.
 
 export type Discount = { kind: "fixed" | "pct"; value: number };
+/** A line sold in another unit (2 cartons). `qty` beside it stays in the product's own unit; the money is this qty × this price. */
+export type PackQty = { qty: number; price: number };
 export type MathLine = {
+  pack?: PackQty;
   unitPrice: number; // paisa per unit
   qty: number; // may be fractional (kg)
   discount?: Discount; // fixed = paisa off the whole line
@@ -28,6 +31,9 @@ export type CartResult = {
 
 /** Round half away from zero to a whole paisa (JS Math.round rounds −0.5 up). */
 export const roundHalfUp = (x: number) => Math.sign(x) * Math.round(Math.abs(x) + 1e-9);
+
+/** What a line costs before discounts. The only place a quantity meets a price. */
+export const lineGross = (l: { unitPrice: number; qty: number; pack?: PackQty }) => roundHalfUp(l.pack ? l.pack.price * l.pack.qty : l.unitPrice * l.qty);
 
 export function discountAmount(d: Discount | undefined, of: number): number {
   if (!d || !d.value) return 0;
@@ -62,7 +68,7 @@ export function taxLine(net: number, vatRate: number, sdRate: number, inclusive:
 }
 
 export function computeCart(lines: MathLine[], cartDiscount?: Discount, opts: { rounding?: boolean; step?: 1 | 5 } = {}): CartResult {
-  const gross = lines.map(l => roundHalfUp(l.unitPrice * l.qty));
+  const gross = lines.map(lineGross);
   const lineDisc = lines.map((l, i) => discountAmount(l.discount, gross[i]));
   const promo = lines.map((l, i) => Math.max(0, Math.min(gross[i] - lineDisc[i], roundHalfUp(l.promoDiscount ?? 0))));
   const afterLine = gross.map((g, i) => g - lineDisc[i] - promo[i]);

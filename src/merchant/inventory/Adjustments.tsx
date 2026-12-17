@@ -1,8 +1,8 @@
 // Stock adjustments: damaged, lost, found, expired, internal use, correction. Serial items are written off by
 // picking serials; batch items name the batch. Without inventory.adjust_reasons only "correction" is allowed.
 import { useState } from "react";
-import { ADJUST_REASONS, adjustTx } from "../../data/shop/core";
-import { errorText, useShopRun } from "../../data/shop/actions";
+import { ADJUST_REASONS } from "../../data/shop/core";
+import { useSaving, useShopActions } from "../../data/shop/shopActions";
 import { batchesFor, onHand } from "../../data/shop/stock";
 import { useShop } from "../../data/shop/store";
 import type { Adjustment, MovementReason, Product } from "../../data/shop/types";
@@ -15,7 +15,8 @@ import { Select } from "../../ui/Form";
 import Icon from "../../ui/Icon";
 import Sheet from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
-import { Page, PlanNote, ProductPicker, QtyInput, Textarea, branchLabel, productName, useMerchantNav, useWritable } from "../kit";
+import { Page, PlanNote, ProductPicker, Textarea, branchLabel, productName, useMerchantNav, unitName, useWritable } from "../kit";
+import { PackQtyInput, usePackUnits } from "../PackQty";
 import { BranchSelect, InventoryTabs, REASON, isStocked } from "./shared";
 
 type Line = { productId: string; qty: number; dir: 1 | -1; batchId?: string; serialIds: string[] };
@@ -23,7 +24,7 @@ const DIR: Partial<Record<MovementReason, 1 | -1>> = { damaged: -1, lost: -1, ex
 
 export default function Adjustments() {
   const { tr, bn, num, date } = useLocale();
-  const { branchId, branches } = useMerchantNav();
+  const { branchId, branchOf } = useMerchantNav();
   const db = useShop(d => d);
   const writable = useWritable();
   const [open, setOpen] = useState(false);
@@ -33,7 +34,7 @@ export default function Adjustments() {
     { key: "d", header: tr("Date", "তারিখ"), render: a => <span className="whitespace-nowrap text-neutral-600">{date(a.at, true)}</span> },
     { key: "r", header: tr("Reason", "কারণ"), render: a => <StatusBadge tone={a.reason === "found" ? "success" : a.reason === "correction" ? "neutral" : "danger"}>{tr(...REASON[a.reason])}</StatusBadge> },
     { key: "i", header: tr("Items", "আইটেম"), render: a => <span className="text-neutral-700">{a.lines.map(l => `${productName(db, db.products.find(p => p.id === l.productId), bn)} (${l.qty > 0 ? "+" : ""}${num(l.qty)})`).join(", ")}</span> },
-    ...(branchId === "all" ? [{ key: "b", header: tr("Branch", "শাখা"), hideMd: true, render: (a: Adjustment) => branchLabel(branches.find(b => b.id === a.branchId), bn) }] : []),
+    ...(branchId === "all" ? [{ key: "b", header: tr("Branch", "শাখা"), hideMd: true, render: (a: Adjustment) => branchLabel(branchOf(a.branchId), bn) }] : []),
     { key: "by", header: tr("By", "করেছেন"), hideMd: true, render: a => <span className="text-neutral-600">{a.by}{a.note ? ` · ${a.note}` : ""}</span> },
   ];
   return (
@@ -54,11 +55,13 @@ export default function Adjustments() {
 }
 
 function AdjustSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const packUnits = usePackUnits();
   const { tr, bn, num } = useLocale();
   const { activeBranch } = useMerchantNav();
   const { can } = useEntitlement();
   const db = useShop(d => d);
-  const run = useShopRun();
+  const act = useShopActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const reasonsOn = can("inventory.adjust_reasons");
   const [branch, setBranch] = useState(activeBranch.id);
@@ -83,23 +86,21 @@ function AdjustSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
     setLines(ls => ls.filter(l => !(d === 1 && db.products.find(p => p.id === l.productId)?.tracking === "serial")).map(l => (d ? { ...l, dir: d } : l)));
   };
 
-  const save = () => {
-    try {
-      const { adj } = run((d, ctx) => adjustTx(d, {
-        branchId: branch, reason, note: note.trim() || undefined,
-        lines: lines.map(l => {
-          const p = db.products.find(x => x.id === l.productId)!;
-          return p.tracking === "serial" ? { productId: l.productId, qty: -l.serialIds.length, serialIds: l.serialIds } : { productId: l.productId, qty: l.dir * l.qty, batchId: l.batchId };
-        }),
-      }, ctx));
-      toast(tr(`Adjustment ${adj.number} saved`, `সমন্বয় ${adj.number} সংরক্ষিত`));
-      close();
-    } catch (e) { toast(errorText(e), "error"); }
-  };
+  const save = () => void saving(async () => {
+    const adj = await act.adjust({
+      branchId: branch, reason, note: note.trim() || undefined,
+      lines: lines.map(l => {
+        const p = db.products.find(x => x.id === l.productId)!;
+        return p.tracking === "serial" ? { productId: l.productId, qty: -l.serialIds.length, serialIds: l.serialIds } : { productId: l.productId, qty: l.dir * l.qty, batchId: l.batchId };
+      }),
+    });
+    toast(tr(`Adjustment ${adj.number} saved`, `সমন্বয় ${adj.number} সংরক্ষিত`));
+    close();
+  });
 
   return (
     <Sheet open={open} onClose={close} title={tr("New adjustment", "নতুন সমন্বয়")} width={520}
-      footer={<div className="flex justify-end gap-2"><Button variant="ghost" onClick={close}>{tr("Cancel", "বাতিল")}</Button><Button disabled={!lines.length} onClick={save}>{tr("Save adjustment", "সমন্বয় সংরক্ষণ")}</Button></div>}>
+      footer={<div className="flex justify-end gap-2"><Button variant="ghost" onClick={close}>{tr("Cancel", "বাতিল")}</Button><Button loading={busy} disabled={!lines.length} onClick={save}>{tr("Save adjustment", "সমন্বয় সংরক্ষণ")}</Button></div>}>
       <div className="space-y-4">
         <BranchSelect label={tr("Branch", "শাখা")} value={branch} onChange={v => { setBranch(v); setLines([]); }} />
         <div className="space-y-1.5">
@@ -142,7 +143,7 @@ function AdjustSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
                   <div className="flex flex-wrap items-center gap-2">
                     {fixedDir ? <StatusBadge tone={l.dir < 0 ? "danger" : "success"}>{l.dir < 0 ? tr("Remove", "কমান") : tr("Add", "যোগ")}</StatusBadge>
                       : <SegmentedControl size="sm" value={l.dir < 0 ? "out" : "in"} onChange={v => patch(i, { dir: v === "out" ? -1 : 1 })} options={[{ value: "out", label: tr("Remove", "কমান") }, { value: "in", label: tr("Add", "যোগ") }]} />}
-                    <QtyInput value={l.qty} onChange={n => patch(i, { qty: n })} decimals={db.units.find(u => u.id === p.unitId)?.decimals ?? 0} min={0} max={l.dir < 0 && p.tracking === "batch" ? left(l.batchId) : undefined} label={tr("Quantity", "পরিমাণ")} />
+                    <PackQtyInput size="md" units={packUnits(p)} piece={unitName(db, p.unitId, bn)} value={l.qty} onChange={n => patch(i, { qty: n })} decimals={db.units.find(u => u.id === p.unitId)?.decimals ?? 0} min={0} max={l.dir < 0 && p.tracking === "batch" ? left(l.batchId) : undefined} label={tr("Quantity", "পরিমাণ")} />
                     {p.tracking === "batch" && (
                       <select aria-label={tr("Batch", "ব্যাচ")} value={l.batchId ?? ""} onChange={e => patch(i, { batchId: e.target.value || undefined })} className="h-10 min-w-0 flex-1 rounded-xl border border-neutral-200 bg-white px-2 text-[13px]">
                         <option value="">{tr("Pick a batch", "ব্যাচ বাছুন")}</option>

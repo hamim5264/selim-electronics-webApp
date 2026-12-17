@@ -3,6 +3,7 @@ import { useLocale } from "../../i18n";
 import { useShopRun } from "../../data/shop/actions";
 import { countedProducts } from "../../data/shop/core";
 import { useShop } from "../../data/shop/store";
+import { useWebsite } from "../../data/shop/useWebsite";
 import Button from "../../ui/Button";
 import Icon from "../../ui/Icon";
 import { useMerchantNav, useWritable } from "../kit";
@@ -10,13 +11,13 @@ import { useMerchantNav, useWritable } from "../kit";
 export function useChecklist() {
   const { tr } = useLocale();
   const db = useShop(d => d);
-  const p = db.settings.payments;
+  const p = db.settings.payments, site = useWebsite();
   const items = [
     { id: "products", done: countedProducts(db) > 0, label: tr("Add products", "পণ্য যোগ করুন"), hint: tr("Your catalogue powers the POS and online store", "POS ও অনলাইন স্টোরের জন্য"), go: "products/new", icon: "products" },
     { id: "staff", done: db.invites.length > 0 || db.members.length > 3, label: tr("Invite staff", "স্টাফ আমন্ত্রণ"), hint: tr("Cashiers sign in with their own PIN", "ক্যাশিয়াররা নিজের পিন দিয়ে ঢুকবেন"), go: "employees", icon: "employees" },
     { id: "sale", done: db.sales.length > 0, label: tr("Make your first sale", "প্রথম বিক্রি করুন"), hint: tr("Open the POS and sell one item", "POS খুলে একটি পণ্য বিক্রি করুন"), go: "pos", icon: "pos" },
     { id: "payments", done: p.bkash || p.nagad || p.card || p.bangla_qr || p.rocket || p.upay, label: tr("Set up payments", "পেমেন্ট সেটআপ"), hint: tr("bKash, Nagad, card or Bangla QR", "বিকাশ, নগদ, কার্ড বা বাংলা QR"), go: "settings", icon: "wallet" },
-    { id: "store", done: db.onboarding.storefrontPublished, label: tr("Publish your online store", "অনলাইন স্টোর প্রকাশ"), hint: tr("Customers order from your own link", "গ্রাহকরা আপনার লিংক থেকে অর্ডার করবেন"), go: "online-store", icon: "globe" },
+    { id: "store", done: site.live, label: tr("Publish your online store", "অনলাইন স্টোর প্রকাশ"), hint: tr("Customers order from your own link", "গ্রাহকরা আপনার লিংক থেকে অর্ডার করবেন"), go: "online-store", icon: "globe" },
     { id: "courier", done: db.onboarding.courierConnected, label: tr("Connect a courier", "কুরিয়ার যুক্ত করুন"), hint: tr("Pathao, Steadfast or RedX", "পাঠাও, স্টেডফাস্ট বা রেডএক্স"), go: "delivery", icon: "truck" },
   ];
   return { items, done: items.filter(i => i.done).length, dismissed: db.onboarding.checklistDismissed };

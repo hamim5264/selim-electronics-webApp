@@ -11,11 +11,14 @@ import { RateLimiter } from "../../common/rate-limit.js";
 import { audit } from "../../db/audit.js";
 import { AuthDb } from "../../db/auth-db.js";
 import { TenantDb, type Tx } from "../../db/tenant-db.js";
+import { People } from "../tenancy/people.js";
 import type { Member } from "../tenancy/tenant.guard.js";
 import { SUPPORT_SESSION_MS, supportView } from "./support-view.js";
 
 const PIN_MAX_FAILS = 5;
 const PIN_LOCK_MS = 15 * 60_000;
+/** A till that stays in use keeps its PIN sign-in this long; then the PIN is typed again. */
+const PIN_SESSION_SEC = 12 * 3600;
 
 type DeviceRow = { id: string; name: string; branchId: string | null; createdAt: Date; lastSeenAt: Date | null; revokedAt: Date | null };
 const deviceView = (d: DeviceRow): DeviceView => ({
@@ -35,6 +38,7 @@ export class AccessService {
     @Inject(TokenService) private readonly tokens: TokenService,
     @Inject(RateLimiter) private readonly limiter: RateLimiter,
     @Inject(ClsService) private readonly cls: ClsService<RequestContext>,
+    @Inject(People) private readonly people: People,
   ) {}
 
   // ── PINs ──────────────────────────────────────────────────────────────────────────────
@@ -46,10 +50,11 @@ export class AccessService {
     });
   }
 
-  async resetPin(memberId: string): Promise<void> {
+  async resetPin(by: Member, memberId: string): Promise<void> {
     await this.db.run(async (tx) => {
-      const m = await tx.tenantMember.findFirst({ where: { id: memberId }, select: { id: true } });
+      const m = await tx.tenantMember.findFirst({ where: { id: memberId }, select: { id: true, isOwner: true } });
       if (!m) throw new AppError("not_found", "Staff member not found.");
+      if (m.isOwner && !by.isOwner) throw new AppError("forbidden", "Only the owner can reset their own PIN.", { reason: "owner" });
       await tx.tenantMember.update({ where: { id: memberId }, data: { pinHash: null, pinFailed: 0, pinLockedUntil: null } });
       await this.audit(tx, "pin.reset", `member:${memberId}`);
     });
@@ -91,10 +96,10 @@ export class AccessService {
     const members = await this.db.runAs(tenantId, (tx) =>
       tx.tenantMember.findMany({ where: { status: "active", pinHash: { not: null } }, select: { id: true, userId: true, roleId: true, pinLockedUntil: true } }),
     );
-    const names = await this.namesOf(members.map((m) => m.userId));
+    const people = await this.people.find(members.map((m) => m.userId));
     const now = Date.now();
     return members
-      .map((m) => ({ id: m.id, name: names.get(m.userId) ?? "Staff", roleId: m.roleId, locked: !!m.pinLockedUntil && m.pinLockedUntil.getTime() > now }))
+      .map((m) => ({ id: m.id, name: people.get(m.userId)?.name ?? "Staff", avatar: people.get(m.userId)?.avatar ?? null, roleId: m.roleId, locked: !!m.pinLockedUntil && m.pinLockedUntil.getTime() > now }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -106,28 +111,59 @@ export class AccessService {
     const { tenantId, deviceId } = await this.till(slug, deviceToken);
     await this.limiter.hit(`pin-device:${deviceId}`, 30, 10 * 60, "Too many PIN attempts on this till. Please wait.");
 
-    const m = await this.db.runAs(tenantId, (tx) => tx.tenantMember.findFirst({ where: { id: input.memberId, status: "active" } }));
+    const m = await this.rightPin(tenantId, input.memberId, input.pin, { deviceId });
+    await this.db.runAs(tenantId, (tx) => audit(tx, { tenantId, actorKind: "member", actorId: m.userId, action: "pin.switch", target: `device:${deviceId}`, requestId: this.cls.getId() }));
+    return this.tillToken(m, deviceId, Math.floor(Date.now() / 1000));
+  }
+
+  /** Somebody at a shared screen proves who they are with their PIN, to clock in. `from` keeps one screen from trying them all. */
+  async checkPin(tenantId: string, memberId: string, pin: string, from: string): Promise<{ id: string; userId: string }> {
+    await this.limiter.hit(`pin-${from}`, 30, 10 * 60, "Too many PIN attempts. Please wait.");
+    return this.rightPin(tenantId, memberId, pin, {}).catch((e: unknown) => {
+      // Whoever is signed in on this screen stays signed in: "unauthenticated" would mean them.
+      throw e instanceof AppError && e.code === "unauthenticated" ? new AppError("validation_failed", "Wrong PIN.", [{ path: "pin", message: "wrong" }]) : e;
+    });
+  }
+
+  /** 5 wrong PINs lock that member's PIN for 15 minutes, wherever they were typed. */
+  private async rightPin(tenantId: string, memberId: string, pin: string, details: Record<string, string>): Promise<{ id: string; userId: string }> {
+    const m = await this.db.runAs(tenantId, (tx) => tx.tenantMember.findFirst({ where: { id: memberId, status: "active" } }));
     if (!m || !m.pinHash) throw new AppError("unauthenticated", "Wrong PIN.");
     if (m.pinLockedUntil && m.pinLockedUntil.getTime() > Date.now()) {
       throw new AppError("rate_limited", "This PIN is locked after too many wrong tries. Ask the owner, or wait.", {
         retryAfter: Math.ceil((m.pinLockedUntil.getTime() - Date.now()) / 1000),
       });
     }
-    const ok = await verifySecret(input.pin, m.pinHash);
-    await this.db.runAs(tenantId, async (tx) => {
+    const ok = await verifySecret(pin, m.pinHash);
+    await this.db.runSide(tenantId, async (tx) => {
       if (ok) {
         await tx.tenantMember.update({ where: { id: m.id }, data: { pinFailed: 0, pinLockedUntil: null } });
-        await audit(tx, { tenantId, actorKind: "member", actorId: m.userId, action: "pin.switch", target: `device:${deviceId}`, requestId: this.cls.getId() });
         return;
       }
       const fails = m.pinFailed + 1;
       const lock = fails >= PIN_MAX_FAILS;
       await tx.tenantMember.update({ where: { id: m.id }, data: lock ? { pinFailed: 0, pinLockedUntil: new Date(Date.now() + PIN_LOCK_MS) } : { pinFailed: fails } });
-      if (lock) await audit(tx, { tenantId, actorKind: "system", action: "pin.locked", target: `member:${m.id}`, details: { deviceId }, requestId: this.cls.getId() });
+      if (lock) await audit(tx, { tenantId, actorKind: "system", action: "pin.locked", target: `member:${m.id}`, details, requestId: this.cls.getId() });
     });
     if (!ok) throw new AppError("unauthenticated", "Wrong PIN.");
+    return m;
+  }
 
-    const accessToken = await this.tokens.sign({ sub: m.userId, aud: "shop" }, ACCESS_TTL_SEC);
+  /**
+   * A new token for the person already at this till. Only for a token a PIN made on this same device, for at most 12 hours
+   * after the PIN was typed, and not after the PIN was reset, the till removed or the person deactivated. The old token
+   * may have run out meanwhile: a till that was offline for an hour sends its waiting sales without asking the PIN again.
+   */
+  async renewTill(slug: string, deviceToken: string, current: string): Promise<PinSwitchResult> {
+    const { tenantId, deviceId } = await this.till(slug, deviceToken);
+    const claims = await this.tokens.verify(current, "shop", PIN_SESSION_SEC);
+    const m = await this.db.runAs(tenantId, (tx) => tx.tenantMember.findFirst({ where: { userId: claims.sub, status: "active", pinHash: { not: null } }, select: { id: true, userId: true } }));
+    if (!m || claims.did !== deviceId || !claims.pin || claims.pin + PIN_SESSION_SEC < Date.now() / 1000) throw new AppError("unauthenticated", "Enter your PIN again.");
+    return this.tillToken(m, deviceId, claims.pin);
+  }
+
+  private async tillToken(m: { id: string; userId: string }, did: string, pin: number): Promise<PinSwitchResult> {
+    const accessToken = await this.tokens.sign({ sub: m.userId, aud: "shop", did, pin }, ACCESS_TTL_SEC);
     return { accessToken, expiresAt: new Date(Date.now() + ACCESS_TTL_SEC * 1000).toISOString(), memberId: m.id, userId: m.userId };
   }
 
@@ -171,12 +207,6 @@ export class AccessService {
     });
     if (!device) throw new AppError("unauthenticated", "This till isn't registered.");
     return { tenantId: tenant.id, deviceId: device.id };
-  }
-
-  private async namesOf(userIds: string[]): Promise<Map<string, string>> {
-    if (!userIds.length) return new Map();
-    const users = await this.authDb.run((tx) => tx.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }));
-    return new Map(users.map((u) => [u.id, u.name]));
   }
 
   private tenantId(): string {

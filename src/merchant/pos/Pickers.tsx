@@ -3,10 +3,16 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocale } from "../../i18n";
 import { toAsciiDigits } from "../../i18n/format";
 import { mockNow } from "../../data/mock/store";
-import { saveCustomerTx, resumeCheck } from "../../data/shop/core";
-import { errorText, useShopRun } from "../../data/shop/actions";
+import { shopConnected } from "../../data/shop/connected";
+import { resumeCheck } from "../../data/shop/core";
+import { errorText } from "../../data/shop/actions";
+import { removeHeld } from "../../data/shop/held";
+import { useTillActions } from "../../data/shop/tillActions";
 import { sellable } from "../../data/shop/stock";
-import { useShop } from "../../data/shop/store";
+import { useShop, useShopTenant } from "../../data/shop/store";
+import { chartIdFor } from "@devengine/core/sizeCharts";
+import { SizeTable } from "@devengine/storefront-ui/sizeChart";
+import { useEntitlement } from "../../entitlements";
 import type { Discount } from "../../data/shop/posMath";
 import type { Customer, HeldSale, Product } from "../../data/shop/types";
 import Avatar, { ProductThumb } from "../../ui/Avatar";
@@ -14,26 +20,35 @@ import Button from "../../ui/Button";
 import Icon from "../../ui/Icon";
 import { Dialog } from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
+import { useConfirm } from "../../ui/Confirm";
 import { productName } from "../kit";
 
 const SWATCH: Record<string, string> = { white: "#ffffff", black: "#0a0a0a", navy: "#1e2a4a", maroon: "#6b1d2a", teal: "#0f766e", red: "#dc2626", blue: "#2563eb", green: "#16a34a" };
 
 // ── variants ────────────────────────────────────────────────────────────────────
 export function VariantPicker({ parent, branchId, onClose, onPick }: { parent: Product | null; branchId: string; onClose: () => void; onPick: (child: Product) => void }) {
-  const { tr, money, num } = useLocale();
+  const { tr, bn, money, num } = useLocale();
+  const { can } = useEntitlement();
+  const [guide, setGuide] = useState(false);
   const db = useShop(d => d);
   const children = useMemo(() => (parent ? db.products.filter(p => p.parentId === parent.id && !p.archivedAt) : []), [db, parent]);
   const [sel, setSel] = useState<Record<string, string>>({});
-  useEffect(() => setSel({}), [parent]);
+  useEffect(() => { setSel({}); setGuide(false); }, [parent]);
   if (!parent) return null;
   const now = mockNow();
   const options = parent.options ?? [];
+  const chartId = can("pack.fashion") ? chartIdFor(parent, id => db.products.find(p => p.id === id), id => db.categories.find(c => c.id === id)) : null;
+  const chart = chartId ? db.sizeCharts?.find(c => c.id === chartId) : undefined;
   const match = children.find(c => options.every(o => c.attributes?.[o.name] === sel[o.name]));
   const stockOf = (attrs: Record<string, string>) => children.filter(c => Object.entries(attrs).every(([k, v]) => c.attributes?.[k] === v)).reduce((s, c) => s + sellable(db, c, branchId, now), 0);
   return (
     <Dialog open={!!parent} onClose={onClose} title={parent.nameEn} size="md"
       footer={<div className="flex items-center justify-between gap-3"><span className="text-[13px] text-neutral-600">{match ? `${money(match.price)} · ${num(sellable(db, match, branchId, now))} ${tr("in stock", "স্টকে")}` : tr("Choose all options", "সব অপশন বাছুন")}</span><Button disabled={!match || sellable(db, match, branchId, now) <= 0} onClick={() => { if (match) { onPick(match); onClose(); } }}>{tr("Add to cart", "কার্টে যোগ")}</Button></div>}>
       <div className="space-y-4">
+        {chart && <div>
+          <button type="button" aria-expanded={guide} onClick={() => setGuide(g => !g)} className="flex h-10 items-center gap-2 rounded-xl border border-neutral-200 px-3 text-[13px] font-semibold hover:border-black"><Icon name="layers" size={15} />{tr("Size guide", "সাইজ গাইড")}</button>
+          {guide && <div className="mt-3 text-[14px]"><div className="mb-2 font-semibold">{(bn && chart.nameBn) || chart.name}</div><SizeTable chart={chart} bn={bn} /></div>}
+        </div>}
         {options.map(o => (
           <div key={o.name}>
             <div className="mb-2 text-[12.5px] font-semibold text-neutral-700">{o.name}</div>
@@ -100,8 +115,9 @@ export function CustomerPicker({ open, onClose, onPick }: { open: boolean; onClo
   const { tr, bn, money } = useLocale();
   const customers = useShop(d => d.customers);
   const priceLists = useShop(d => d.priceLists);
-  const run = useShopRun();
+  const actions = useTillActions();
   const toast = useToast();
+  const [busy, setBusy] = useState(false);
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
@@ -109,12 +125,13 @@ export function CustomerPicker({ open, onClose, onPick }: { open: boolean; onClo
   useEffect(() => { if (open) { setQ(""); setAdding(false); } }, [open]);
   const s = toAsciiDigits(q).toLowerCase().replace(/^\+?88/, "");
   const list = customers.filter(c => !s || `${c.nameEn} ${c.nameBn ?? ""} ${c.phone.replace(/^\+?88/, "")}`.toLowerCase().includes(s)).slice(0, 40);
-  const add = () => {
+  const add = async () => {
+    setBusy(true);
     try {
-      const r = run((db, ctx) => saveCustomerTx(db, { nameEn: name, phone }, ctx));
+      const customer = await actions.saveCustomer({ nameEn: name, phone });
       toast(tr("Customer added", "গ্রাহক যোগ হয়েছে"));
-      onPick(r.customer);
-    } catch (e) { toast(errorText(e), "error"); }
+      onPick(customer);
+    } catch (e) { toast(errorText(e), "error"); } finally { setBusy(false); }
   };
   return (
     <Dialog open={open} onClose={onClose} title={tr("Customer", "গ্রাহক")} size="md">
@@ -122,7 +139,7 @@ export function CustomerPicker({ open, onClose, onPick }: { open: boolean; onClo
         <div className="space-y-3">
           <label className="block"><span className="mb-1.5 block text-[12.5px] font-semibold">{tr("Name", "নাম")}</span><input data-autofocus value={name} onChange={e => setName(e.target.value)} className="h-11 w-full rounded-xl border border-neutral-200 px-3.5 focus:border-black focus:outline-none" /></label>
           <label className="block"><span className="mb-1.5 block text-[12.5px] font-semibold">{tr("Mobile", "মোবাইল")}</span><input inputMode="tel" value={phone} onChange={e => setPhone(toAsciiDigits(e.target.value))} placeholder="01XXXXXXXXX" className="h-11 w-full rounded-xl border border-neutral-200 px-3.5 focus:border-black focus:outline-none" /></label>
-          <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setAdding(false)}>{tr("Back", "ফিরে যান")}</Button><Button onClick={add} disabled={!name.trim() || phone.length < 11}>{tr("Add customer", "গ্রাহক যোগ")}</Button></div>
+          <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setAdding(false)}>{tr("Back", "ফিরে যান")}</Button><Button onClick={() => void add()} loading={busy} disabled={!name.trim() || phone.length < 11}>{tr("Add customer", "গ্রাহক যোগ")}</Button></div>
         </div>
       ) : (
         <div className="space-y-3">
@@ -220,32 +237,62 @@ export function DiscountDialog({ open, title, initial, capPct, onClose, onDone }
 }
 
 // ── held sales ──────────────────────────────────────────────────────────────────
-export function HeldSales({ open, onClose, branchId, onResume }: { open: boolean; onClose: () => void; branchId: string; onResume: (h: HeldSale) => void }) {
+/** Puts the cart aside under a name or a note, so the right one is found again. */
+export function HoldDialog({ open, onClose, onHold }: { open: boolean; onClose: () => void; onHold: (note: string) => Promise<void> }) {
+  const { tr } = useLocale();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (open) setNote(""); }, [open]);
+  const go = async () => { if (busy) return; setBusy(true); try { await onHold(note); } finally { setBusy(false); } };
+  return (
+    <Dialog open={open} onClose={onClose} title={tr("Hold this sale", "বিক্রি হোল্ড করুন")} size="sm" footer={<Button block size="lg" icon="pause" loading={busy} onClick={() => void go()}>{tr("Hold", "হোল্ড")}</Button>}>
+      <label className="block text-[13px] font-medium">{tr("Name or note (optional)", "নাম বা নোট (ঐচ্ছিক)")}
+        <input data-autofocus value={note} maxLength={80} onChange={e => setNote(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); void go(); } }} placeholder={tr("Blue shirt, coming back", "নীল শার্ট, আবার আসবেন")}
+          className="mt-1.5 h-12 w-full rounded-xl border border-neutral-200 px-3.5 text-[15px] focus:border-black focus:outline-none" />
+      </label>
+    </Dialog>
+  );
+}
+
+export function HeldSales({ open, onClose, branchId, list, reload, onResume }: { open: boolean; onClose: () => void; branchId: string; list: HeldSale[]; reload: () => Promise<void>; onResume: (h: HeldSale) => Promise<void> }) {
   const { tr, bn, money, num, date } = useLocale();
   const db = useShop(d => d);
-  const run = useShopRun();
+  const tenant = useShopTenant();
+  const confirm = useConfirm();
+  const toast = useToast();
   const now = mockNow();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [why, setWhy] = useState("");
+  // another counter may have taken one since the last look
+  useEffect(() => { if (open) { setWhy(""); reload().catch(e => setWhy(errorText(e))); } }, [open, reload]);
+  const take = async (h: HeldSale) => { if (busy) return; setBusy(h.id); try { await onResume(h); } finally { setBusy(null); } };
+  const drop = async (h: HeldSale) => {
+    if (!(await confirm({ title: tr("Remove this held sale?", "এই হোল্ড বিক্রি মুছবেন?"), body: tr("It leaves every counter.", "সব কাউন্টার থেকে চলে যাবে।"), confirmLabel: tr("Remove", "মুছুন"), tone: "danger" }))) return;
+    try { await removeHeld(tenant, h); } catch (e) { toast(errorText(e), "error"); void reload().catch(() => undefined); }
+  };
   return (
     <Dialog open={open} onClose={onClose} title={tr("Held sales", "হোল্ড করা বিক্রি")}>
-      {db.held.length === 0 ? <p className="py-8 text-center text-[14px] text-neutral-600">{tr("No held sales", "কোনো হোল্ড নেই")}</p> : (
+      {why && <p role="alert" className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-[13px] text-amber-900">{why}</p>}
+      {list.length === 0 ? <p className="py-8 text-center text-[14px] text-neutral-600">{tr("No held sales", "কোনো হোল্ড নেই")}</p> : (
         <div className="space-y-2.5">
-          {db.held.map(h => {
+          {list.map(h => {
             const c = db.customers.find(x => x.id === h.customerId);
             const issues = resumeCheck(db, h, branchId, now).filter(x => x.problem);
-            const total = h.lines.reduce((s, l) => s + l.unitPrice * l.qty, 0);
+            const total = h.total ?? h.lines.reduce((s, l) => s + (l.pack ? l.pack.price * l.pack.qty : l.unitPrice * l.qty), 0);
             return (
               <div key={h.id} className="flex items-center gap-3 rounded-2xl border border-neutral-200 p-3">
                 <div className="flex -space-x-2">{h.lines.slice(0, 3).map(l => { const p = db.products.find(x => x.id === l.productId); return <ProductThumb key={l.key} src={p?.img} name={p?.nameEn ?? "?"} size={36} className="rounded-lg ring-2 ring-white" />; })}</div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13.5px] font-semibold">{c ? (bn && c.nameBn ? c.nameBn : c.nameEn) : tr("Walk-in customer", "সাধারণ গ্রাহক")}</div>
-                  <div className="text-[12px] text-neutral-600">#{h.id} · {tr((h.lines.reduce((s, l) => s + l.qty, 0)) === 1 ? "{n} item" : "{n} items", "{n}টি পণ্য", { n: num(h.lines.reduce((s, l) => s + l.qty, 0)) })} · {date(h.at, true)}</div>
-                  {h.note && <div className="text-[12px] italic text-neutral-500">{h.note}</div>}
+                  <div className="text-[13.5px] font-semibold">{h.note || (c ? (bn && c.nameBn ? c.nameBn : c.nameEn) : tr("Walk-in customer", "সাধারণ গ্রাহক"))}</div>
+                  <div className="text-[12px] text-neutral-600">{tr(h.lines.length === 1 ? "{n} item" : "{n} items", "{n}টি পণ্য", { n: num(h.lines.length) })} · {date(h.at, true)}{h.by ? ` · ${h.by}` : ""}</div>
+                  {h.note && c && <div className="text-[12px] text-neutral-500">{bn && c.nameBn ? c.nameBn : c.nameEn}</div>}
+                  {shopConnected && !h.onServer && <div className="text-[12px] font-medium text-amber-700">{tr("Only on this device until the internet is back", "ইন্টারনেট না ফেরা পর্যন্ত শুধু এই ডিভাইসে")}</div>}
                   {issues.length > 0 && <div className="mt-0.5 text-[12px] font-medium text-amber-700">{issues.map(i => `${productName(db, db.products.find(p => p.id === i.line.productId), bn)}: ${i.problem}`).join(" · ")}</div>}
                   <div className="mt-0.5 text-[14px] font-semibold">{money(total)}</div>
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <Button size="sm" onClick={() => onResume(h)}>{tr("Resume", "চালু করুন")}</Button>
-                  <button onClick={() => run(d => ({ ...d, held: d.held.filter(x => x.id !== h.id) }))} aria-label={tr("Delete", "মুছুন")} className="flex h-8 items-center justify-center rounded-lg text-neutral-500 hover:bg-red-50 hover:text-red-600"><Icon name="trash" size={15} /></button>
+                  <Button size="sm" loading={busy === h.id} onClick={() => void take(h)}>{tr("Resume", "চালু করুন")}</Button>
+                  <button onClick={() => void drop(h)} aria-label={tr("Delete", "মুছুন")} className="flex h-8 items-center justify-center rounded-lg text-neutral-500 hover:bg-red-50 hover:text-red-600"><Icon name="trash" size={15} /></button>
                 </div>
               </div>
             );

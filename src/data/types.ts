@@ -8,7 +8,7 @@ export type { LifecycleStatus };
 export type Paisa = number;
 export type ISODate = string;
 
-export type Vertical = "electronics" | "fashion" | "pharmacy" | "grocery" | "wholesale" | "general";
+export type Vertical = import("@devengine/core/business").BusinessKey;
 
 export type PlanVisibility = "public" | "private" | "legacy";
 
@@ -21,6 +21,8 @@ export type Plan = {
   sort: number;
   badge?: string;
   archivedAt?: ISODate | null;
+  /** API mode: the plans a shop on this one can move to by itself */
+  upgradeTo?: string[];
 };
 
 export type PlanVersion = {
@@ -81,13 +83,16 @@ export type Branch = {
   onlineDefault?: boolean;
 };
 
-export type Register = { id: string; branchId: string; name: string; /** receipt printer profile (phase G) */ printerId?: string | null };
+export type Register = { id: string; branchId: string; name: string; /** receipt printer profile (phase G) */ printerId?: string | null; /** connected mode: the R1, R2… of receipts made offline */ no?: number };
 
 export type Tenant = {
   id: string;
   slug: string;
   name: string;
   nameBn: string;
+  /** API mode: public addresses of the logo and tab icon */
+  logo?: string | null;
+  favicon?: string | null;
   vertical: Vertical;
   status: LifecycleStatus;
   planVersionId: string;
@@ -102,6 +107,8 @@ export type Tenant = {
   trialEndsAt?: ISODate | null;
   currentPeriodEnd?: ISODate | null;
   createdAt: ISODate;
+  /** API mode: closed branches keep their names on old sales and stock history */
+  closedBranches?: Branch[];
   /** API mode: number of branches (the list itself isn't loaded for every shop) */
   branchCount?: number;
   /** demo-only: lightweight tenants exist only to fill Super Admin lists */
@@ -111,6 +118,10 @@ export type Tenant = {
   billingCycle?: "month" | "year";
   autoRenew?: boolean;
   lastActiveAt?: ISODate;
+  /** API mode: every piece of data of the closed shop was deleted */
+  erasedAt?: ISODate | null;
+  /** API mode: which first steps the shop has done */
+  setup?: string[];
   health?: { activeDays14: number; sales7d: number; setupDone: number; setupTotal: number };
   /** scheduled plan change (downgrades apply at renewal) */
   pendingPlanVersionId?: string | null;
@@ -121,6 +132,9 @@ export type Tenant = {
   cancelAt?: ISODate | null;
   cancelReason?: string | null;
   couponCode?: string | null;
+  /** API mode: money DevEngine holds for the shop */
+  credit?: number;
+  nextBillingCycle?: "month" | "year" | null;
   paymentMethod?: { kind: "bkash" | "card" | "link"; label: string } | null;
 };
 
@@ -136,7 +150,7 @@ export type PlatformRole = "owner" | "finance" | "support" | "reviewer" | "viewe
 
 export type PlatformMember = {
   id: string; name: string; email: string; role: PlatformRole; totp: boolean;
-  status: "active" | "invited" | "disabled"; lastLoginAt?: ISODate | null; avatar?: string;
+  status: "active" | "invited" | "disabled"; lastLoginAt?: ISODate | null; avatar?: string | null;
 };
 
 export type InvoiceStatus = "draft" | "open" | "paid" | "void" | "uncollectible" | "refunded";
@@ -144,21 +158,25 @@ export type PlatformInvoice = {
   id: string; number: string; tenantId: string; periodStart: ISODate; periodEnd: ISODate;
   lines: { label: string; amount: Paisa }[]; subtotal: Paisa; discount: Paisa; vat: Paisa; total: Paisa;
   status: InvoiceStatus; dueAt: ISODate; paidAt?: ISODate | null; couponCode?: string | null;
+  /** API mode: kept with the invoice when it was issued, so later changes of names or VAT don't touch it */
+  issuedAt?: ISODate; closedAt?: ISODate | null; closedReason?: string | null; vatPct?: number;
+  kind?: "subscription" | "upgrade" | "addon" | "sms" | "change";
+  issuer?: { name: string; address?: string; bin: string; email: string }; billedTo?: { name: string; owner: string; phone: string; district: string };
 };
 export type PlatformPayment = {
-  id: string; tenantId: string; invoiceId?: string | null; method: "bkash" | "nagad" | "sslcommerz" | "bank" | "cash" | "credit";
-  ref: string; amount: Paisa; status: "succeeded" | "failed" | "refunded"; at: ISODate; note?: string;
+  id: string; tenantId: string; invoiceId?: string | null; method: "bkash" | "nagad" | "rocket" | "card" | "sslcommerz" | "bank" | "cash" | "credit";
+  ref: string; amount: Paisa; status: "succeeded" | "failed" | "refunded"; at: ISODate; note?: string; /** API mode: the part that became the shop's credit */ toCredit?: number; by?: string;
 };
 export type Coupon = {
   id: string; code: string; kind: "percent" | "fixed"; value: number; planIds: string[];
   /** 1 = first payment only, n = n billing cycles, 0 = forever */
   cycles: number; maxRedemptions: number; redeemed: number; startsAt: ISODate; endsAt?: ISODate | null; active: boolean;
 };
-export type DunningSettings = { reminderDays: number[]; retryDays: number[]; autoCharge: boolean };
+export type DunningSettings = { reminderDays: number[]; retryDays: number[]; /** demo only: DevEngine never charges by itself */ autoCharge?: boolean };
 
-export type TicketMessage = { id: string; from: "shop" | "staff" | "note"; author: string; body: string; at: ISODate };
+export type TicketMessage = { id: string; from: "shop" | "staff" | "note"; author: string; /** API mode */ avatar?: string | null; body: string; at: ISODate };
 export type Ticket = {
-  id: string; tenantId: string; subject: string; category: "billing" | "technical" | "onboarding" | "verification" | "feature";
+  id: string; /** SUP-1001 (API mode; the prototype shows the id) */ number?: string; tenantId: string; subject: string; category: "billing" | "technical" | "onboarding" | "verification" | "feature";
   priority: "low" | "normal" | "high" | "urgent"; status: "open" | "pending" | "solved";
   assigneeId?: string | null; createdAt: ISODate; slaDueAt: ISODate; messages: TicketMessage[];
 };
@@ -198,9 +216,9 @@ export type FeaturePause = { reason: string; at: string; by: string };
 export type CatalogueEdit = { labelEn?: string; labelBn?: string; description?: string; beta?: boolean; showOnPricing?: boolean; /** Global kill switch: off for every shop while set. */ paused?: FeaturePause | null };
 
 export type PlatformSettings = {
-  general: { name: string; supportWhatsapp: string; supportEmail: string; defaultLang: "en" | "bn" };
+  general: { name: string; supportWhatsapp: string; supportEmail: string; supportPhone?: string; supportHours?: string; defaultLang: "en" | "bn" };
   lifecycle: { graceDays: number; restrictionDays: number; retentionDays: number; trialDays: number };
-  tax: { vatPct: number; bin: string; invoicePrefix: string };
+  tax: { legalName?: string; address?: string; vatPct: number; bin: string; invoicePrefix: string };
   gateways: { id: string; name: string; enabled: boolean; mode: "sandbox" | "live"; key: string }[];
   sms: { providers: { id: string; name: string; enabled: boolean }[]; sender: string; resalePrice: Paisa };
   couriers: { id: string; name: string; enabled: boolean }[];
@@ -208,6 +226,14 @@ export type PlatformSettings = {
   security: { require2fa: boolean; sessionHours: number; ipAllowlist: string };
   reservedSlugs: string[];
   dunning: DunningSettings;
+  /** API mode: where shops send money by hand */
+  payTo?: import("@devengine/contracts/billing").PayTo[];
+  /** API mode: who may apply and with which papers; ready answers of the support desk; messages about applications and sign-ins */
+  signup?: import("@devengine/contracts/settings").PlatformSettings["signup"];
+  support?: import("@devengine/contracts/settings").PlatformSettings["support"];
+  messages?: import("@devengine/contracts/settings").PlatformSettings["messages"];
+  /** API mode: DevEngine's landing page (the prototype keeps its own in platform/platformState) */
+  content?: import("@devengine/contracts/settings").SiteContent;
 };
 
 export type PlatformData = {
@@ -232,6 +258,13 @@ export type PlatformData = {
   upgradeRules: Record<string, string[]>;
   /** Store designs page: per theme, template and palette, which plans (and extra shops) get it. Missing = the tier default. */
   storeDesigns?: import("./storeDesigns").DesignRules;
+  /** API mode only: what each shop's website uses, applications nobody decided on yet, and courier connections */
+  storeUse?: import("@devengine/contracts/online-store").DesignUse[];
+  trouble?: { problems: number; jobsStopped: boolean };
+  waiting?: { id: string; businessName: string; submittedAt: string }[];
+  couriersOn?: { on: number; total: number };
+  /** API mode: what shops say they paid, SMS names they ask for, and what this server can do */
+  desk?: Pick<import("@devengine/contracts/platform").PlatformState["billing"], "claims" | "senders" | "truncated" | "gateway" | "sms" | "mail">;
 };
 
 export type MockDb = {

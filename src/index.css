@@ -1,5 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap');
 @import 'tailwindcss';
+@import '@devengine/storefront-ui/store.css';
+@source '../packages/storefront-ui/src';
 
 
 @theme inline {
@@ -420,10 +422,9 @@ body {
 
 /* Platform access and registration stay monochrome; red is reserved for the buyer-app carousel. */
 #root main:not(.landing-page) .text-red-300,
-#root main:not(.landing-page) .text-red-200,
+#root main:not(.landing-page) .text-red-200 { color: rgb(212 212 212); }
 #root main:not(.landing-page) .text-red-600,
-#root main:not(.landing-page) .text-red-900 { color: rgb(212 212 212); }
-#root main:not(.landing-page) .text-red-600 { color: rgb(10 10 10); }
+#root main:not(.landing-page) .text-red-900 { color: rgb(10 10 10); }
 #root main:not(.landing-page) .bg-red-50 { background-color: rgb(250 250 250); }
 #root main:not(.landing-page) .bg-red-500,
 #root main:not(.landing-page) .bg-red-600,
@@ -721,29 +722,11 @@ main:has(.registration-journey) > div > div.grid > aside > .mt-8 { margin-top: 2
   #print-root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 
-/* ── Storefront theme looks (data/shop/themes.ts ThemeLook) ─────────────────── */
-.sf-root, .sf-root button, .sf-root input, .sf-root select, .sf-root textarea { font-family: var(--sf-font); }
-.sf-root[data-sf-btn="pill"] .sf-btn { border-radius: 9999px; }
-.sf-root[data-sf-btn="outline"] .sf-btn-fill { background: transparent; color: var(--sf-primary); box-shadow: inset 0 0 0 1.5px var(--sf-primary); }
-.sf-root[data-sf-btn="outline"] .sf-btn-fill:not(:disabled):hover { background: var(--sf-primary); color: #fff; }
-.sf-root[data-sf-card="shadow"] .sf-card { border-color: transparent; box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 10px 28px -14px rgb(0 0 0 / 0.22); }
-.sf-root[data-sf-card="flat"] .sf-card { border-color: transparent; background: transparent; }
-.sf-root[data-sf-header="dark"] .sf-header { background: var(--sf-primary); color: #fff; border-color: transparent; }
-.sf-root[data-sf-header="dark"] .sf-header .sf-muted { color: rgb(255 255 255 / 0.82); }
-.sf-root[data-sf-header="dark"] .sf-header .sf-muted:hover { color: #fff; }
-.sf-root[data-sf-header="dark"] .sf-header input { background: rgb(255 255 255 / 0.12); border-color: transparent; color: #fff; }
-.sf-root[data-sf-header="dark"] .sf-header input::placeholder { color: rgb(255 255 255 / 0.65); }
-.sf-root[data-sf-header="dark"] .sf-header .sf-lang:hover { background: rgb(255 255 255 / 0.12); }
-
-/* Touch targets (phase G §8): on touch screens every control gets a hit area of at least 44×44 px,
-   centred on the control, without changing its size or the layout. Dense data grids opt out with
-   .tap-dense (their cells are already ≥ 32 px and spaced). Checkboxes and radios grow to 22 px. */
-@media (pointer: coarse) {
-  :where(button, a[href], [role="button"], [role="tab"], [role="switch"], [role="menuitem"], summary) { position: relative; }
-  :where(button, a[href], [role="button"], [role="tab"], [role="switch"], [role="menuitem"], summary):not(.tap-dense)::after {
-    content: ""; position: absolute; left: 50%; top: 50%;
-    width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
-  }
-  :where(input[type="checkbox"], input[type="radio"]) { width: 22px; height: 22px; }
-  :where(select) { min-height: 44px; }
-}
+/* Super Admin → Database → Map: light that runs along the links */
+@keyframes dbmap-run { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes dbmap-in { from { opacity: 0; transform: translateY(10px); } }
+.dbmap-flow { animation: dbmap-run 6s linear infinite; pointer-events: none; }
+.dbmap-still .dbmap-flow { animation: none; visibility: hidden; }
+.dbmap-node:focus-visible > rect { stroke: #fff; stroke-width: 3; }
+.dbmap-in { animation: dbmap-in .25s ease-out; }
+@media (prefers-reduced-motion: reduce) { .dbmap-flow { animation: none; visibility: hidden; } .dbmap-in { animation: none; } }

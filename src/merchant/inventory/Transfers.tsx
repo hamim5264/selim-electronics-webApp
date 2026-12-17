@@ -1,11 +1,10 @@
 // Branch-to-branch transfers: draft → sent (stock leaves the source) → received (stock lands, short = loss with a reason).
-// Printed as a Mushak-6.5 transfer challan on A4.
+// Printed as a challan on A4, and on the Mushak-6.5 form by a shop that is registered for VAT.
 import { useEffect, useState } from "react";
-import { cancelTransferTx, receiveTransferTx, saveTransferTx, sendTransferTx } from "../../data/shop/core";
-import { errorText, useShopRun } from "../../data/shop/actions";
+import { SavedAsDraft, useSaving, useShopActions } from "../../data/shop/shopActions";
 import { mockNow } from "../../data/mock/store";
 import { sellable } from "../../data/shop/stock";
-import { useShop } from "../../data/shop/store";
+import { useShop, useShopTenant } from "../../data/shop/store";
 import type { Product, Transfer } from "../../data/shop/types";
 import { useEntitlement } from "../../entitlements";
 import { UpgradeCard } from "../../entitlements/ui";
@@ -17,7 +16,10 @@ import { TextInput } from "../../ui/Form";
 import Icon from "../../ui/Icon";
 import { EmptyState } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
-import { Card, FilterSelect, KV, Page, ProductPicker, QtyInput, Textarea, branchLabel, printNode, productName, useMerchantNav, useWritable } from "../kit";
+import { Card, FilterSelect, KV, Page, ProductPicker, Textarea, branchLabel, printNode, productName, useMerchantNav, unitName, useWritable } from "../kit";
+import { PackQtyInput, usePackUnits } from "../PackQty";
+import { fetchMushakDoc } from "../../data/shop/useReports";
+import { printMushakDoc } from "../reports/Mushak";
 import { BranchSelect, InventoryTabs, PrintDoc, TRANSFER_STATUS, docShop, isStocked, pn } from "./shared";
 
 export default function Transfers({ id }: { id?: string }) {
@@ -43,12 +45,12 @@ const units = (t: Transfer) => t.lines.reduce((s, l) => s + l.qty, 0);
 
 function TransferList() {
   const { tr, bn, num, date } = useLocale();
-  const { go, branchId, branches } = useMerchantNav();
+  const { go, branchId, branches, branchOf } = useMerchantNav();
   const writable = useWritable();
   const all = useShop(d => d.transfers);
   const [status, setStatus] = useState("all");
   const rows = all.filter(t => (branchId === "all" || t.fromBranchId === branchId || t.toBranchId === branchId) && (status === "all" || t.status === status));
-  const bName = (id: string) => branchLabel(branches.find(b => b.id === id), bn);
+  const bName = (id: string) => branchLabel(branchOf(id), bn);
   const badge = (t: Transfer) => <StatusBadge tone={TRANSFER_STATUS[t.status][2]}>{tr(TRANSFER_STATUS[t.status][0], TRANSFER_STATUS[t.status][1])}</StatusBadge>;
   const columns: Column<Transfer>[] = [
     { key: "n", header: tr("Number", "নম্বর"), render: t => <span className="font-mono text-[12.5px] font-semibold text-black">{t.number}</span> },
@@ -82,9 +84,11 @@ type ELine = { productId: string; qty: number; serialIds: string[] };
 
 function TransferEditor({ existing }: { existing?: Transfer }) {
   const { tr, bn, num } = useLocale();
+  const packUnits = usePackUnits();
   const { go, activeBranch, branches } = useMerchantNav();
   const db = useShop(d => d);
-  const run = useShopRun();
+  const act = useShopActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const writable = useWritable();
   const [from, setFrom] = useState(existing?.fromBranchId ?? activeBranch.id);
@@ -98,24 +102,24 @@ function TransferEditor({ existing }: { existing?: Transfer }) {
   const patch = (i: number, x: Partial<ELine>) => setLines(ls => ls.map((l, j) => (j === i ? { ...l, ...x } : l)));
   const add = (p: Product) => { if (!lines.some(l => l.productId === p.id)) setLines(ls => [...ls, { productId: p.id, qty: p.tracking === "serial" ? 0 : 1, serialIds: [] }]); };
   const payload = () => ({ id: existing?.id, fromBranchId: from, toBranchId: to, note: note.trim() || undefined, lines: lines.map(l => { const p = db.products.find(x => x.id === l.productId)!; return p.tracking === "serial" ? { productId: l.productId, qty: l.serialIds.length, serialIds: l.serialIds } : { productId: l.productId, qty: l.qty }; }) });
-  const save = (send: boolean) => {
+  const save = (send: boolean) => void saving(async () => {
     try {
-      const out = run((d, ctx) => {
-        const r = saveTransferTx(d, payload(), ctx);
-        return send ? { db: sendTransferTx(r.db, r.transfer.id, ctx), transfer: r.transfer } : r;
-      });
-      toast(send ? tr(`${out.transfer.number} sent`, `${out.transfer.number} পাঠানো হয়েছে`) : tr(`${out.transfer.number} saved as draft`, `${out.transfer.number} খসড়া হিসেবে সংরক্ষিত`));
-      go(`inventory/transfers/${out.transfer.id}`);
-    } catch (e) { toast(errorText(e), "error"); }
-  };
+      const t = await act.saveTransfer(payload(), send);
+      toast(send ? tr(`${t.number} sent`, `${t.number} পাঠানো হয়েছে`) : tr(`${t.number} saved as draft`, `${t.number} খসড়া হিসেবে সংরক্ষিত`));
+      go(`inventory/transfers/${t.id}`);
+    } catch (e) {
+      if (e instanceof SavedAsDraft) go(`inventory/transfers/${e.id}`);
+      throw e;
+    }
+  });
 
   return (
     <Page title={existing ? existing.number : tr("New transfer", "নতুন ট্রান্সফার")} back={{ label: tr("Transfers", "ট্রান্সফার"), to: "inventory/transfers" }} wide={false}>
       <Card>
         <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
-          <BranchSelect label={tr("From", "থেকে")} value={from} onChange={v => { setFrom(v); setLines(ls => ls.map(l => ({ ...l, serialIds: [] }))); }} />
+          <BranchSelect label={tr("From", "থেকে")} value={from} anyBranch onChange={v => { setFrom(v); setLines(ls => ls.map(l => ({ ...l, serialIds: [] }))); }} />
           <span className="hidden h-11 items-center justify-center text-neutral-400 sm:flex"><Icon name="arrowRight" size={18} /></span>
-          <BranchSelect label={tr("To", "প্রতি")} value={to} onChange={setTo} exclude={from} />
+          <BranchSelect label={tr("To", "প্রতি")} value={to} onChange={setTo} exclude={from} anyBranch />
         </div>
       </Card>
       <Card title={tr("Products", "পণ্য")} actions={<Button size="sm" variant="secondary" icon="plus" onClick={() => setPicking(true)}>{tr("Add product", "পণ্য যোগ")}</Button>}>
@@ -127,10 +131,10 @@ function TransferEditor({ existing }: { existing?: Transfer }) {
             const serials = db.serials.filter(s => s.productId === p.id && s.branchId === from && s.status === "in_stock");
             return (
               <li key={p.id} className="space-y-2 py-3">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="min-w-0"><span className="block truncate text-[13.5px] font-semibold text-black">{productName(db, p, bn)}</span><span className="block text-[12px] text-neutral-500">{p.sku} · {num(avail)} {tr("available at source", "উৎসে আছে")}{p.tracking === "batch" ? ` · ${tr("first-expiry batches go first", "আগে মেয়াদ শেষ হওয়া ব্যাচ আগে যাবে")}` : ""}</span></span>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {p.tracking !== "serial" && <QtyInput value={l.qty} onChange={n => patch(i, { qty: n })} decimals={db.units.find(u => u.id === p.unitId)?.decimals ?? 0} max={avail} label={tr("Quantity", "পরিমাণ")} />}
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <span className="min-w-[130px] flex-1"><span className="block truncate text-[13.5px] font-semibold text-black">{productName(db, p, bn)}</span><span className="block text-[12px] text-neutral-500">{p.sku} · {num(avail)} {tr("available at source", "উৎসে আছে")}{p.tracking === "batch" ? ` · ${tr("first-expiry batches go first", "আগে মেয়াদ শেষ হওয়া ব্যাচ আগে যাবে")}` : ""}</span></span>
+                  <div className="flex items-center gap-2">
+                    {p.tracking !== "serial" && <PackQtyInput size="md" value={l.qty} onChange={n => patch(i, { qty: n })} units={packUnits(p)} piece={unitName(db, p.unitId, bn)} decimals={db.units.find(u => u.id === p.unitId)?.decimals ?? 0} max={avail} label={tr("Quantity", "পরিমাণ")} />}
                     <button aria-label={tr("Remove", "সরান")} onClick={() => setLines(ls => ls.filter((_, j) => j !== i))} className="p-1 text-neutral-400 hover:text-red-600"><Icon name="trash" size={15} /></button>
                   </div>
                 </div>
@@ -155,8 +159,8 @@ function TransferEditor({ existing }: { existing?: Transfer }) {
       </Card>
       <Card><Textarea label={tr("Note (optional)", "নোট (ঐচ্ছিক)")} value={note} onChange={setNote} rows={2} /></Card>
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="secondary" disabled={!writable || !lines.length} onClick={() => save(false)}>{tr("Save draft", "খসড়া সংরক্ষণ")}</Button>
-        <Button icon="send" disabled={!writable || !lines.length} onClick={() => save(true)}>{tr("Send now", "এখনই পাঠান")}</Button>
+        <Button variant="secondary" disabled={busy || !writable || !lines.length} onClick={() => save(false)}>{tr("Save draft", "খসড়া সংরক্ষণ")}</Button>
+        <Button icon="send" loading={busy} disabled={!writable || !lines.length} onClick={() => save(true)}>{tr("Send now", "এখনই পাঠান")}</Button>
       </div>
       <ProductPicker open={picking} onClose={() => setPicking(false)} onPick={add} branchId={from} filter={isStocked} />
     </Page>
@@ -166,9 +170,12 @@ function TransferEditor({ existing }: { existing?: Transfer }) {
 // ── detail: send / receive / cancel / print ─────────────────────────────────────
 function TransferDetail({ id }: { id: string }) {
   const { tr, bn, num, date } = useLocale();
-  const { go, branches } = useMerchantNav();
+  const packUnits = usePackUnits();
+  const { go, branchOf } = useMerchantNav();
   const db = useShop(d => d);
-  const run = useShopRun();
+  const tenant = useShopTenant();
+  const actions = useShopActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const writable = useWritable();
   const t = db.transfers.find(x => x.id === id);
@@ -184,21 +191,21 @@ function TransferDetail({ id }: { id: string }) {
 
   if (!t) return <Page title={tr("Transfer not found", "ট্রান্সফার পাওয়া যায়নি")} back={{ label: tr("Transfers", "ট্রান্সফার"), to: "inventory/transfers" }}><EmptyState title={tr("This transfer doesn't exist", "এই ট্রান্সফার নেই")} /></Page>;
   if (editing && t.status === "draft") return <TransferEditor existing={t} />;
-  const bName = (bid: string) => branchLabel(branches.find(b => b.id === bid), bn);
+  const bName = (bid: string) => branchLabel(branchOf(bid), bn);
   const serialNo = (sid: string) => db.serials.find(s => s.id === sid)?.serial ?? sid;
   const batchNo = (bid?: string | null) => (bid ? db.batches.find(b => b.id === bid)?.batchNo ?? "" : "");
   const short = t.status === "sent" && t.lines.some((l, i) => (db.products.find(p => p.id === l.productId)?.tracking === "serial" ? (recvSerials[i] ?? []).length : recv[i] ?? l.qty) < l.qty);
 
-  const act = (fn: () => void, msg: string) => { try { fn(); toast(msg); } catch (e) { toast(errorText(e), "error"); } };
-  const send = () => act(() => run((d, ctx) => sendTransferTx(d, t.id, ctx)), tr(`${t.number} sent`, `${t.number} পাঠানো হয়েছে`));
-  const cancel = () => act(() => run(d => cancelTransferTx(d, t.id)), tr(`${t.number} cancelled`, `${t.number} বাতিল`));
-  const receive = () => act(() => run((d, ctx) => receiveTransferTx(d, t.id, t.lines.map((l, index) => {
+  const act = (fn: () => Promise<void>, msg: string) => void saving(async () => { await fn(); toast(msg); });
+  const send = () => act(() => actions.sendTransfer(t.id), tr(`${t.number} sent`, `${t.number} পাঠানো হয়েছে`));
+  const cancel = () => act(() => actions.cancelTransfer(t.id), tr(`${t.number} cancelled`, `${t.number} বাতিল`));
+  const receive = () => act(() => actions.receiveTransfer(t.id, t.lines.map((l, index) => {
     const serial = db.products.find(p => p.id === l.productId)?.tracking === "serial";
     return serial ? { index, qty: (recvSerials[index] ?? []).length, serialIds: recvSerials[index] ?? [] } : { index, qty: recv[index] ?? l.qty };
-  }), short ? loss : undefined, ctx)), tr(`${t.number} received`, `${t.number} গৃহীত`));
+  }), short ? loss : undefined), tr(`${t.number} received`, `${t.number} গৃহীত`));
 
   const print = () => printNode(
-    <PrintDoc shop={docShop(db.settings)} title="Mushak-6.5" subtitle="Stock transfer challan"
+    <PrintDoc shop={docShop(db.settings)} title="Stock transfer challan"
       meta={[["Challan no", t.number], ["Status", TRANSFER_STATUS[t.status][0]], ["From", bName(t.fromBranchId)], ["To", bName(t.toBranchId)], ["Created", date(t.createdAt, true)], ["Sent", t.sentAt ? date(t.sentAt, true) : "—"], ["Received", t.receivedAt ? date(t.receivedAt, true) : "—"], ["Prepared by", t.by]]}
       columns={[{ header: "#" }, { header: "Product" }, { header: "SKU" }, { header: "Batch / serials" }, { header: "Sent", right: true }, { header: "Received", right: true }]}
       rows={t.lines.map((l, i) => { const p = db.products.find(x => x.id === l.productId); return [i + 1, productName(db, p), p?.sku ?? "", l.serialIds?.length ? l.serialIds.map(serialNo).join(", ") : batchNo(l.batchId), pn(l.qty), l.receivedQty === undefined ? "" : pn(l.receivedQty)]; })}
@@ -210,7 +217,8 @@ function TransferDetail({ id }: { id: string }) {
     <Page title={t.number} subtitle={<span className="inline-flex flex-wrap items-center gap-2">{bName(t.fromBranchId)} <Icon name="arrowRight" size={13} /> {bName(t.toBranchId)} <StatusBadge tone={TRANSFER_STATUS[t.status][2]}>{tr(TRANSFER_STATUS[t.status][0], TRANSFER_STATUS[t.status][1])}</StatusBadge></span>}
       back={{ label: tr("Transfers", "ট্রান্সফার"), to: "inventory/transfers" }} wide={false}
       actions={<>
-        <Button variant="secondary" icon="printer" onClick={print}>{tr("Print Mushak-6.5", "মূসক-৬.৫ প্রিন্ট")}</Button>
+        <Button variant="secondary" icon="printer" onClick={print}>{tr("Print challan", "চালান প্রিন্ট")}</Button>
+        {t.sentAt && db.settings.vat.status === "vat" && <Button variant="secondary" icon="printer" loading={busy} onClick={() => void saving(async () => printMushakDoc(await fetchMushakDoc(tenant, "transfer", t.id)))}>{tr("Print Mushak-6.5", "মূসক-৬.৫ প্রিন্ট")}</Button>}
         {t.status === "draft" && writable && <>
           <Button variant="ghost" onClick={cancel}>{tr("Cancel transfer", "ট্রান্সফার বাতিল")}</Button>
           <Button variant="secondary" onClick={() => setEditing(true)}>{tr("Edit", "সম্পাদনা")}</Button>
@@ -238,10 +246,10 @@ function TransferDetail({ id }: { id: string }) {
                     <span className="block text-[13.5px] font-semibold text-black">{productName(db, p, bn)}</span>
                     <span className="block text-[12px] text-neutral-500">{p?.sku}{l.batchId ? ` · ${tr("batch", "ব্যাচ")} ${batchNo(l.batchId)}` : ""}</span>
                   </span>
-                  <span className="flex items-center gap-3 text-[13px]">
+                  <span className="flex flex-wrap items-center gap-3 text-[13px]">
                     <span className="text-neutral-500">{tr("Sent", "পাঠানো")} <b className="text-black tabular-nums">{num(l.qty)}</b></span>
                     {l.receivedQty !== undefined && <span className={l.receivedQty < l.qty ? "text-red-600" : "text-neutral-500"}>{tr("Received", "গৃহীত")} <b className="tabular-nums">{num(l.receivedQty)}</b></span>}
-                    {t.status === "sent" && p?.tracking !== "serial" && <QtyInput value={recv[i] ?? l.qty} onChange={n => setRecv(r => ({ ...r, [i]: n }))} max={l.qty} decimals={db.units.find(u => u.id === p?.unitId)?.decimals ?? 0} label={tr("Received", "গৃহীত")} />}
+                    {t.status === "sent" && p?.tracking !== "serial" && <PackQtyInput size="md" value={recv[i] ?? l.qty} onChange={n => setRecv(r => ({ ...r, [i]: n }))} units={packUnits(p)} piece={unitName(db, p?.unitId ?? "", bn)} max={l.qty} decimals={db.units.find(u => u.id === p?.unitId)?.decimals ?? 0} label={tr("Received", "গৃহীত")} />}
                   </span>
                 </div>
                 {!!l.serialIds?.length && (
@@ -260,7 +268,7 @@ function TransferDetail({ id }: { id: string }) {
         {t.status === "sent" && writable && (
           <div className="mt-3 space-y-3 border-t border-neutral-100 pt-3">
             {short && <TextInput label={tr("Why didn't everything arrive?", "সব কেন আসেনি?")} value={loss} onChange={e => setLoss(e.target.value)} placeholder={tr("e.g. 1 box damaged on the van", "যেমন: ভ্যানে ১টি বাক্স নষ্ট")} />}
-            <div className="flex justify-end"><Button icon="check" disabled={short && !loss.trim()} onClick={receive}>{short ? tr("Receive part", "আংশিক গ্রহণ") : tr("Receive all", "সব গ্রহণ")}</Button></div>
+            <div className="flex justify-end"><Button icon="check" loading={busy} disabled={short && !loss.trim()} onClick={receive}>{short ? tr("Receive part", "আংশিক গ্রহণ") : tr("Receive all", "সব গ্রহণ")}</Button></div>
           </div>
         )}
       </Card>

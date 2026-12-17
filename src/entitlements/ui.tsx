@@ -1,4 +1,5 @@
 // Entitlement-aware UI: UpgradeCard, FeatureGate, LimitGate, LifecycleBanner, UsagePanel.
+import { say } from "../brand";
 import { FEATURES, FEATURES_BN, LIMITS, LIMITS_BN, LIMIT_KEYS, type FeatureKey, type LimitKey } from "./catalogue";
 import { useEntitlement } from "./index";
 import { useLocale } from "../i18n";
@@ -45,7 +46,7 @@ export function UpgradeCard({ feature, onUpgrade, compact }: { feature: FeatureK
         <Button onClick={onUpgrade} icon="zap">{t("plan.upgrade")}</Button>
         {addon && (
           <Button variant="secondary" onClick={onUpgrade}>
-            {t("plan.addon")} · {settings.lang === "bn" ? addon.nameBn : addon.nameEn} {money(addon.price)}
+            {t("plan.addon")} · {say(settings.lang === "bn" ? addon.nameBn : addon.nameEn)} {money(addon.price)}
           </Button>
         )}
       </div>

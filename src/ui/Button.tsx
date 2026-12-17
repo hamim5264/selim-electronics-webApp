@@ -30,7 +30,7 @@ export default function Button({ variant = "primary", size = "md", icon, iconRig
     <button
       {...rest}
       disabled={disabled || loading}
-      className={`inline-flex shrink-0 items-center justify-center font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-deep disabled:cursor-not-allowed ${V[variant]} ${S[size]} ${block ? "w-full" : ""} ${className}`}
+      className={`inline-flex items-center justify-center font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-deep disabled:cursor-not-allowed ${V[variant]} ${S[size]} ${block ? "w-full min-w-0" : "shrink-0"} ${className}`}
     >
       {loading ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : icon && <Icon name={icon} size={size === "sm" ? 14 : 16} />}
       {children}

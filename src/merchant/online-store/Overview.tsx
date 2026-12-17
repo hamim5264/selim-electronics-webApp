@@ -1,48 +1,44 @@
 // Online store overview: live/draft, visits and orders, the launch checklist, publish and unpublish.
-import { mockNow } from "../../data/mock/store";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { POLICY_KINDS, publishTx, unpublishTx, visibleProducts } from "../../data/shop/storefront";
-import { themeMeta } from "../../data/shop/themes";
-import { useShop } from "../../data/shop/store";
-import { useEntitlement } from "../../entitlements";
+import { useEffect, useState } from "react";
+import type { StoreStats } from "@devengine/contracts/online-store";
+import { POLICY_KINDS } from "@devengine/core/storefront";
+import { themeMeta } from "@devengine/core/themes";
+import { errorText } from "../../data/shop/actions";
+import { useSaving } from "../../data/shop/shopActions";
 import { useLocale } from "../../i18n";
-import { BASE_PATH } from "../../router/legacyRoute";
 import Button from "../../ui/Button";
 import { StatCard, StatusBadge } from "../../ui/Display";
 import Icon from "../../ui/Icon";
+import { ErrorState } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
 import { Card, useMerchantNav, useWritable } from "../kit";
-
-export const storeUrl = (slug: string) => `${typeof window === "undefined" ? "" : window.location.origin}${BASE_PATH}/${slug}`;
+import { useOnlineStore } from "./store";
 
 export default function Overview() {
   const { tr, bn, num, money, date } = useLocale();
-  const { tenant } = useEntitlement();
   const { go } = useMerchantNav();
   const writable = useWritable();
-  const run = useShopRun();
   const toast = useToast();
-  const db = useShop(d => d);
-  const st = db.store;
-  const now = mockNow();
-  const days = Array.from({ length: 14 }, (_, i) => { const d = new Date(now); d.setDate(d.getDate() - 13 + i); return d.toISOString().slice(0, 10); });
-  const visits = days.map(d => st.visits[d] ?? 0);
-  const totalVisits = visits.reduce((a, b) => a + b, 0);
-  const since = new Date(now); since.setDate(since.getDate() - 13); since.setHours(0, 0, 0, 0);
-  const online = db.orders.filter(o => o.source === "storefront" && new Date(o.createdAt) >= since);
-  const sales = online.filter(o => o.status !== "cancelled" && o.status !== "pending_payment").reduce((t, o) => t + o.total, 0);
+  const st = useOnlineStore();
+  const [busy, saving] = useSaving();
+  const [stats, setStats] = useState<StoreStats | null>(null);
+  const [problem, setProblem] = useState("");
+  const [turn, setTurn] = useState(0);
+  const read = st.stats;
+  useEffect(() => { let on = true; read().then(x => { if (on) { setStats(x); setProblem(""); } }, (e: unknown) => { if (on) setProblem(errorText(e)); }); return () => { on = false; }; }, [turn, st.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const days = stats?.visits.map(v => v.day) ?? [], visits = stats?.visits.map(v => v.visits) ?? [], orders = stats?.orders ?? 0, products = stats?.products ?? 0;
+  const totalVisits = visits.reduce((a, b) => a + b, 0), wait = (v: string) => (stats ? v : "…");
   const max = Math.max(1, ...visits);
-  const products = visibleProducts(db).length;
   const checks = [
     { ok: !!st.settings.logoText.trim(), en: "Store name set", bn: "স্টোরের নাম দেওয়া", to: "online-store/settings" },
     { ok: products > 0, en: `Products on the website (${products})`, bn: `ওয়েবসাইটে পণ্য (${num(products)})`, to: "products" },
-    { ok: db.zones.length > 0, en: "Delivery zones and charges", bn: "ডেলিভারি জোন ও চার্জ", to: "delivery/zones" },
+    { ok: (stats?.zones ?? 0) > 0, en: "Delivery zones and charges", bn: "ডেলিভারি জোন ও চার্জ", to: "delivery/zones" },
     { ok: POLICY_KINDS.every(k => st.settings.policies[k].trim()), en: "Shipping, returns, privacy and terms written", bn: "নীতিমালা লেখা", to: "online-store/settings" },
     { ok: !!st.settings.phone || !!st.settings.whatsapp, en: "Contact phone or WhatsApp", bn: "যোগাযোগের ফোন বা হোয়াটসঅ্যাপ", to: "online-store/settings" },
     { ok: st.status === "live", en: "Store published", bn: "স্টোর প্রকাশিত", to: "online-store/editor" },
   ];
   const done = checks.filter(c => c.ok).length;
-  const act = (f: () => void, msg: string) => { try { f(); toast(msg); } catch (e) { toast(errorText(e), "error"); } };
+  const act = (f: () => Promise<void>, msg: string) => void saving(async () => { await f(); toast(msg); });
   const theme = st.published ?? st.draft;
   const unpublished = !!st.published && JSON.stringify(st.published) !== JSON.stringify(st.draft);
   return (
@@ -56,23 +52,25 @@ export default function Overview() {
               {st.settings.closed.on && <StatusBadge tone="dark">{tr("Closed mode", "বন্ধ মোড")}</StatusBadge>}
               {unpublished && <StatusBadge tone="brand">{tr("Unpublished changes", "অপ্রকাশিত পরিবর্তন")}</StatusBadge>}
             </div>
-            <a href={storeUrl(tenant.slug)} target="_blank" rel="noreferrer" className="mt-1 block truncate text-[13px] text-neutral-500 underline">{st.domain?.status === "live" ? `https://${st.domain.hostname}` : storeUrl(tenant.slug)}</a>
+            <a href={st.url} target="_blank" rel="noreferrer" className="mt-1 block truncate text-[13px] text-neutral-500 underline">{st.url}</a>
             <p className="mt-1 text-[12.5px] text-neutral-500">{tr("Theme", "থিম")}: {bn ? themeMeta(theme.themeKey).nameBn : themeMeta(theme.themeKey).name}{st.versions[0] ? ` · ${tr("last published", "সর্বশেষ প্রকাশ")} ${date(st.versions[0].at, true)}` : ""}</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" icon="eye" onClick={() => window.open(storeUrl(tenant.slug), "_blank")}>{tr("View store", "স্টোর দেখুন")}</Button>
+            <Button variant="secondary" icon="eye" onClick={() => window.open(st.url, "_blank", "noopener")}>{tr("View store", "স্টোর দেখুন")}</Button>
+            <Button variant="secondary" icon="sparkle" onClick={() => go("online-store/editor/designs")}>{tr("Choose a design", "ডিজাইন বাছুন")}</Button>
             <Button variant="secondary" icon="layers" onClick={() => go("online-store/editor")}>{tr("Edit theme", "থিম এডিট")}</Button>
             {st.status === "live"
-              ? <Button variant="ghost" disabled={!writable} onClick={() => act(() => run((d, c) => unpublishTx(d, c)), tr("Store taken offline", "স্টোর অফলাইন করা হয়েছে"))}>{tr("Unpublish", "অপ্রকাশ")}</Button>
-              : <Button icon="globe" disabled={!writable} onClick={() => act(() => run((d, c) => publishTx(d, c, "Published from overview")), tr("Store is live", "স্টোর লাইভ"))}>{tr("Publish", "প্রকাশ")}</Button>}
+              ? <Button variant="ghost" disabled={!writable} loading={busy} onClick={() => act(st.unpublish, tr("Store taken offline", "স্টোর অফলাইন করা হয়েছে"))}>{tr("Unpublish", "অপ্রকাশ")}</Button>
+              : <Button icon="globe" disabled={!writable} loading={busy} onClick={() => act(async () => void (await st.publish("Published from overview")), tr("Store is live", "স্টোর লাইভ"))}>{tr("Publish", "প্রকাশ")}</Button>}
           </div>
         </div>
       </Card>
+      {problem && !stats && <ErrorState message={problem} onRetry={() => setTurn(t => t + 1)} />}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label={tr("Visits (14 days)", "ভিজিট (১৪ দিন)")} value={num(totalVisits)} icon="eye" />
-        <StatCard label={tr("Online orders", "অনলাইন অর্ডার")} value={num(online.length)} icon="orders" sub={tr("last 14 days", "গত ১৪ দিন")} />
-        <StatCard label={tr("Online sales", "অনলাইন বিক্রি")} value={money(sales)} icon="banknote" />
-        <StatCard label={tr("Conversion", "কনভার্শন")} value={totalVisits ? `${num(Math.round((online.length / totalVisits) * 1000) / 10, 1)}%` : "—"} icon="zap" sub={tr("orders ÷ visits", "অর্ডার ÷ ভিজিট")} />
+        <StatCard label={tr("Visits (14 days)", "ভিজিট (১৪ দিন)")} value={wait(num(totalVisits))} icon="eye" />
+        <StatCard label={tr("Online orders", "অনলাইন অর্ডার")} value={wait(num(orders))} icon="orders" sub={tr("last 14 days", "গত ১৪ দিন")} />
+        <StatCard label={tr("Online sales", "অনলাইন বিক্রি")} value={wait(money(stats?.sales ?? 0))} icon="banknote" />
+        <StatCard label={tr("Conversion", "কনভার্শন")} value={totalVisits ? `${num(Math.round((orders / totalVisits) * 1000) / 10, 1)}%` : "—"} icon="zap" sub={tr("orders ÷ visits", "অর্ডার ÷ ভিজিট")} />
       </div>
       <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
         <Card title={tr("Visits per day", "দৈনিক ভিজিট")}>
@@ -84,7 +82,7 @@ export default function Overview() {
               </div>
             ))}
           </div>
-          <div className="mt-2 flex justify-between text-[11px] text-neutral-500"><span>{date(days[0])}</span><span>{date(days[13])}</span></div>
+          <div className="mt-2 flex justify-between text-[11px] text-neutral-500">{days.length > 0 && <><span>{date(days[0])}</span><span>{date(days[days.length - 1])}</span></>}</div>
         </Card>
         <Card title={tr("Launch checklist", "চালুর চেকলিস্ট")} subtitle={tr(`${done} of ${checks.length} done`, `${num(checks.length)}টির ${num(done)}টি সম্পন্ন`)}>
           <ul className="space-y-1">

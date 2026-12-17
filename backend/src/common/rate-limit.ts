@@ -1,4 +1,4 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Global, Inject, Injectable, Module } from "@nestjs/common";
 import { RedisService } from "../redis/redis.module.js";
 import { AppError } from "./errors/app-error.js";
 
@@ -38,3 +38,8 @@ export class RateLimiter {
     await this.redis.client.del(`rl:${key}`);
   }
 }
+
+/** Used by the API and by the worker (its jobs share services with the API). */
+@Global()
+@Module({ providers: [RateLimiter], exports: [RateLimiter] })
+export class RateLimitModule {}

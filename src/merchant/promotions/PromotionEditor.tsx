@@ -3,9 +3,10 @@
 import { useMemo, useState } from "react";
 import { useEntitlement } from "../../entitlements";
 import { mockNow } from "../../data/mock/store";
-import { errorText, useShopRun } from "../../data/shop/actions";
+import { useMoneyActions } from "../../data/shop/moneyActions";
+import { useSaving } from "../../data/shop/shopActions";
 import { evaluatePromotions } from "../../data/shop/promotions";
-import { promotionProblem, savePromotionTx, type PromotionInput } from "../../data/shop/setup";
+import { promotionProblem, type PromotionInput } from "../../data/shop/setup";
 import { useShop } from "../../data/shop/store";
 import type { Promotion, PromoType } from "../../data/shop/types";
 import { useLocale } from "../../i18n";
@@ -15,7 +16,8 @@ import { Select, TextInput, Toggle } from "../../ui/Form";
 import Icon from "../../ui/Icon";
 import { EmptyState } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
-import { Card, Page, PlanNote, ProductPicker, productName, useMerchantNav, useWritable } from "../kit";
+import { Card, Page, PlanNote, ProductPicker, productName, useMerchantNav } from "../kit";
+import { useCan } from "../access";
 import { TakaInput } from "../inventory/shared";
 
 const DAYS: [string, string][] = [["Sun", "রবি"], ["Mon", "সোম"], ["Tue", "মঙ্গল"], ["Wed", "বুধ"], ["Thu", "বৃহঃ"], ["Fri", "শুক্র"], ["Sat", "শনি"]];
@@ -28,10 +30,11 @@ function blank(now: Date): PromotionInput {
 
 export default function PromotionEditor({ id }: { id: string | null }) {
   const { tr, bn, money } = useLocale();
-  const { can } = useEntitlement();
-  const writable = useWritable();
+  const { can, planName } = useEntitlement();
+  const writable = useCan()(id ? "promotions.edit" : "promotions.create", { write: true });
   const { go } = useMerchantNav();
-  const run = useShopRun();
+  const actions = useMoneyActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const db = useShop(d => d);
   const existing = id ? db.promotions.find(p => p.id === id) : undefined;
@@ -59,10 +62,7 @@ export default function PromotionEditor({ id }: { id: string | null }) {
   }, [f, sample, problem]);
 
   if (id && !existing) return <Page title={tr("Offer", "অফার")} back={{ label: tr("Promotions", "প্রোমোশন"), to: "promotions" }}><EmptyState title={tr("Offer not found", "অফার পাওয়া যায়নি")} /></Page>;
-  const save = () => {
-    try { run((d, ctx) => savePromotionTx(d, { ...f, id: existing?.id }, ctx)); toast(tr("Offer saved", "অফার সংরক্ষিত"), "success"); go("promotions"); }
-    catch (e) { toast(errorText(e), "error"); }
-  };
+  const save = () => void saving(async () => { await actions.savePromotion({ ...f, id: existing?.id }); toast(tr("Offer saved", "অফার সংরক্ষিত"), "success"); go("promotions"); });
   const TYPES: { value: PromoType; label: string }[] = [
     { value: "percent_off", label: tr("Percent off", "শতাংশ ছাড়") }, { value: "amount_off", label: tr("Taka off", "টাকা ছাড়") },
     { value: "bxgy", label: tr("Buy X get Y", "X কিনলে Y") }, { value: "bundle_price", label: tr("Bundle price", "বান্ডেল দাম") }, { value: "tiered", label: tr("Spend more, save more", "বেশি কিনলে বেশি ছাড়") },
@@ -72,7 +72,7 @@ export default function PromotionEditor({ id }: { id: string | null }) {
 
   return (
     <Page title={existing ? tr("Edit offer", "অফার সম্পাদনা") : tr("New offer", "নতুন অফার")} back={{ label: tr("Promotions", "প্রোমোশন"), to: "promotions" }}
-      actions={<Button disabled={!writable || !!problem} onClick={save}>{tr("Save offer", "অফার সংরক্ষণ")}</Button>}>
+      actions={<Button loading={busy} disabled={!writable || !!problem} onClick={save}>{tr("Save offer", "অফার সংরক্ষণ")}</Button>}>
       <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
         <div className="min-w-0 space-y-4">
           <Card title={tr("The offer", "অফার")}>
@@ -145,7 +145,7 @@ export default function PromotionEditor({ id }: { id: string | null }) {
                 <TextInput label={tr("Total uses (optional)", "মোট ব্যবহার (ঐচ্ছিক)")} inputMode="numeric" value={f.usageLimit ? String(f.usageLimit) : ""} onChange={e => set("usageLimit", Number(e.target.value.replace(/\D/g, "")) || null)} />
                 <TextInput label={tr("Per customer (optional)", "প্রতি গ্রাহক (ঐচ্ছিক)")} inputMode="numeric" value={f.perCustomerLimit ? String(f.perCustomerLimit) : ""} onChange={e => set("perCustomerLimit", Number(e.target.value.replace(/\D/g, "")) || null)} />
               </div>
-            ) : <PlanNote>{tr("Coupons and usage limits are on the Growth plan", "কুপন গ্রোথ প্ল্যানে")}</PlanNote>}
+            ) : <PlanNote>{tr(`Coupons and usage limits are on the ${planName("promo.coupons", bn)} plan`, `কুপন ${planName("promo.coupons", bn)} প্ল্যানে`)}</PlanNote>}
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <TextInput label={tr("Priority (higher runs first)", "অগ্রাধিকার (বেশি = আগে)")} inputMode="numeric" value={String(f.priority)} onChange={e => set("priority", Number(e.target.value.replace(/[^0-9-]/g, "")) || 0)} />
               <div className="space-y-2 pt-1">

@@ -11,6 +11,8 @@ type Ctx = {
   login: (email: string, password: string) => Promise<PlatformLoginResponse>;
   verify: (ticket: string, code: string) => Promise<PlatformUserView>;
   logout: () => Promise<void>;
+  /** after a change of the own name */
+  reload: () => Promise<void>;
 };
 
 const PlatformCtx = createContext<Ctx | null>(null);
@@ -34,7 +36,7 @@ export function PlatformSessionProvider({ children }: { children: React.ReactNod
       setUser(null);
       setStatus("signedOut");
     });
-    void refresh("platform").then(ok => {
+    void refresh("platform").catch(() => false).then(ok => {
       if (ok) void load();
       else setStatus("signedOut");
     });
@@ -52,6 +54,7 @@ export function PlatformSessionProvider({ children }: { children: React.ReactNod
         setStatus("signedIn");
         return body.user;
       },
+      reload: load,
       logout: async () => {
         await api<void>("POST", "/platform/auth/logout").catch(() => undefined);
         setToken("platform", null);
@@ -59,7 +62,7 @@ export function PlatformSessionProvider({ children }: { children: React.ReactNod
         setStatus("signedOut");
       },
     }),
-    [status, user],
+    [status, user, load],
   );
 
   return <PlatformCtx.Provider value={value}>{children}</PlatformCtx.Provider>;

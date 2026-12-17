@@ -4,11 +4,12 @@ import { useState } from "react";
 import { useEntitlement } from "../../entitlements";
 import { UpgradeCard } from "../../entitlements/ui";
 import { mockNow } from "../../data/mock/store";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { createShareLinkTx, queueMessageTx, reminderText, revokeShareLinkTx, setReminderTx, smsSegments, smsUsedThisMonth } from "../../data/shop/ledger";
+import { shopConnected } from "../../data/shop/connected";
+import { reminderText, smsSegments, smsUsedThisMonth } from "../../data/shop/ledger";
+import { useMoneyActions } from "../../data/shop/moneyActions";
+import { useSaving } from "../../data/shop/shopActions";
 import { useShop, useShopTenant } from "../../data/shop/store";
-import type { ShopDb } from "../../data/shop/types";
-import type { Ctx } from "../../data/shop/base";
+import { useCustomerDetail, useKhataOverview } from "../../data/shop/useMoney";
 import { useLocale } from "../../i18n";
 import Button from "../../ui/Button";
 import { StatusBadge } from "../../ui/Display";
@@ -16,63 +17,65 @@ import { Select } from "../../ui/Form";
 import Icon from "../../ui/Icon";
 import Sheet from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
-import { statementUrl, useSmsLimit, waLink } from "../money/shared";
-
-/** The customer's live statement link, or a new one (inside the same transaction). */
-function ensureLink(d: ShopDb, customerId: string, ctx: Ctx) {
-  const live = d.shareLinks.find(l => l.customerId === customerId && !l.revokedAt && new Date(l.expiresAt) > ctx.now);
-  return live ? { db: d, link: live } : createShareLinkTx(d, customerId, ctx);
-}
+import { WhenLoaded, statementUrl, useSmsLimit, waLink } from "../money/shared";
 
 export function ReminderSheet({ customerId, onClose }: { customerId: string | null; onClose: () => void }) {
   const { tr, bn, num } = useLocale();
   const { can } = useEntitlement();
   const t = useShopTenant();
-  const run = useShopRun();
+  const actions = useMoneyActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
+  const detail = useCustomerDetail(customerId); // their links and reminder
+  const overview = useKhataOverview(); // the SMS used this month
   const smsLimit = useSmsLimit();
   const db = useShop(d => d);
   const c = db.customers.find(x => x.id === customerId);
   const sms = can("khata.reminders_sms"), wa = can("khata.reminders_whatsapp");
   const [channel, setChannel] = useState<"sms" | "whatsapp">(sms ? "sms" : "whatsapp");
   const existing = db.reminders.find(r => r.customerId === customerId && r.active);
-  const [every, setEvery] = useState(String(existing?.everyDays ?? 0));
+  const [picked, setEvery] = useState<string | null>(null);
+  const every = picked ?? String(existing?.everyDays ?? 0);
   if (!c) return null;
   const link = db.shareLinks.find(l => l.customerId === c.id && !l.revokedAt && new Date(l.expiresAt) > mockNow());
   const preview = reminderText(db, c, link ? statementUrl(t.slug, link.token) : statementUrl(t.slug, "••••"), bn);
   const used = smsUsedThisMonth(db, mockNow());
 
   const send = () => {
-    try {
-      let url = "";
-      const { message } = run((d, ctx) => {
-        const l = ensureLink(d, c.id, ctx);
-        url = statementUrl(t.slug, l.link.token);
-        return queueMessageTx(l.db, { channel, to: c.phone, customerId: c.id, kind: "reminder", body: reminderText(l.db, c, url, bn) }, ctx, { smsLimit });
-      });
-      if (channel === "whatsapp") window.open(waLink(c.phone, message.body), "_blank", "noopener");
+    // opened before the answer comes: a browser only lets a click open a window
+    const chat = channel === "whatsapp" ? window.open("", "_blank") : null;
+    void saving(async () => {
+      const message = await actions.remind({ customer: c, channel, bn, url: token => statementUrl(t.slug, token), smsLimit });
+      if (channel === "whatsapp") {
+        const to = waLink(c.phone, message.body);
+        if (chat) { chat.opener = null; chat.location.href = to; } else window.location.href = to;
+      }
       const msg = {
         sent: tr("Reminder sent", "রিমাইন্ডার পাঠানো হয়েছে"),
+        queued: tr("The reminder is on its way", "রিমাইন্ডার যাচ্ছে"),
+        delivered: tr("The reminder arrived", "রিমাইন্ডার পৌঁছেছে"),
+        failed: tr("The SMS couldn't be sent", "এসএমএস পাঠানো যায়নি"),
         held_dnd: tr("Quiet hours: it will go at 9am", "নীরব সময়: সকাল ৯টায় যাবে"),
         blocked_opt_out: tr("This customer opted out of SMS", "এই গ্রাহক এসএমএস বন্ধ রেখেছেন"),
         blocked_limit: tr("This month's SMS credits are used up", "এ মাসের এসএমএস ক্রেডিট শেষ"),
       }[message.status];
-      toast(msg, message.status === "sent" ? "success" : message.status === "held_dnd" ? "info" : "error");
+      toast(msg, message.status === "sent" || message.status === "queued" ? "success" : message.status === "held_dnd" ? "info" : "error");
       onClose();
-    } catch (e) { toast(errorText(e), "error"); }
+    }).then(ok => { if (!ok) chat?.close(); });
   };
   const schedule = () => {
-    try {
-      run((d, ctx) => setReminderTx(d, { customerId: c.id, channel, everyDays: Number(every) }, ctx));
+    void saving(async () => {
+      await actions.setReminder({ customerId: c.id, channel, everyDays: Number(every) });
+      setEvery(null);
       toast(Number(every) ? tr(`Reminder every ${every} days until paid`, `পরিশোধ পর্যন্ত প্রতি ${num(Number(every))} দিনে রিমাইন্ডার`) : tr("Scheduled reminder stopped", "নির্ধারিত রিমাইন্ডার বন্ধ"), "success");
-    } catch (e) { toast(errorText(e), "error"); }
+    });
   };
 
   return (
     <Sheet open onClose={onClose} title={tr(`Remind ${c.nameEn}`, `${c.nameBn || c.nameEn}-কে মনে করিয়ে দিন`)}
-      footer={sms || wa ? <Button block size="lg" icon={channel === "sms" ? "send" : "phone"} disabled={c.due <= 0} onClick={send}>{channel === "sms" ? tr("Send SMS now", "এখনই এসএমএস পাঠান") : tr("Open WhatsApp", "হোয়াটসঅ্যাপ খুলুন")}</Button> : undefined}>
+      footer={sms || wa ? <Button block size="lg" icon={channel === "sms" ? "send" : "phone"} loading={busy} disabled={c.due <= 0 || !detail.ready} onClick={send}>{channel === "sms" ? tr("Send SMS now", "এখনই এসএমএস পাঠান") : tr("Open WhatsApp", "হোয়াটসঅ্যাপ খুলুন")}</Button> : undefined}>
       {!sms && !wa ? <UpgradeCard feature="khata.reminders_sms" compact /> : (
-        <div className="space-y-4">
+        <WhenLoaded of={[detail, overview]}><div className="space-y-4">
           <div role="radiogroup" className="grid grid-cols-2 gap-2">
             {(["sms", "whatsapp"] as const).map(ch => {
               const ok = ch === "sms" ? sms : wa;
@@ -97,11 +100,11 @@ export function ReminderSheet({ customerId, onClose }: { customerId: string | nu
                 <Select label={tr("Repeat until paid", "পরিশোধ না হওয়া পর্যন্ত")} value={every} onChange={setEvery}
                   options={[{ value: "0", label: tr("Don't repeat", "পুনরাবৃত্তি নয়") }, ...[3, 7, 15, 30].map(n => ({ value: String(n), label: tr(`Every ${n} days`, `প্রতি ${num(n)} দিন`) }))]} />
               </div>
-              <Button variant="secondary" onClick={schedule}>{tr("Save schedule", "সংরক্ষণ")}</Button>
+              <Button variant="secondary" disabled={busy} onClick={schedule}>{tr("Save schedule", "সংরক্ষণ")}</Button>
             </div>
             {existing && <p className="mt-2 text-[12px] text-neutral-500">{tr(`Next: ${new Date(existing.nextAt).toLocaleString("en-GB", { timeZone: "Asia/Dhaka", dateStyle: "medium", timeStyle: "short" })} by ${existing.channel}`, `পরবর্তী: ${new Date(existing.nextAt).toLocaleString("bn-BD", { timeZone: "Asia/Dhaka", dateStyle: "medium", timeStyle: "short" })}`)}</p>}
           </div>
-        </div>
+        </div></WhenLoaded>
       )}
     </Sheet>
   );
@@ -110,7 +113,8 @@ export function ReminderSheet({ customerId, onClose }: { customerId: string | nu
 export function StatementShare({ customerId, onClose }: { customerId: string | null; onClose: () => void }) {
   const { tr, num, date } = useLocale();
   const t = useShopTenant();
-  const run = useShopRun();
+  const actions = useMoneyActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const links = useShop(d => d.shareLinks);
   const c = useShop(d => d.customers.find(x => x.id === customerId));
@@ -119,21 +123,19 @@ export function StatementShare({ customerId, onClose }: { customerId: string | n
   if (!c) return null;
   const now = mockNow();
   const mine = links.filter(l => l.customerId === c.id);
-  const create = () => {
-    try {
-      const { link } = run((d, ctx) => createShareLinkTx(d, c.id, ctx, Number(life)));
-      const url = statementUrl(t.slug, link.token);
-      navigator.clipboard?.writeText(url).catch(() => {});
-      toast(tr("Link created and copied", "লিংক তৈরি ও কপি হয়েছে"), "success");
-    } catch (e) { toast(errorText(e), "error"); }
-  };
+  const create = () => saving(async () => {
+    const link = await actions.createLink(c.id, Number(life));
+    const copied = await (navigator.clipboard?.writeText(statementUrl(t.slug, link.token)) ?? Promise.reject()).then(() => true, () => false);
+    toast(copied ? tr("Link created and copied", "লিংক তৈরি ও কপি হয়েছে") : tr("Link created", "লিংক তৈরি হয়েছে"), "success");
+  });
   return (
     <Sheet open onClose={onClose} title={tr("Share statement", "স্টেটমেন্ট শেয়ার")}>
       <div className="space-y-4">
-        <p className="text-[13px] text-neutral-600">{tr("A read-only page with the running balance, your shop's name and a pay button. Anyone with the link can see it until it expires.", "চলমান ব্যালান্স, দোকানের নাম ও পে বাটনসহ একটি পাতা। মেয়াদ পর্যন্ত লিংক থাকা যে কেউ দেখতে পারবে।")}</p>
+        <p className="text-[13px] text-neutral-600">{shopConnected ? tr("A read-only page with the running balance and your shop's name. Anyone with the link can see it until it expires.", "চলমান ব্যালান্স ও দোকানের নামসহ একটি পাতা। মেয়াদ পর্যন্ত লিংক থাকা যে কেউ দেখতে পারবে।")
+          : tr("A read-only page with the running balance, your shop's name and a pay button. Anyone with the link can see it until it expires.", "চলমান ব্যালান্স, দোকানের নাম ও পে বাটনসহ একটি পাতা। মেয়াদ পর্যন্ত লিংক থাকা যে কেউ দেখতে পারবে।")}</p>
         <div className="flex items-end gap-2">
           <div className="flex-1"><Select label={tr("Expires after", "মেয়াদ")} value={life} onChange={setLife} options={[3, 7, 14, 30].map(n => ({ value: String(n), label: tr(`${n} days`, `${num(n)} দিন`) }))} /></div>
-          <Button icon="plus" onClick={create}>{tr("New link", "নতুন লিংক")}</Button>
+          <Button icon="plus" loading={busy} onClick={() => void create()}>{tr("New link", "নতুন লিংক")}</Button>
         </div>
         <ul className="space-y-2">
           {mine.map(l => {
@@ -151,7 +153,7 @@ export function StatementShare({ customerId, onClose }: { customerId: string | n
                     <Button size="sm" variant="secondary" icon="check" onClick={() => { navigator.clipboard?.writeText(url).catch(() => {}); toast(tr("Copied", "কপি হয়েছে")); }}>{tr("Copy", "কপি")}</Button>
                     <Button size="sm" variant="secondary" icon="external" onClick={() => window.open(url, "_blank", "noopener")}>{tr("Open", "খুলুন")}</Button>
                     <Button size="sm" variant="secondary" icon="phone" onClick={() => window.open(waLink(c.phone, `${c.nameEn}, your statement: ${url}`), "_blank", "noopener")}>WhatsApp</Button>
-                    <Button size="sm" variant="ghost" onClick={() => { run((d, ctx) => revokeShareLinkTx(d, l.token, ctx)); toast(tr("Link revoked", "লিংক বাতিল")); }}>{tr("Revoke", "বাতিল")}</Button>
+                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => void saving(async () => { await actions.revokeLink(l.token); toast(tr("Link revoked", "লিংক বাতিল")); })}>{tr("Revoke", "বাতিল")}</Button>
                   </div>
                 )}
               </li>

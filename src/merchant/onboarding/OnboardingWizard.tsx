@@ -1,5 +1,6 @@
 // First sign-in setup wizard (docs/phase-C §3.1): 7 steps, full screen, phone friendly.
 // The draft survives a refresh (localStorage); Finish writes everything in one shop transaction.
+import { BUSINESSES } from "@devengine/core/business";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { inviteMemberTx } from "../../data/shop/team";
 import { useEntitlement } from "../../entitlements";
@@ -29,14 +30,12 @@ type Draft = {
   products: "quick" | "import" | "sample"; quick: QuickRow[]; imported: QuickRow[]; invites: Invite[];
 };
 
-const VERTICALS: { id: Vertical; en: string; bn: string; icon: string; hintEn: string; hintBn: string }[] = [
-  { id: "electronics", en: "Electronics & mobile", bn: "ইলেকট্রনিক্স ও মোবাইল", icon: "phone", hintEn: "IMEI/serials, warranty", hintBn: "IMEI/সিরিয়াল, ওয়ারেন্টি" },
-  { id: "fashion", en: "Fashion & clothing", bn: "ফ্যাশন ও পোশাক", icon: "tag", hintEn: "Sizes and colours", hintBn: "সাইজ ও রং" },
-  { id: "pharmacy", en: "Pharmacy", bn: "ফার্মেসি", icon: "shield", hintEn: "Batches and expiry", hintBn: "ব্যাচ ও মেয়াদ" },
-  { id: "grocery", en: "Grocery / super shop", bn: "মুদি / সুপার শপ", icon: "shoppingCart", hintEn: "Weighed items, fast checkout", hintBn: "ওজনের পণ্য, দ্রুত বিক্রি" },
-  { id: "wholesale", en: "Wholesale", bn: "পাইকারি", icon: "truck", hintEn: "Dealer prices, credit", hintBn: "ডিলার দাম, বাকি" },
-  { id: "general", en: "General store", bn: "সাধারণ দোকান", icon: "store", hintEn: "Anything else", hintBn: "অন্যান্য" },
-];
+/** What the till gets ready for; the rest of the businesses start like a general store. */
+const HINTS: Partial<Record<Vertical, [string, string]>> = { electronics: ["IMEI/serials, warranty", "IMEI/সিরিয়াল, ওয়ারেন্টি"], fashion: ["Sizes and colours", "সাইজ ও রং"], pharmacy: ["Batches and expiry", "ব্যাচ ও মেয়াদ"], grocery: ["Weighed items, fast checkout", "ওজনের পণ্য, দ্রুত বিক্রি"], wholesale: ["Dealer prices, credit", "ডিলার দাম, বাকি"], general: ["Anything else", "অন্যান্য"] };
+const VERTICALS: { id: Vertical; en: string; bn: string; icon: string; hintEn: string; hintBn: string }[] = BUSINESSES.map(b => {
+  const [hintEn, hintBn] = HINTS[b.key] ?? (b.kind === "service" ? ["A website people contact you from", "যে ওয়েবসাইট থেকে মানুষ যোগাযোগ করে"] : ["A website made for it", "এর জন্য তৈরি ওয়েবসাইট"]);
+  return { id: b.key, en: b.en, bn: b.bn, icon: b.icon, hintEn, hintBn };
+});
 const STEPS: [string, string][] = [["Business type", "ব্যবসার ধরন"], ["Store", "দোকান"], ["Tax", "ভ্যাট"], ["First products", "প্রথম পণ্য"], ["Team", "টিম"], ["Payments", "পেমেন্ট"], ["Receipt", "রসিদ"]];
 const tk = (s: string) => Math.round((Number(toAsciiDigits(s).replace(/[^0-9.]/g, "")) || 0) * 100);
 const BD_PHONE = /^(\+?880|0)1[3-9]\d{8}$/;

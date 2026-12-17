@@ -1,6 +1,5 @@
 // /workspace/billing/:tab: invoices, payments, coupons, dunning and revenue (doc §5.5–5.6).
 import { useEffect, useState } from "react";
-import { mockNow, useMockDb } from "../../data/mock/store";
 import type { Coupon, PlatformInvoice } from "../../data/types";
 import { useLocale } from "../../i18n";
 import { formatMoneyShort } from "../../i18n/format";
@@ -11,53 +10,65 @@ import { MoneyInput, Select, TextInput, Toggle } from "../../ui/Form";
 import Sheet from "../../ui/Sheet";
 import { EmptyState } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
-import { markInvoicePaid, saveCoupon, saveDunning, setInvoiceStatus } from "../actions";
 import { couponDiscount, couponProblem, tenantMrr } from "../logic";
-import { BarList, Card, ExportMenu, FilterSelect, KV, LineChart, NoPermission, ReasonDialog, SearchBox, Tabs, useCan, useWs } from "../kit";
+import { BarList, Card, ExportMenu, FilterSelect, KV, LineChart, NoPermission, SearchBox, Tabs, useCan, useWs } from "../kit";
 import { downloadInvoicePdf, exportTables, type ExportFormat } from "../export";
-import { AGING, PERIODS, REPORTS, agingReport, buildReport, invoiceDoc, invoiceRegister, mrrByPlanReport, paymentsReport, periodRange, revenueReport, vatReport, type PeriodKey, type ReportId } from "../reports";
+import { AGING, METHOD, PERIODS, REPORTS, cashIn, cashBack, agingReport, buildReport, invoiceDoc, invoiceRegister, mrrByPlanReport, paymentsReport, periodRange, revenueReport, vatReport, type PeriodKey, type ReportId } from "../reports";
+import { W, connected, errorText, useWsDb, wsNow } from "../wsData";
+import { Claims, INV_TONE, InvoiceActDialog, KIND, PaymentDialog, SenderNames, type InvoiceAct } from "./billingParts";
+import { ShopPicture } from "./shopParts";
+import { say } from "../../brand";
 
-const TABS = [["invoices", "Invoices"], ["payments", "Payments"], ["coupons", "Coupons"], ["dunning", "Dunning"], ["revenue", "Revenue"], ["reports", "Reports"]] as const;
+const TABS = [["invoices", "Invoices"], ["payments", "Payments"], ["coupons", "Coupons"], ["dunning", "Dunning"], ["revenue", "Revenue"], ["reports", "Reports"], ["claims", "To check"], ["senders", "SMS names"]] as const;
 type Tab = (typeof TABS)[number][0];
-const INV_TONE: Record<PlatformInvoice["status"], "success" | "warning" | "neutral" | "danger"> = { paid: "success", open: "warning", draft: "neutral", void: "neutral", uncollectible: "danger", refunded: "neutral" };
+/** API mode only: work that shops send to DevEngine */
+const DESK: Tab[] = ["claims", "senders"];
+const tabs = TABS.filter(([k]) => connected || !DESK.includes(k));
 
 export default function Billing() {
   const { route, go } = useWs();
-  const tab = (TABS.some(([k]) => k === route.id) ? route.id : "invoices") as Tab;
-  const open = useMockDb(d => d.platform.invoices.filter(i => i.status === "open").length);
+  const tab = (tabs.some(([k]) => k === route.id) ? route.id : "invoices") as Tab;
+  const open = useWsDb(d => d.platform.invoices.filter(i => i.status === "open").length);
+  const claims = useWsDb(d => d.platform.desk?.claims.filter(c => c.status === "open").length ?? 0);
+  const names = useWsDb(d => d.platform.desk?.senders.filter(s => s.status === "requested").length ?? 0);
+  const cut = useWsDb(d => !!d.platform.desk?.truncated);
+  const count: Partial<Record<Tab, number>> = { invoices: open, claims, senders: names };
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Sell" title="Billing" subtitle="DevEngine's own subscription billing to shops." />
-      <Tabs value={tab} onChange={v => go(`/billing/${v}`)} tabs={TABS.map(([value, label]) => ({ value, label, count: value === "invoices" ? open : undefined }))} />
+      <PageHeader eyebrow="Sell" title="Billing" subtitle={say("DevEngine's own subscription billing to shops.")} />
+      <Tabs value={tab} onChange={v => go(`/billing/${v}`)} tabs={tabs.map(([value, label]) => ({ value, label, count: count[value] || undefined }))} />
+      {cut && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-[13px] text-amber-900">Only the newest 5,000 invoices and payments are shown and counted here.</p>}
       {tab === "invoices" && <Invoices />}
       {tab === "payments" && <Payments />}
       {tab === "coupons" && <Coupons />}
       {tab === "dunning" && <Dunning />}
       {tab === "revenue" && <Revenue />}
       {tab === "reports" && <Reports />}
+      {tab === "claims" && <Claims />}
+      {tab === "senders" && <SenderNames />}
     </div>
   );
 }
 
 function Invoices() {
-  const db = useMockDb(d => d);
+  const db = useWsDb(d => d);
   const { money, date } = useLocale();
   const can = useCan();
-  const toast = useToast();
   const { go } = useWs();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("all");
   const [sel, setSel] = useState<PlatformInvoice | null>(null);
-  const [act, setAct] = useState<"void" | "refunded" | "uncollectible" | null>(null);
+  const [act, setAct] = useState<InvoiceAct | null>(null);
+  const [pay, setPay] = useState(false);
   const shop = (id: string) => db.tenants.find(t => t.id === id);
-  const rows = db.platform.invoices.filter(i => (status === "all" || i.status === status) && `${i.number} ${shop(i.tenantId)?.name}`.toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.periodStart.localeCompare(a.periodStart));
+  const rows = db.platform.invoices.filter(i => (status === "all" || i.status === status) && `${i.number} ${shop(i.tenantId)?.name}`.toLowerCase().includes(q.toLowerCase())).sort((a, b) => (b.issuedAt ?? b.periodStart).localeCompare(a.issuedAt ?? a.periodStart) || b.number.localeCompare(a.number));
   const current = sel ? db.platform.invoices.find(i => i.id === sel.id) ?? sel : null;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
         <SearchBox value={q} onChange={setQ} placeholder="Invoice number or shop" />
         <FilterSelect label="Status" value={status} onChange={setStatus} options={[{ value: "all", label: "All" }, ...(["open", "paid", "void", "refunded", "uncollectible"] as const).map(s => ({ value: s, label: s }))]} />
-        <ExportMenu onExport={f => { const all = periodRange("all", mockNow()); const t = invoiceRegister(db, { ...all, label: `${status === "all" ? "All statuses" : `Status: ${status}`}${q ? ` · matching "${q}"` : ""}` }, rows); return exportTables(f, `devengine-invoices-${mockNow().toISOString().slice(0, 10)}`, [t], { kicker: "Billing", now: mockNow() }); }} />
+        <ExportMenu onExport={f => { const all = periodRange("all", wsNow()); const t = invoiceRegister(db, { ...all, label: `${status === "all" ? "All statuses" : `Status: ${status}`}${q ? ` · matching "${q}"` : ""}` }, rows); return exportTables(f, `devengine-invoices-${wsNow().toISOString().slice(0, 10)}`, [t], { kicker: "Billing", now: wsNow() }); }} />
       </div>
       <DataView
         rows={rows}
@@ -66,24 +77,24 @@ function Invoices() {
         empty={<EmptyState icon="receipt" title="No invoices" />}
         columns={[
           { key: "n", header: "Invoice", render: i => <span className="font-semibold">{i.number}</span> },
-          { key: "s", header: "Shop", render: i => shop(i.tenantId)?.name ?? i.tenantId },
+          { key: "s", header: "Shop", render: i => <span className="flex min-w-0 items-center gap-2.5"><ShopPicture t={shop(i.tenantId)} /><span className="truncate">{shop(i.tenantId)?.name ?? i.tenantId}</span></span> },
           { key: "p", header: "Period", hideMd: true, render: i => date(i.periodStart) },
           { key: "t", header: "Total", align: "right", render: i => money(i.total) },
-          { key: "d", header: "Due", hideMd: true, render: i => <span className={i.status === "open" && new Date(i.dueAt) < mockNow() ? "font-semibold text-red-600" : ""}>{date(i.dueAt)}</span> },
+          { key: "d", header: "Due", hideMd: true, render: i => <span className={i.status === "open" && new Date(i.dueAt) < wsNow() ? "font-semibold text-red-600" : ""}>{date(i.dueAt)}</span> },
           { key: "st", header: "Status", render: i => <StatusBadge tone={INV_TONE[i.status]}>{i.status}</StatusBadge> },
         ]}
-        renderCard={i => <div className="flex items-center justify-between gap-3"><div className="min-w-0"><div className="font-semibold">{i.number}</div><div className="truncate text-[12.5px] text-neutral-500">{shop(i.tenantId)?.name} · {money(i.total)}</div></div><StatusBadge tone={INV_TONE[i.status]}>{i.status}</StatusBadge></div>}
+        renderCard={i => <div className="flex items-center gap-3"><ShopPicture t={shop(i.tenantId)} size={34} /><div className="min-w-0 flex-1"><div className="font-semibold">{i.number}</div><div className="truncate text-[12.5px] text-neutral-500">{shop(i.tenantId)?.name} · {money(i.total)}</div></div><StatusBadge tone={INV_TONE[i.status]}>{i.status}</StatusBadge></div>}
       />
       <Sheet open={!!current} onClose={() => setSel(null)} title={current?.number ?? ""} footer={current && (can("billing.manage") ? (
         <div className="flex flex-wrap gap-2">
-          {current.status === "open" && <Button variant="brand" onClick={() => { markInvoicePaid(current.id, "bank", "MANUAL"); toast(`${current.number} marked paid`); }}>Mark paid</Button>}
+          {current.status === "open" && <Button variant="brand" onClick={() => setPay(true)}>Mark paid</Button>}
           {current.status === "open" && <Button variant="secondary" onClick={() => setAct("void")}>Void</Button>}
           {current.status === "open" && <Button variant="ghost" onClick={() => setAct("uncollectible")}>Write off</Button>}
           {current.status === "paid" && <Button variant="secondary" onClick={() => setAct("refunded")}>Refund</Button>}
-          <Button variant="secondary" icon="arrowDown" onClick={() => downloadInvoicePdf(invoiceDoc(db, current), mockNow())}>PDF</Button>
+          <Button variant="secondary" icon="arrowDown" onClick={() => downloadInvoicePdf(invoiceDoc(db, current), wsNow())}>PDF</Button>
           <Button variant="ghost" onClick={() => go(`/shops/${current.tenantId}/billing`)}>Open shop</Button>
         </div>
-      ) : <div className="space-y-2"><Button variant="secondary" icon="arrowDown" onClick={() => downloadInvoicePdf(invoiceDoc(db, current), mockNow())}>Download PDF</Button><NoPermission what="change invoices" /></div>)}>
+      ) : <div className="space-y-2"><Button variant="secondary" icon="arrowDown" onClick={() => downloadInvoicePdf(invoiceDoc(db, current), wsNow())}>Download PDF</Button><NoPermission what="change invoices" /></div>)}>
         {current && (
           <div className="space-y-4">
             <div className="flex items-center justify-between"><StatusBadge tone={INV_TONE[current.status]}>{current.status}</StatusBadge><span className="text-[12.5px] text-neutral-500">{shop(current.tenantId)?.name}</span></div>
@@ -92,60 +103,69 @@ function Invoices() {
               <div className="mt-2 border-t border-neutral-100 pt-2">
                 <KV k="Subtotal" v={money(current.subtotal)} />
                 {current.discount > 0 && <KV k={`Discount${current.couponCode ? ` (${current.couponCode})` : ""}`} v={`− ${money(current.discount)}`} />}
-                <KV k={`VAT ${db.platform.settings.tax.vatPct}%`} v={money(current.vat)} />
+                <KV k={`VAT ${current.vatPct ?? db.platform.settings.tax.vatPct}%`} v={money(current.vat)} />
                 <KV k="Total" v={<b className="text-[15px]">{money(current.total)}</b>} />
               </div>
             </div>
+            {current.kind && <KV k="For" v={KIND[current.kind]} />}
+            {current.issuedAt && <KV k="Issued" v={date(current.issuedAt)} />}
             <KV k="Period" v={`${date(current.periodStart)} – ${date(current.periodEnd)}`} />
             <KV k="Due" v={date(current.dueAt)} />
             {current.paidAt && <KV k="Paid" v={date(current.paidAt, true)} />}
-            <KV k="Platform BIN" v={db.platform.settings.tax.bin} />
+            {current.closedReason && <KV k="Closed" v={`${current.closedAt ? `${date(current.closedAt)} · ` : ""}${current.closedReason === "replaced" ? "replaced by a newer invoice" : current.closedReason}`} />}
+            <KV k="Platform BIN" v={(current.issuer?.bin ?? db.platform.settings.tax.bin) || "not set"} />
+            {connected && <div className="space-y-1 border-t border-neutral-100 pt-3 text-[13px]">
+              <b>Payments</b>
+              {db.platform.payments.filter(p => p.invoiceId === current.id).map(p => <div key={p.id} className="flex justify-between gap-3"><span className="min-w-0 text-neutral-600">{METHOD[p.method]} · <code>{p.ref}</code> · {date(p.at)}{p.by && ` · ${p.by}`}</span><span className="shrink-0 whitespace-nowrap tabular-nums">{money(p.amount)}</span></div>)}
+              {!db.platform.payments.some(p => p.invoiceId === current.id) && <div className="text-neutral-500">None</div>}
+            </div>}
           </div>
         )}
       </Sheet>
-      <ReasonDialog open={!!act} onClose={() => setAct(null)} danger={act !== "void"} title={act === "void" ? "Void invoice" : act === "refunded" ? "Refund invoice" : "Write off invoice"} confirmLabel={act === "refunded" ? "Refund" : "Confirm"} onConfirm={r => { if (current && act) { setInvoiceStatus(current.id, act, r); toast(`${current.number}: ${act}`); } }} />
+      <InvoiceActDialog invoice={current} act={act} onClose={() => setAct(null)} />
+      {pay && current && shop(current.tenantId) && <PaymentDialog tenant={shop(current.tenantId)!} invoice={current} onClose={() => setPay(false)} />}
     </div>
   );
 }
 
 function Payments() {
-  const db = useMockDb(d => d);
+  const db = useWsDb(d => d);
   const { money, date } = useLocale();
   const [status, setStatus] = useState("all");
   const rows = db.platform.payments.filter(p => status === "all" || p.status === status).sort((a, b) => b.at.localeCompare(a.at));
-  const shop = (id: string) => db.tenants.find(t => t.id === id)?.name ?? id;
+  const of = (id: string) => db.tenants.find(t => t.id === id), shop = (id: string) => of(id)?.name ?? id;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <FilterSelect label="Status" value={status} onChange={setStatus} options={[{ value: "all", label: "All payments" }, { value: "succeeded", label: "Succeeded" }, { value: "failed", label: "Failed" }, { value: "refunded", label: "Refunded" }]} />
-        <ExportMenu onExport={f => exportTables(f, `devengine-payments-${mockNow().toISOString().slice(0, 10)}`, [paymentsReport(db, { ...periodRange("all", mockNow()), label: status === "all" ? "All payments" : `Status: ${status}` }, rows)], { kicker: "Billing", now: mockNow() })} />
+        <FilterSelect label="Status" value={status} onChange={setStatus} options={[{ value: "all", label: "All payments" }, { value: "succeeded", label: "Succeeded" }, ...(connected ? [] : [{ value: "failed", label: "Failed" }]), { value: "refunded", label: "Refunded" }]} />
+        <ExportMenu onExport={f => exportTables(f, `devengine-payments-${wsNow().toISOString().slice(0, 10)}`, [paymentsReport(db, { ...periodRange("all", wsNow()), label: status === "all" ? "All payments" : `Status: ${status}` }, rows)], { kicker: "Billing", now: wsNow() })} />
       </div>
       <DataView
         rows={rows}
         rowKey={p => p.id}
         columns={[
           { key: "at", header: "Date", render: p => date(p.at, true) },
-          { key: "s", header: "Shop", render: p => shop(p.tenantId) },
-          { key: "m", header: "Method", render: p => <span className="capitalize">{p.method}</span> },
+          { key: "s", header: "Shop", render: p => <span className="flex min-w-0 items-center gap-2.5"><ShopPicture t={of(p.tenantId)} /><span className="truncate">{shop(p.tenantId)}</span></span> },
+          { key: "m", header: "Method", render: p => METHOD[p.method] },
           { key: "r", header: "Reference", hideMd: true, render: p => <code className="text-[12px]">{p.ref}</code> },
           { key: "a", header: "Amount", align: "right", render: p => money(p.amount) },
           { key: "st", header: "Status", render: p => <StatusBadge tone={p.status === "succeeded" ? "success" : p.status === "failed" ? "danger" : "neutral"}>{p.status}</StatusBadge> },
         ]}
-        renderCard={p => <div className="flex items-center justify-between gap-3"><div className="min-w-0"><div className="truncate font-semibold">{shop(p.tenantId)}</div><div className="text-[12.5px] capitalize text-neutral-500">{p.method} · {date(p.at)}</div></div><div className="text-right"><div className="font-semibold">{money(p.amount)}</div><StatusBadge tone={p.status === "succeeded" ? "success" : p.status === "failed" ? "danger" : "neutral"}>{p.status}</StatusBadge></div></div>}
+        renderCard={p => <div className="flex items-center gap-3"><ShopPicture t={of(p.tenantId)} size={34} /><div className="min-w-0 flex-1"><div className="truncate font-semibold">{shop(p.tenantId)}</div><div className="text-[12.5px] text-neutral-500">{METHOD[p.method]} · {date(p.at)}</div></div><div className="text-right"><div className="font-semibold">{money(p.amount)}</div><StatusBadge tone={p.status === "succeeded" ? "success" : p.status === "failed" ? "danger" : "neutral"}>{p.status}</StatusBadge></div></div>}
       />
     </div>
   );
 }
 
 function Coupons() {
-  const coupons = useMockDb(d => d.platform.coupons);
-  const plans = useMockDb(d => d.plans);
+  const coupons = useWsDb(d => d.platform.coupons);
+  const plans = useWsDb(d => d.plans);
   const { money, date } = useLocale();
   const can = useCan();
   const toast = useToast();
   const [edit, setEdit] = useState<Coupon | null>(null);
-  const [testPlan, setTestPlan] = useState("plan_growth");
-  const now = mockNow();
+  const [testPlan, setTestPlan] = useState(plans.find(p => p.id === "plan_growth")?.id ?? plans[0]?.id ?? "");
+  const now = wsNow();
   const blank = (): Coupon => ({ id: `cp_${Date.now().toString(36)}`, code: "", kind: "percent", value: 10, planIds: [], cycles: 1, maxRedemptions: 100, redeemed: 0, startsAt: now.toISOString(), endsAt: null, active: true });
   const ok = !!edit && /^[A-Z0-9]{4,20}$/.test(edit.code) && edit.value > 0 && (edit.kind === "fixed" || edit.value <= 100) && !coupons.some(c => c.code === edit.code && c.id !== edit.id);
   return (
@@ -168,7 +188,7 @@ function Coupons() {
               <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-neutral-100"><div className="h-full rounded-full bg-black" style={{ width: `${Math.min(100, (c.redeemed / c.maxRedemptions) * 100)}%` }} /></div>
               <div className="mt-1 flex justify-between text-[12px] text-neutral-500"><span>{c.redeemed}/{c.maxRedemptions} used</span><span>{c.endsAt ? `ends ${date(c.endsAt)}` : "no end date"}</span></div>
               {problem && <div className="mt-2 text-[12px] text-amber-700">{problem} (for {plans.find(p => p.id === testPlan)?.nameEn})</div>}
-              {can("billing.manage") && <div className="mt-3 flex gap-2"><Button size="sm" variant="secondary" onClick={() => setEdit(c)}>Edit</Button><Button size="sm" variant="ghost" onClick={() => { saveCoupon({ ...c, active: !c.active }); toast(c.active ? "Coupon turned off" : "Coupon turned on"); }}>{c.active ? "Turn off" : "Turn on"}</Button></div>}
+              {can("billing.manage") && <div className="mt-3 flex gap-2"><Button size="sm" variant="secondary" onClick={() => setEdit(c)}>Edit</Button><Button size="sm" variant="ghost" onClick={() => { W.saveCoupon({ ...c, active: !c.active }).then(() => toast(c.active ? "Coupon turned off" : "Coupon turned on"), e => toast(errorText(e), "error")); }}>{c.active ? "Turn off" : "Turn on"}</Button></div>}
             </article>
           );
         })}
@@ -176,7 +196,7 @@ function Coupons() {
       <Card title="Check a coupon" subtitle="Which coupons work for a plan right now">
         <div className="max-w-xs"><Select label="Plan" value={testPlan} onChange={setTestPlan} options={plans.map(p => ({ value: p.id, label: p.nameEn }))} /></div>
       </Card>
-      <Sheet open={!!edit} onClose={() => setEdit(null)} title={edit?.code || "New coupon"} footer={<Button block disabled={!ok} onClick={() => { if (edit) { saveCoupon(edit); toast(`Coupon ${edit.code} saved`); setEdit(null); } }}>Save coupon</Button>}>
+      <Sheet open={!!edit} onClose={() => setEdit(null)} title={edit?.code || "New coupon"} footer={<Button block disabled={!ok} onClick={() => { if (edit) W.saveCoupon(edit).then(() => { toast(`Coupon ${edit.code} saved`); setEdit(null); }, e => toast(errorText(e), "error")); }}>Save coupon</Button>}>
         {edit && (
           <div className="space-y-4">
             <TextInput label="Code" value={edit.code} onChange={e => setEdit({ ...edit, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "") })} hint="4–20 letters or numbers" error={coupons.some(c => c.code === edit.code && c.id !== edit.id) ? "Code already exists" : undefined} />
@@ -201,8 +221,8 @@ function Coupons() {
 }
 
 function Dunning() {
-  const saved = useMockDb(d => d.platform.settings.dunning);
-  const life = useMockDb(d => d.platform.settings.lifecycle);
+  const saved = useWsDb(d => d.platform.settings.dunning);
+  const life = useWsDb(d => d.platform.settings.lifecycle);
   const can = useCan();
   const toast = useToast();
   const [d, setD] = useState(saved);
@@ -213,21 +233,23 @@ function Dunning() {
   const dirty = rem !== saved.reminderDays.join(", ") || ret !== saved.retryDays.join(", ") || d.autoCharge !== saved.autoCharge;
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <Card title="Dunning schedule" subtitle="Reminders before the due date, retries after a failed payment">
+      <Card title="Dunning schedule" subtitle="Reminders before and after the due date, by SMS, email and in the app">
         <div className="space-y-4">
           <TextInput label="Reminder SMS (days before due)" value={rem} onChange={e => setRem(e.target.value)} hint="e.g. 7, 3, 1" />
-          <TextInput label="Payment retries (days after failure)" value={ret} onChange={e => setRet(e.target.value)} hint="e.g. 1, 3, 5" />
-          <Toggle checked={d.autoCharge} onChange={v => setD({ ...d, autoCharge: v })} label="Auto-charge saved bKash agreement" description="Needs a bKash merchant agreement (open question). Off = pay-link only." />
-          {can("billing.manage") ? <Button disabled={!dirty} onClick={() => { const next = { reminderDays: parse(rem), retryDays: parse(ret).reverse(), autoCharge: d.autoCharge }; saveDunning(next); setRem(next.reminderDays.join(", ")); setRet(next.retryDays.join(", ")); toast("Dunning schedule saved"); }}>Save schedule</Button> : <NoPermission what="change dunning" />}
+          <TextInput label={connected ? "Reminders after the due date (days)" : "Payment retries (days after failure)"} value={ret} onChange={e => setRet(e.target.value)} hint="e.g. 1, 3, 5" />
+          {!connected && <Toggle checked={!!d.autoCharge} onChange={v => setD({ ...d, autoCharge: v })} label="Auto-charge saved bKash agreement" description="Needs a bKash merchant agreement (open question). Off = pay-link only." />}
+          {can("billing.manage") ? <Button disabled={!dirty || !parse(rem).length} onClick={() => { const next = { reminderDays: parse(rem), retryDays: parse(ret).reverse(), autoCharge: d.autoCharge }; W.saveDunning(next).then(() => { setRem(next.reminderDays.join(", ")); setRet(next.retryDays.join(", ")); toast("Dunning schedule saved"); }, e => toast(errorText(e), "error")); }}>Save schedule</Button> : <NoPermission what="change dunning" />}
         </div>
       </Card>
       <Card title="What the shop sees">
         <ol className="space-y-3 text-[13px]">
           {parse(rem).map(n => <li key={`r${n}`} className="flex gap-3"><span className="w-16 shrink-0 font-semibold text-neutral-500">−{n} days</span>Reminder SMS with pay link</li>)}
-          <li className="flex gap-3"><span className="w-16 shrink-0 font-semibold">Due</span>Invoice due · auto-charge {d.autoCharge ? "attempted" : "off"}</li>
-          {parse(ret).reverse().map(n => <li key={`t${n}`} className="flex gap-3"><span className="w-16 shrink-0 font-semibold text-neutral-500">+{n} days</span>Retry and SMS · status past due</li>)}
+          <li className="flex gap-3"><span className="w-16 shrink-0 font-semibold">Due</span>{connected ? "Invoice due · paid from credit if the shop turned auto-renew on, else past due" : `Invoice due · auto-charge ${d.autoCharge ? "attempted" : "off"}`}</li>
+          {parse(ret).reverse().map(n => <li key={`t${n}`} className="flex gap-3"><span className="w-16 shrink-0 font-semibold text-neutral-500">+{n} days</span>{connected ? "Reminder · everything still works" : "Retry and SMS · status past due"}</li>)}
           <li className="flex gap-3"><span className="w-16 shrink-0 font-semibold text-amber-700">+{life.graceDays} days</span>Restricted (read-only)</li>
           <li className="flex gap-3"><span className="w-16 shrink-0 font-semibold text-red-600">+{life.graceDays + life.restrictionDays} days</span>Suspended · storefront closed</li>
+          {connected && <li className="flex gap-3"><span className="w-16 shrink-0 font-semibold text-red-600">+{life.graceDays + life.restrictionDays + life.retentionDays} days</span>Closed</li>}
+          {connected && <li className="text-[12.5px] text-neutral-500">A trial that isn't paid becomes read-only on its last day, without past due. Messages and locks happen between 10 am and 8 pm. Texts: Settings → Templates.</li>}
         </ol>
       </Card>
     </div>
@@ -235,20 +257,20 @@ function Dunning() {
 }
 
 function Revenue() {
-  const db = useMockDb(d => d);
+  const db = useWsDb(d => d);
   const { money } = useLocale();
   const { go } = useWs();
-  const now = mockNow();
+  const now = wsNow();
   const months = Array.from({ length: 6 }, (_, i) => new Date(now.getFullYear(), now.getMonth() - 5 + i, 1));
   const collected = months.map(m => {
     const next = new Date(m.getFullYear(), m.getMonth() + 1, 1);
-    const v = db.platform.payments.filter(p => p.status !== "failed" && new Date(p.at) >= m && new Date(p.at) < next).reduce((s, p) => s + p.amount, 0);
+    const v = db.platform.payments.filter(p => (cashIn(p) || cashBack(p)) && new Date(p.at) >= m && new Date(p.at) < next).reduce((s, p) => s + p.amount, 0);
     return { label: m.toLocaleString("en-GB", { month: "short" }), value: v };
   });
   const mrr = db.tenants.reduce((s, t) => s + tenantMrr(t, db), 0);
   const outstanding = db.platform.invoices.filter(i => i.status === "open").reduce((s, i) => s + i.total, 0);
   const vat = db.platform.invoices.filter(i => i.status === "paid").reduce((s, i) => s + i.vat, 0);
-  const byMethod = Object.entries(db.platform.payments.filter(p => p.status === "succeeded").reduce<Record<string, number>>((a, p) => ({ ...a, [p.method]: (a[p.method] ?? 0) + p.amount }), {})).map(([k, v]) => ({ label: k, value: v })).sort((a, b) => b.value - a.value);
+  const byMethod = Object.entries(db.platform.payments.filter(cashIn).reduce<Record<string, number>>((a, p) => ({ ...a, [p.method]: (a[p.method] ?? 0) + p.amount }), {})).map(([k, v]) => ({ label: METHOD[k as keyof typeof METHOD], value: v })).sort((a, b) => b.value - a.value);
   const addonRev = db.addons.map(a => ({ label: a.nameEn, value: db.tenants.filter(t => ["active", "past_due"].includes(t.status)).reduce((s, t) => s + (t.addons.find(x => x.addonId === a.id)?.qty ?? 0) * (a.billing === "once" ? 0 : a.price), 0) })).filter(r => r.value > 0);
   return (
     <div className="space-y-4">
@@ -272,11 +294,11 @@ function Revenue() {
 }
 
 function Reports() {
-  const db = useMockDb(d => d);
+  const db = useWsDb(d => d);
   const { money } = useLocale();
   const toast = useToast();
   const [period, setPeriod] = useState<PeriodKey>("last_month");
-  const now = mockNow();
+  const now = wsNow();
   const p = periodRange(period, now);
   const stamp = now.toISOString().slice(0, 10);
   // snapshot reports (aging, MRR) are "as of today", so their filename carries no period

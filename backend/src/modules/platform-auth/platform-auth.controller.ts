@@ -6,7 +6,6 @@ import { PLATFORM_REFRESH_COOKIE, clearRefreshCookie, readCookie, setRefreshCook
 import { PlatformOnly, Public } from "../../common/auth/public.decorator.js";
 import { ZodPipe } from "../../common/validation/zod.pipe.js";
 import { ENV, cookieSecure, type Env } from "../../config/env.js";
-import { PLATFORM_REFRESH_TTL_MS } from "../auth/sessions.js";
 import { PlatformAuthService, type PlatformSignedIn } from "./platform-auth.service.js";
 
 const COOKIE_PATH = "/api/v1/platform/auth";
@@ -75,7 +74,7 @@ export class PlatformAuthController {
   }
 
   private issue(res: Response, signed: PlatformSignedIn) {
-    setRefreshCookie(res, PLATFORM_REFRESH_COOKIE, COOKIE_PATH, signed.session.token, PLATFORM_REFRESH_TTL_MS, cookieSecure(this.env));
+    setRefreshCookie(res, PLATFORM_REFRESH_COOKIE, COOKIE_PATH, signed.session.token, signed.session.expiresAt.getTime() - Date.now(), cookieSecure(this.env));
     return signed.body;
   }
 }

@@ -23,6 +23,7 @@ export default defineConfig(({ mode }) => {
       react(),
       tailwindcss(),
       figmaSiteConfiguration(siteConfiguration),
+      buildFiles(),
       figmaErrorOverlayReplay(),
       figmaReactRefreshBoundaryFallback(),
       figmaMakeKitPlugin({ storiesGlob: '/src/**/*.stories.{ts,tsx,js,jsx}' }),
@@ -80,6 +81,17 @@ type FigmaSiteConfiguration = {
 }
 
 /** Applies /.figma/make/site.json to the generated document shell. */
+/** Lists the files of this build, so a till's browser knows which kept ones are out of date (src/api/offlineApp.ts). */
+function buildFiles(): Plugin {
+  return {
+    name: 'devengine-build-files',
+    apply: 'build',
+    generateBundle(_, bundle) {
+      this.emitFile({ type: 'asset', fileName: 'build-files.json', source: JSON.stringify(Object.keys(bundle).filter((f) => f.startsWith('assets/'))) })
+    },
+  }
+}
+
 function figmaSiteConfiguration(config: FigmaSiteConfiguration): Plugin {
   function sanitizeHtmlValue(value: string | undefined): string {
     return value?.replace(/[^a-zA-Z0-9_-]/g, '') || ''

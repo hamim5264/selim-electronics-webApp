@@ -4,13 +4,13 @@ import { audit, fail, nextNo, sum, uid, type Ctx } from "./base";
 import { COURIERS, maskKey, testCourierKey } from "./couriers";
 import { addExpenseTx } from "./money";
 import { normalizePhone } from "./smartPaste";
-import { toAsciiDigits } from "../../i18n/format";
+import { codState, matchStatement, statementDifference, statementFees, zoneProblem, type CodState, type ParsedPayout } from "@devengine/core/delivery";
 import type { CourierKey, CourierPayout, DeliveryZone, Dispute, DisputeStatus, Order, OrderSettings, PayoutLine, ShopDb } from "./types";
 
+export { parsePayoutCsv, type CodState, type ParsedPayout } from "@devengine/core/delivery";
 const iso = (d: Date) => d.toISOString();
 
 // ── COD reconciliation ───────────────────────────────────────────────────────────
-export type CodState = "in_transit" | "awaiting" | "paid" | "returned";
 export type CodRow = { order: Order; state: CodState; expected: number; paid: number | null; ageDays: number; payoutId: string | null };
 /** One row per shipped COD order: what the courier owes us and whether a payout has covered it. */
 export function codRows(db: Pick<ShopDb, "orders" | "payouts">, now: Date): CodRow[] {
@@ -21,7 +21,7 @@ export function codRows(db: Pick<ShopDb, "orders" | "payouts">, now: Date): CodR
     .map(o => {
       const sh = o.shipment!;
       const p = paid.get(o.id);
-      const state: CodState = o.status === "returned" ? "returned" : p ? "paid" : o.status === "delivered" ? "awaiting" : "in_transit";
+      const state = codState(o.status, !!p);
       const deliveredAt = sh.events.find(e => e.status === "delivered")?.at;
       return { order: o, state, expected: o.status === "returned" ? 0 : sh.codAmount, paid: p?.amount ?? null, payoutId: p?.payoutId ?? null, ageDays: deliveredAt ? Math.floor((now.getTime() - new Date(deliveredAt).getTime()) / 86400000) : 0 };
     });
@@ -36,45 +36,13 @@ export function codTotals(rows: CodRow[]) {
   };
 }
 
-// ── payout CSV ───────────────────────────────────────────────────────────────────
-export type ParsedPayout = { lines: Omit<PayoutLine, "status" | "orderId" | "expected">[]; errors: string[] };
-const HEADERS: Record<keyof ParsedPayout["lines"][number], string[]> = {
-  consignmentId: ["consignment", "consignment_id", "consignmentid", "cid", "tracking", "tracking_code", "parcel", "invoice"],
-  collected: ["collected", "collected_amount", "cod", "cod_amount", "amount_collected", "cash_collection"],
-  deliveryFee: ["delivery_fee", "delivery_charge", "charge", "shipping"],
-  codFee: ["cod_fee", "cod_charge"],
-  returnFee: ["return_fee", "return_charge"],
-};
-const takaToPaisa = (s: string) => {
-  const n = Number(toAsciiDigits(s).replace(/[৳,\s]|tk/gi, ""));
-  return Number.isFinite(n) ? Math.round(n * 100) : NaN;
-};
-/** Parse a courier's payout statement (CSV). Amounts are in taka; column names follow the common exports. */
-export function parsePayoutCsv(text: string): ParsedPayout {
-  const rows = text.trim().split(/\r?\n/).filter(r => r.trim()).map(r => r.split(/,|\t|;/).map(c => c.trim().replace(/^"|"$/g, "")));
-  if (rows.length < 2) return { lines: [], errors: ["The file needs a header row and at least one parcel"] };
-  const head = rows[0].map(h => h.toLowerCase().replace(/[\s-]+/g, "_"));
-  const col = Object.fromEntries(Object.entries(HEADERS).map(([k, names]) => [k, head.findIndex(h => names.includes(h))])) as Record<keyof typeof HEADERS, number>;
-  if (col.consignmentId < 0 || col.collected < 0) return { lines: [], errors: ["Couldn't find the consignment and collected-amount columns"] };
-  const lines: ParsedPayout["lines"] = [];
-  const errors: string[] = [];
-  rows.slice(1).forEach((r, i) => {
-    const get = (k: keyof typeof HEADERS) => (col[k] >= 0 ? takaToPaisa(r[col[k]] ?? "0") : 0);
-    const line = { consignmentId: r[col.consignmentId] ?? "", collected: get("collected"), deliveryFee: get("deliveryFee"), codFee: get("codFee"), returnFee: get("returnFee") };
-    if (!line.consignmentId || Object.values(line).some(v => typeof v === "number" && Number.isNaN(v))) errors.push(`Row ${i + 2}: couldn't read it`);
-    else lines.push(line);
-  });
-  return { lines, errors };
-}
-
+// ── payout CSV (the parser and the match rule are in packages/core) ──────────────
 /** Match each line to its shipment: a line is matched when the collected amount equals the COD we expected. */
 export function matchPayout(db: Pick<ShopDb, "orders" | "payouts">, courier: CourierKey, lines: ParsedPayout["lines"]): PayoutLine[] {
   const done = new Set(db.payouts.flatMap(p => p.lines.map(l => l.consignmentId)));
-  return lines.map(l => {
-    const o = db.orders.find(x => x.shipment?.courier === courier && x.shipment.consignmentId === l.consignmentId);
-    if (!o || done.has(l.consignmentId)) return { ...l, orderId: o?.id ?? null, expected: null, status: "unknown" as const };
-    const expected = o.status === "returned" ? 0 : o.shipment!.codAmount;
-    return { ...l, orderId: o.id, expected, status: l.collected === expected ? "matched" as const : "mismatch" as const };
+  return matchStatement(lines, cid => {
+    const o = db.orders.find(x => x.shipment?.courier === courier && x.shipment.consignmentId === cid);
+    return o && { orderId: o.id, returned: o.status === "returned", codAmount: o.shipment!.codAmount, paid: done.has(cid) };
   });
 }
 
@@ -84,12 +52,11 @@ export function importPayoutTx(db: ShopDb, input: PayoutInput, ctx: Ctx): { db: 
   if (!input.ref.trim()) fail("invalid", "Enter the payout reference");
   if (db.payouts.some(p => p.courier === input.courier && p.ref.trim().toLowerCase() === input.ref.trim().toLowerCase())) fail("duplicate", "That payout was already imported");
   const lines = matchPayout(db, input.courier, input.lines);
-  const fees = sum(lines, l => l.deliveryFee + l.codFee + l.returnFee);
-  const due = sum(lines, l => l.collected) - fees;
+  const fees = statementFees(lines);
   let d: ShopDb = { ...db, seq: { ...db.seq }, orders: [...db.orders] };
   const payout: CourierPayout = {
     id: uid("po"), number: nextNo(d, input.branchId, "payout", ctx.now, "PAY", 4), courier: input.courier, ref: input.ref.trim(), amount: Math.round(input.amount),
-    receivedAt: iso(ctx.now), lines, difference: Math.round(input.amount) - due, expenseId: null, by: ctx.by,
+    receivedAt: iso(ctx.now), lines, difference: statementDifference(input.amount, lines), expenseId: null, by: ctx.by,
   };
   if (fees > 0) {
     const r = addExpenseTx(d, { branchId: input.branchId, categoryId: "ec_transport", amount: fees, method: input.method ?? "bank", vendor: COURIERS.find(c => c.key === input.courier)?.name, note: `Courier fees, payout ${payout.ref}` }, ctx);
@@ -159,8 +126,8 @@ export function setDefaultCourierTx(db: ShopDb, courier: CourierKey, ctx: Ctx): 
 
 // ── zones ────────────────────────────────────────────────────────────────────────
 export function saveZoneTx(db: ShopDb, z: Omit<DeliveryZone, "id"> & { id?: string }, ctx: Ctx): ShopDb {
-  if (!z.name.trim()) fail("invalid", "Name the zone");
-  if (z.baseCharge < 0 || z.perExtraKg < 0 || z.baseKg <= 0 || z.codFeePct < 0 || z.codFeePct > 10) fail("invalid", "Check the charges");
+  const wrong = zoneProblem(z);
+  if (wrong) fail("invalid", wrong);
   const taken = new Set(db.zones.filter(x => x.id !== z.id).flatMap(x => x.districts));
   const clash = z.districts.find(x => taken.has(x));
   if (clash) fail("duplicate", `${clash} is already in another zone`);

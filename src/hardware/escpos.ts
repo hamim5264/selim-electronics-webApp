@@ -44,21 +44,3 @@ export class EscPos {
 export const dotsFor = (paper: 58 | 80) => (paper === 58 ? 384 : 576);
 /** Characters per line in font A text mode. */
 export const colsFor = (paper: 58 | 80) => (paper === 58 ? 32 : 48);
-
-/** Left text and right text on one line, padded to the paper width. */
-export function twoCol(left: string, right: string, cols: number) {
-  const l = left.slice(0, Math.max(0, cols - right.length - 1));
-  return l + " ".repeat(Math.max(1, cols - l.length - right.length)) + right;
-}
-
-/** The test page every printer profile can print. */
-export function testPage(o: { shop: string; paper: 58 | 80; autoCut: boolean; drawerKick: boolean; at: Date }) {
-  const cols = colsFor(o.paper);
-  const p = new EscPos().init().align("center").bold(true).size(2, 2).line(o.shop.slice(0, cols / 2)).size(1, 1).bold(false)
-    .line("Printer test").line(o.at.toISOString().slice(0, 16).replace("T", " ")).align("left").line("-".repeat(cols))
-    .line(twoCol("Paper", `${o.paper} mm`, cols)).line(twoCol("Characters per line", String(cols), cols)).line(twoCol("Dots per line", String(dotsFor(o.paper)), cols))
-    .line("-".repeat(cols)).align("center").line("If you can read this, it works.").feed(3);
-  if (o.autoCut) p.cut();
-  if (o.drawerKick) p.drawer();
-  return p.bytes();
-}

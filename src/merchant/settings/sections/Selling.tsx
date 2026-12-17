@@ -3,17 +3,15 @@ import { useMemo, useState } from "react";
 import { saveReceiptTx, saveSettingsTx } from "../../../data/shop/config";
 import { uid } from "../../../data/shop/base";
 import { parseScaleBarcode } from "../../../data/shop/posMath";
+import { shopConnected } from "../../../data/shop/connected";
 import { useShop } from "../../../data/shop/store";
+import { useServerSales } from "../../../data/shop/useSales";
 import type { PrinterConnection, PrinterProfile, Sale, ShopSettings } from "../../../data/shop/types";
 import { useEntitlement } from "../../../entitlements";
 import { capabilities, capabilityNote } from "../../../hardware/capabilities";
-import { EscPos, dotsFor, testPage } from "../../../hardware/escpos";
-import { sendBytes } from "../../../hardware/printing";
-import { textToBitmap } from "../../../hardware/raster";
-import { internalBarcode, tsplLabel, zplLabel } from "../../../hardware/tspl";
+import { internalBarcode } from "../../../hardware/tspl";
 import { useLocale } from "../../../i18n";
 import { toAsciiDigits } from "../../../i18n/format";
-import { mockNow } from "../../../data/mock/store";
 import Button, { IconButton } from "../../../ui/Button";
 import Icon from "../../../ui/Icon";
 import { StatusBadge } from "../../../ui/Display";
@@ -21,11 +19,12 @@ import { Select, StickySaveBar, TextInput, Toggle } from "../../../ui/Form";
 import { Dialog } from "../../../ui/Sheet";
 import { useConfirm } from "../../../ui/Confirm";
 import { useToast } from "../../../ui/Toast";
-import { Card, PlanNote, Textarea, printNode } from "../../kit";
+import { Card, PlanNote, Textarea, printNode, useMerchantNav } from "../../kit";
 import { ReceiptView } from "../../sales/Receipt";
 import { useSectionForm } from "..";
 
 // ── receipts ─────────────────────────────────────────────────────────────────────
+const LATEST = { status: "completed", limit: 1 };
 type RForm = { receipt: ShopSettings["receipt"]; extra: ShopSettings["receiptX"] };
 export function ReceiptsSection() {
   const { tr } = useLocale();
@@ -36,11 +35,13 @@ export function ReceiptsSection() {
   const R = v.receipt, X = v.extra;
   const setR = (p: Partial<RForm["receipt"]>) => setV({ ...v, receipt: { ...R, ...p } });
   const setX = (p: Partial<RForm["extra"]>) => setV({ ...v, extra: { ...X, ...p } });
-  const sample = useMemo<Sale | undefined>(() => { const s = db.sales.find(x => x.status === "completed"); return s ? { ...s, receiptVersion: undefined } : undefined; }, [db.sales]);
+  const latest = useServerSales(shopConnected ? LATEST : null).rows[0];
+  const sample = useMemo<Sale | undefined>(() => { const s = latest ?? db.sales.find(x => x.status === "completed"); return s ? { ...s, receiptVersion: undefined } : undefined; }, [latest, db.sales]);
   const previewSettings: ShopSettings = { ...db.settings, receipt: { ...R, width: X.paper === "a4" ? 80 : X.paper }, receiptX: X, receiptVersions: [] };
   const branchName = tenant.branches.find(b => b.id === sample?.branchId)?.nameEn ?? "";
   const tooLong = R.footer.length > 300 || X.footerBn.length > 300;
-  const save = () => { if (tooLong) return; f.save((d, x, base, c) => saveReceiptTx(d, x.receipt, x.extra, base, c), tr("Saved. New sales use this template; past receipts keep theirs.", "সেভ হয়েছে। নতুন বিক্রিতে এই টেমপ্লেট; আগের রসিদ আগের মতোই থাকবে।")); };
+  const save = () => { if (tooLong) return; void f.save((d, x, base, c) => saveReceiptTx(d, x.receipt, x.extra, base, c), tr("Saved. New sales use this template; past receipts keep theirs.", "সেভ হয়েছে। নতুন বিক্রিতে এই টেমপ্লেট; আগের রসিদ আগের মতোই থাকবে।"),
+    x => { const { version: _, ...receiptX } = x.extra; return { receipt: { ...x.receipt, width: receiptX.paper === "a4" ? x.receipt.width : receiptX.paper }, receiptX }; }); };
   return (
     <fieldset disabled={!f.writable} className="grid gap-4 xl:grid-cols-[1fr_auto]">
       <div className="min-w-0 space-y-4">
@@ -57,7 +58,7 @@ export function ReceiptsSection() {
             <Toggle checked={R.showVatBreakdown} onChange={x => setR({ showVatBreakdown: x })} label={tr("VAT breakdown", "ভ্যাটের হিসাব")} />
             <Toggle checked={X.showBin} onChange={x => setX({ showBin: x })} label={tr("BIN", "BIN")} />
             <Toggle checked={X.mushak63} onChange={x => setX({ mushak63: x })} label={tr("Mushak-6.3 layout", "মূসক-৬.৩ লেআউট")} description={tr("For VAT-registered shops", "ভ্যাট নিবন্ধিত দোকানের জন্য")} />
-            <Toggle checked={X.qr} onChange={x => setX({ qr: x })} label={tr("Link to the online invoice", "অনলাইন চালানের লিংক")} />
+            {!shopConnected && <Toggle checked={X.qr} onChange={x => setX({ qr: x })} label={tr("Link to the online invoice", "অনলাইন চালানের লিংক")} />}
           </div>
         </Card>
         <Card title={tr("Text", "লেখা")}>
@@ -83,7 +84,7 @@ export function ReceiptsSection() {
             : <p className="p-6 text-center text-[13px] text-neutral-500">{tr("Make a sale to see a preview.", "প্রিভিউ দেখতে একটি বিক্রি করুন।")}</p>}
         </div>
       </div>
-      <StickySaveBar dirty={f.dirty} onSave={save} onDiscard={f.discard} />
+      <StickySaveBar dirty={f.dirty} saving={f.saving} onSave={save} onDiscard={f.discard} />
     </fieldset>
   );
 }
@@ -102,7 +103,7 @@ export function PrintersSection() {
   const f = useSectionForm<PrinterProfile[]>("printers", s => s.printers);
   const caps = useMemo(() => capabilities(), []);
   const [edit, setEdit] = useState<PrinterProfile | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const { go } = useMerchantNav();
   const directOk = caps.usb || caps.serial || caps.bluetooth;
   const saveProfile = () => {
     if (!edit) return;
@@ -111,44 +112,23 @@ export function PrintersSection() {
     const list = f.value.some(p => p.id === edit.id) ? f.value.map(p => (p.id === edit.id ? edit : p)) : [...f.value, edit];
     f.setValue(list); setEdit(null);
   };
-  const testPrint = async (p: PrinterProfile) => {
-    setBusy(p.id);
-    try {
-      if (p.connection === "dialog") {
-        printNode(
-          <div className="bg-white p-3 font-mono text-black" style={{ width: `${p.paper}mm`, fontSize: p.paper === 58 ? "10px" : "12px" }}>
-            <div className="text-center font-bold">{db.settings.nameEn}</div><div className="text-center">{db.settings.nameBn}</div>
-            <div className="my-1 border-t border-dashed border-black" />
-            <div>Printer: {p.name}</div><div>Paper: {p.paper} mm</div><div>Bangla: বাংলা লেখা ঠিক আছে</div>
-            <div className="my-1 border-t border-dashed border-black" /><div className="text-center">If you can read this, it works.</div>
-          </div>, `${p.paper}mm auto`);
-      } else {
-        const note = capabilityNote(caps, p.connection);
-        if (note) throw new Error(note);
-        const head = new EscPos().init();
-        // Bangla has no printer font: it goes as a raster image (GS v 0)
-        if (p.bangla === "raster") head.raster(textToBitmap([{ text: db.settings.nameBn || db.settings.nameEn, bold: true, size: 30, align: "center" }, { text: "বাংলা লেখা ঠিক আছে", align: "center" }], dotsFor(p.paper)));
-        const body = testPage({ shop: db.settings.nameEn, paper: p.paper, autoCut: p.autoCut, drawerKick: p.drawerKick, at: mockNow() });
-        const bytes = new Uint8Array([...head.bytes(), ...body]);
-        for (let i = 0; i < p.copies; i++) await sendBytes(p.connection as "usb" | "serial" | "bluetooth", bytes);
-        toast(tr("Test page sent", "টেস্ট পেজ পাঠানো হয়েছে"));
-      }
-    } catch (e) {
-      toast(e instanceof Error && e.name === "NotFoundError" ? tr("No printer chosen", "কোনো প্রিন্টার বাছা হয়নি") : e instanceof Error ? e.message : tr("Couldn't reach the printer", "প্রিন্টারে পৌঁছানো যায়নি"), "error");
-    } finally { setBusy(null); }
-  };
   const remove = async (p: PrinterProfile) => {
     if (!(await confirm({ title: tr(`Remove ${p.name}?`, `${p.name} সরাবেন?`), body: tr("Registers linked to it fall back to the print dialog.", "এর সাথে যুক্ত কাউন্টার প্রিন্ট ডায়ালগ ব্যবহার করবে।"), confirmLabel: tr("Remove", "সরান"), tone: "danger" }))) return;
     f.setValue(f.value.filter(x => x.id !== p.id));
   };
   return (
     <fieldset disabled={!f.writable} className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-black px-5 py-4 text-white">
+        <Icon name="printer" size={20} className="shrink-0 text-brand" />
+        <span className="min-w-0 flex-1 basis-60 text-[13.5px]">{tr("Connect and test the printer, cash drawer and scanner of the computer or handheld you are using now.", "এখন যে কম্পিউটার বা মেশিন ব্যবহার করছেন, তার প্রিন্টার, ড্রয়ার ও স্ক্যানার যুক্ত ও পরীক্ষা করুন।")}</span>
+        <button type="button" onClick={() => go("devices")} className="h-10 rounded-xl bg-brand px-4 text-[13.5px] font-semibold text-black">{tr("Open POS devices", "POS ডিভাইস খুলুন")}</button>
+      </div>
       {!directOk && (
         <div role="status" className="flex items-start gap-3 rounded-2xl border border-neutral-300 bg-neutral-50 px-4 py-3 text-[13px] text-neutral-800">
           <Icon2 /> <span>{tr("Direct printing needs Chrome or Edge on a computer or Android. This browser can still print through the print dialog.", "সরাসরি প্রিন্টের জন্য কম্পিউটার বা অ্যান্ড্রয়েডে Chrome বা Edge লাগবে। এই ব্রাউজারে প্রিন্ট ডায়ালগ দিয়ে প্রিন্ট করা যাবে।")}</span>
         </div>
       )}
-      <Card title={tr("Printer profiles", "প্রিন্টার প্রোফাইল")} subtitle={tr("One per register or device.", "প্রতি কাউন্টার বা ডিভাইসে একটি।")} pad={false}
+      <Card title={tr("Printer profiles", "প্রিন্টার প্রোফাইল")} subtitle={tr("What each counter starts with.", "প্রতিটি কাউন্টার যা দিয়ে শুরু করে।")} pad={false}
         actions={f.writable && <Button size="sm" icon="plus" onClick={() => setEdit({ id: uid("prn"), name: "", registerId: null, connection: directOk ? "usb" : "dialog", paper: 80, bangla: "raster", autoCut: true, drawerKick: true, copies: 1 })}>{tr("Add printer", "প্রিন্টার যোগ")}</Button>}>
         {f.value.length === 0 && <p className="p-6 text-center text-[13px] text-neutral-500">{tr("No printers yet. Receipts print through the browser dialog.", "এখনো প্রিন্টার নেই। রসিদ ব্রাউজার ডায়ালগে প্রিন্ট হবে।")}</p>}
         <ul className="divide-y divide-neutral-100">
@@ -160,7 +140,6 @@ export function PrintersSection() {
                   <div className="flex flex-wrap items-center gap-2 text-[14px] font-semibold">{p.name}{note && <StatusBadge tone="neutral">{tr("Not available here", "এখানে চলবে না")}</StatusBadge>}</div>
                   <div className="text-[12.5px] text-neutral-500">{bn ? CONN[p.connection][1] : CONN[p.connection][0]} · {p.paper} mm · {tenant.registers.find(r => r.id === p.registerId)?.name ?? tr("Any register", "যেকোনো কাউন্টার")}{p.drawerKick ? ` · ${tr("opens drawer", "ড্রয়ার খোলে")}` : ""}</div>
                 </div>
-                <Button size="sm" variant="secondary" icon="printer" loading={busy === p.id} disabled={false} onClick={() => testPrint(p)}>{tr("Test print", "টেস্ট প্রিন্ট")}</Button>
                 {f.writable && <><IconButton icon="sliders" label={tr("Edit", "এডিট")} onClick={() => setEdit(p)} /><IconButton icon="trash" label={tr("Remove", "সরান")} onClick={() => remove(p)} /></>}
               </li>
             );
@@ -185,7 +164,7 @@ export function PrintersSection() {
           </div>
         </Dialog>
       )}
-      <StickySaveBar dirty={f.dirty} onSave={() => f.save((d, x, base, c) => saveSettingsTx(d, "printers", { printers: x }, base, c))} onDiscard={f.discard} />
+      <StickySaveBar dirty={f.dirty} saving={f.saving} onSave={() => f.save((d, x, base, c) => saveSettingsTx(d, "printers", { printers: x }, base, c), undefined, x => ({ printers: x.map(p => ({ ...p, registerId: p.registerId || null })) }))} onDiscard={f.discard} />
     </fieldset>
   );
 }
@@ -203,15 +182,13 @@ export function LabelsSection() {
   const item = { name: product?.nameEn ?? "Sample product", price: `Tk ${((product?.price ?? 12500) / 100).toLocaleString("en-IN")}`, sku: product?.sku, barcode: product?.barcode ?? "8901234567890", shop, mrp: product?.mrp ? `Tk ${(product.mrp / 100).toLocaleString("en-IN")}` : undefined };
   const shown = { ...item, sku: v.fields.sku ? item.sku : undefined, barcode: v.fields.barcode ? item.barcode : undefined, shop: v.fields.shop ? item.shop : undefined, mrp: v.fields.mrp ? item.mrp : undefined };
   const size = v.size === "a4_65" ? "38x25" : v.size;
-  const code = v.language === "zpl" ? zplLabel(shown, size, { barcode: v.barcode }) : tsplLabel(shown, size, { barcode: v.barcode });
   const FIELDS: [keyof typeof v.fields, string, string][] = [["name", "Name", "নাম"], ["price", "Price", "দাম"], ["mrp", "MRP", "MRP"], ["sku", "SKU", "SKU"], ["barcode", "Barcode", "বারকোড"], ["shop", "Shop name", "দোকানের নাম"]];
   return (
     <fieldset disabled={!f.writable} className="space-y-4">
       <Card title={tr("Label", "লেবেল")}>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Select label={tr("Size", "সাইজ")} value={v.size} onChange={x => setV({ ...v, size: x as typeof v.size })} options={[{ value: "38x25", label: "38 × 25 mm" }, { value: "50x25", label: "50 × 25 mm" }, { value: "50x30", label: "50 × 30 mm" }, { value: "a4_65", label: tr("A4 sheet, 65 per page", "A4 শিট, পাতায় ৬৫টি") }]} />
           <Select label={tr("Barcode type", "বারকোডের ধরন")} value={v.barcode} onChange={x => setV({ ...v, barcode: x as "code128" | "ean13" })} options={[{ value: "code128", label: "Code 128" }, { value: "ean13", label: "EAN-13" }]} />
-          <Select label={tr("Printer language", "প্রিন্টারের ভাষা")} value={v.language} onChange={x => setV({ ...v, language: x as typeof v.language })} options={[{ value: "browser", label: tr("Browser print", "ব্রাউজার প্রিন্ট") }, { value: "tspl", label: "TSPL (TSC, Xprinter)" }, { value: "zpl", label: "ZPL (Zebra)" }]} />
         </div>
         <fieldset className="mt-4">
           <legend className="mb-2 text-[12.5px] font-semibold text-neutral-800">{tr("Fields", "যা থাকবে")}</legend>
@@ -234,15 +211,9 @@ export function LabelsSection() {
             <div className="flex justify-between">{v.fields.price && <b>{shown.price}</b>}{shown.mrp && <span className="text-[8px]">MRP {shown.mrp}</span>}</div>
             {shown.sku && <div className="text-[8px]">{shown.sku}</div>}
           </div>
-          {v.language !== "browser" && (
-            <div className="min-w-0 flex-1">
-              <div className="mb-1 text-[12px] font-semibold text-neutral-600">{tr("What the printer receives", "প্রিন্টার যা পায়")}</div>
-              <pre className="max-h-48 overflow-auto rounded-xl bg-neutral-950 p-3 text-[11px] leading-relaxed text-neutral-100">{code}</pre>
-            </div>
-          )}
         </div>
       </Card>
-      <StickySaveBar dirty={f.dirty} onSave={() => f.save((d, x, base, c) => saveSettingsTx(d, "labels", { labels: x }, base, c))} onDiscard={f.discard} />
+      <StickySaveBar dirty={f.dirty} saving={f.saving} onSave={() => f.save((d, x, base, c) => saveSettingsTx(d, "labels", { labels: x }, base, c), undefined, x => ({ labels: x }))} onDiscard={f.discard} />
     </fieldset>
   );
 }
@@ -261,7 +232,7 @@ export function BarcodeSection() {
   const next = prefixOk ? internalBarcode(v.barcode.internalPrefix, v.barcode.nextNumber) : "";
   const parsed = test ? parseScaleBarcode(toAsciiDigits(test).replace(/\D/g, ""), sc) : null;
   const sampleLen = sc.prefix.length + sc.itemDigits + sc.valueDigits + 1;
-  const save = () => { if (!scaleOk || !prefixOk) return; f.save((d, x, base, c) => saveSettingsTx(d, "barcode", { barcode: x.barcode, scale: x.scale }, base, c)); };
+  const save = () => { if (!scaleOk || !prefixOk) return; void f.save((d, x, base, c) => saveSettingsTx(d, "barcode", { barcode: x.barcode, scale: x.scale }, base, c), undefined, x => x); };
   const num = (s: string, min: number, max: number) => Math.min(max, Math.max(min, Number(toAsciiDigits(s).replace(/\D/g, "")) || min));
   return (
     <fieldset disabled={!f.writable} className="space-y-4">
@@ -289,7 +260,7 @@ export function BarcodeSection() {
           </div>
         )}
       </Card>
-      <StickySaveBar dirty={f.dirty} onSave={save} onDiscard={f.discard} />
+      <StickySaveBar dirty={f.dirty} saving={f.saving} onSave={save} onDiscard={f.discard} />
     </fieldset>
   );
 }

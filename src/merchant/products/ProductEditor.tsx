@@ -4,23 +4,30 @@ import { useMemo, useState } from "react";
 import { useEntitlement } from "../../entitlements";
 import { useLocale } from "../../i18n";
 import { toAsciiDigits } from "../../i18n/format";
-import { demoAsset } from "../../data/mock/catalog";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { archiveProductTx, generateVariantsTx, openingStockTx, slugify, type ProductInput } from "../../data/shop/core";
+import { ApiError } from "../../api/client";
+import { refreshAfter, shopConnected } from "../../data/shop/connected";
+import { slugify, type ProductInput } from "../../data/shop/core";
+import { useSaving, useShopActions } from "../../data/shop/shopActions";
 import { batchesFor, onHand } from "../../data/shop/stock";
-import { useShop } from "../../data/shop/store";
+import { shopStore, useShop, useShopTenant } from "../../data/shop/store";
+import { memberBranches } from "../../data/shop/team";
+import { useMovements } from "../../data/shop/useMovements";
 import type { Product, ShopDb, Tracking } from "../../data/shop/types";
-import { saveProductTx } from "../../data/shop/core";
 import { ProductThumb } from "../../ui/Avatar";
 import Button from "../../ui/Button";
 import { StatusBadge } from "../../ui/Display";
 import { MoneyInput, Select, TextInput, Toggle } from "../../ui/Form";
 import Icon from "../../ui/Icon";
+import { useConfirm } from "../../ui/Confirm";
 import { EmptyState } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
 import { Card, Page, PlanNote, ProductPicker, QtyInput, Textarea, branchLabel, productName, unitName, useMerchantNav, useWritable } from "../kit";
+import { useActor, useRoleAllows, useSeesCost } from "../access";
+import PhotoCard from "./PhotoCard";
+import { MedicineCard, PacksCard, SizeChartSelect, packsWrong } from "./ProductExtras";
+import ScanButton from "../devices/ScanButton";
 import { generateEan13 } from "./barcode";
-import { DEMO_IMAGES, KIND_LABEL, stockOf, suggestSku, tracksStock, useProductLimit } from "./shared";
+import { KIND_LABEL, stockOf, suggestSku, tracksStock, useProductLimit } from "./shared";
 
 type Opening = { qty: number; serials: string; batchNo: string; expiry: string };
 type MatrixRow = { on: boolean; sku: string; barcode: string; price: number; cost: number; qty: number };
@@ -50,17 +57,27 @@ function combos(opts: { name: string; values: string[] }[]): Record<string, stri
 
 export default function ProductEditor({ id }: { id?: string }) {
   const { tr, bn, money, num, date } = useLocale();
-  const { go, branches, activeBranch } = useMerchantNav();
-  const { can } = useEntitlement();
-  const writable = useWritable();
+  const { go, branches, activeBranch, branchOf } = useMerchantNav();
+  const { can, effective } = useEntitlement();
+  const full = effective.mode === "full";
+  const allows = useRoleAllows();
+  const writable = useWritable() && allows(id ? "products.edit" : "products.create");
+  const seesCost = useSeesCost();
+  const { member } = useActor();
   const toast = useToast();
-  const run = useShopRun();
+  const confirm = useConfirm();
+  const tenant = useShopTenant();
+  const act = useShopActions();
+  const [saving, saveOnce] = useSaving();
+  const [uploading, setUploading] = useState(false);
   const db = useShop(d => d);
   const limit = useProductLimit();
   const existing = id ? db.products.find(p => p.id === id) : undefined;
   const isNew = !id;
 
   const [f, setF] = useState<ProductInput>(() => (existing ? { ...existing } : blank(db)));
+  // the version this form started from: if someone saves in between, the server refuses instead of overwriting
+  const [version, setVersion] = useState(existing?.version ?? 0);
   const [skuTouched, setSkuTouched] = useState(!!existing);
   const [slugTouched, setSlugTouched] = useState(!!existing);
   const [opening, setOpening] = useState<Record<string, Opening>>({});
@@ -68,7 +85,6 @@ export default function ProductEditor({ id }: { id?: string }) {
   const [matrix, setMatrix] = useState<Record<string, Partial<MatrixRow>>>({});
   const [plPrices, setPlPrices] = useState<Record<string, string>>(() => Object.fromEntries(db.priceLists.map(pl => [pl.id, existing && pl.prices[existing.id] !== undefined ? String(pl.prices[existing.id] / 100) : ""])));
   const [picker, setPicker] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<"stock" | "moves">("stock");
 
   const set = <K extends keyof ProductInput>(k: K, v: ProductInput[K]) => setF(p => ({ ...p, [k]: v }));
@@ -92,10 +108,15 @@ export default function ProductEditor({ id }: { id?: string }) {
   });
   const setRow = (a: Record<string, string>, patch: Partial<MatrixRow>) => setMatrix(m => ({ ...m, [attrKey(a)]: { ...m[attrKey(a)], ...patch } }));
 
+  const history = useMovements(existing && tab === "moves" ? { productId: existing.id, withVariants: true } : null);
+  const moves = history.rows;
+
   if (id && !existing) {
     return <Page title={tr("Product not found", "পণ্য পাওয়া যায়নি")} back={{ label: tr("Products", "পণ্য"), to: "products" }}><EmptyState icon="products" title={tr("This product doesn't exist", "এই পণ্যটি নেই")} action={<Button onClick={() => go("products")}>{tr("Back to products", "পণ্য তালিকা")}</Button>} /></Page>;
   }
 
+  const inScope = memberBranches(member, branches.map(b => b.id));
+  const mine = branches.filter(b => inScope.includes(b.id));
   const blockedNew = isNew && limit.full;
   const readOnly = !writable;
   const exVat = f.priceIncludesVat && f.vatRate ? f.price / (1 + f.vatRate / 100) : f.price;
@@ -107,13 +128,23 @@ export default function ProductEditor({ id }: { id?: string }) {
     { value: "standard" }, { value: "variant_parent", locked: can("catalog.variants") ? undefined : "catalog.variants" },
     { value: "service" }, { value: "bundle", locked: can("catalog.bundles") ? undefined : "catalog.bundles" },
   ];
+  const canPack = shopConnected && (f.kind === "standard" || f.kind === "variant_parent");
   const op = (bid: string): Opening => opening[bid] ?? { qty: 0, serials: "", batchNo: "", expiry: "" };
   const setOp = (bid: string, patch: Partial<Opening>) => setOpening(o => ({ ...o, [bid]: { ...op(bid), ...patch } }));
 
+  const showSaved = (p: Product) => {
+    setF({ ...p });
+    setVersion(p.version);
+    setMatrix({});
+    setOptions((p.options ?? []).map(o => ({ name: o.name, text: o.values.join(", ") })));
+  };
+
   const save = () => {
-    if (readOnly) return;
+    if (readOnly || uploading) return;
     if (!f.nameEn.trim()) { toast(tr("Enter the product name", "পণ্যের নাম লিখুন"), "error"); return; }
     if (blockedNew) { toast(tr("Your plan allows {n} products", "আপনার প্ল্যানে {n}টি পণ্য", { n: num(limit.max ?? 0) }), "error"); return; }
+    const wrong = canPack ? packsWrong(f.packs, { unitId: f.unitId, decimals: db.units.find(u => u.id === f.unitId)?.decimals ?? 0 }, f.barcode) : null;
+    if (wrong) { toast(tr(...wrong), "error"); return; }
     const input: ProductInput = {
       ...f,
       nameEn: f.nameEn.trim(), nameBn: f.nameBn?.trim() || undefined, sku: f.sku.trim(), barcode: f.barcode?.trim() || undefined,
@@ -124,7 +155,7 @@ export default function ProductEditor({ id }: { id?: string }) {
       bundleItems: f.kind === "bundle" ? f.bundleItems ?? [] : undefined,
     };
     const openingRows = isNew && f.kind === "standard" && input.trackStock
-      ? branches.map(b => {
+      ? mine.map(b => {
         const o = op(b.id);
         const serials = o.serials.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
         return input.tracking === "serial" ? { branchId: b.id, qty: serials.length, serials }
@@ -133,72 +164,67 @@ export default function ProductEditor({ id }: { id?: string }) {
       }).filter(r => r.qty > 0)
       : undefined;
     const variantRows = f.kind === "variant_parent" ? newCombos.map(a => ({ a, r: rowFor(a) })).filter(x => x.r.on) : [];
-    setSaving(true);
-    try {
-      const out = run((d0, ctx) => {
-        const res = saveProductTx(d0, input, ctx, { maxProducts: isNew ? limit.max : undefined, opening: openingRows });
-        let d = res.db;
-        if (variantRows.length) {
-          d = generateVariantsTx(d, res.product.id, variantRows.map(({ a, r }) => ({ attributes: a, sku: r.sku.trim(), barcode: r.barcode.trim() || undefined, price: r.price, cost: r.cost })), ctx);
-          if (input.trackStock && input.tracking === "none") {
-            for (const { a, r } of variantRows) {
-              const child = d.products.find(c => c.parentId === res.product.id && attrKey(c.attributes ?? {}) === attrKey(a));
-              if (child && r.qty > 0) d = openingStockTx(d, child.id, [{ branchId: activeBranch.id, qty: r.qty }], ctx);
-            }
-          }
+    const listPrices = can("catalog.price_lists") && db.priceLists.length
+      ? Object.fromEntries(db.priceLists.map(pl => {
+        const raw = toAsciiDigits(plPrices[pl.id] ?? "").trim();
+        return [pl.id, raw === "" || Number.isNaN(Number(raw)) ? null : Math.round(Number(raw) * 100)];
+      }))
+      : undefined;
+    void saveOnce(async () => {
+      try {
+        const product = await act.saveProduct({
+          existing: existing ? { ...existing, version } : undefined, input, opening: openingRows, listPrices, maxProducts: isNew ? limit.max : undefined,
+          variants: variantRows.map(({ a, r }) => ({
+            attributes: a, sku: r.sku.trim(), barcode: r.barcode.trim() || undefined, price: r.price, cost: r.cost,
+            opening: input.trackStock && input.tracking === "none" && r.qty > 0 ? [{ branchId: activeBranch.id, qty: r.qty }] : [],
+          })),
+        });
+        toast(isNew ? tr("Product added", "পণ্য যোগ হয়েছে") : tr("Changes saved", "পরিবর্তন সংরক্ষিত"));
+        setMatrix({});
+        if (isNew) go(`products/${product.id}`);
+        else showSaved(product);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.code === "version_conflict" && existing)) throw e;
+        await refreshAfter(tenant, ["products", "setup"]);
+        if (await confirm({
+          title: tr("Someone else changed this product", "অন্য কেউ পণ্যটি বদলেছেন"),
+          body: tr("Your changes aren't saved. Load the latest version, then make your changes again.", "আপনার পরিবর্তন সংরক্ষিত হয়নি। সর্বশেষ সংস্করণ এনে আবার পরিবর্তন করুন।"),
+          confirmLabel: tr("Load latest", "সর্বশেষটি আনুন"), cancelLabel: tr("Keep my form open", "আমার ফর্ম রাখুন"),
+        })) {
+          const d = shopStore.get(tenant);
+          const latest = d.products.find(x => x.id === existing.id);
+          if (latest) showSaved(latest);
+          setPlPrices(Object.fromEntries(d.priceLists.map(pl => [pl.id, pl.prices[existing.id] !== undefined ? String(pl.prices[existing.id] / 100) : ""])));
         }
-        if (can("catalog.price_lists") && d.priceLists.length) {
-          d = {
-            ...d, priceLists: d.priceLists.map(pl => {
-              const raw = toAsciiDigits(plPrices[pl.id] ?? "").trim();
-              const prices = { ...pl.prices };
-              if (raw === "" || Number.isNaN(Number(raw))) delete prices[res.product.id];
-              else prices[res.product.id] = Math.round(Number(raw) * 100);
-              return { ...pl, prices };
-            }),
-          };
-        }
-        return { db: d, product: res.product };
-      });
-      toast(isNew ? tr("Product added", "পণ্য যোগ হয়েছে") : tr("Changes saved", "পরিবর্তন সংরক্ষিত"));
-      setMatrix({});
-      if (isNew) go(`products/${out.product.id}`);
-      else setF({ ...out.product });
-    } catch (e) {
-      toast(errorText(e), "error");
-    } finally {
-      setSaving(false);
-    }
+      }
+    });
   };
 
   const toggleArchive = () => {
     if (!existing || readOnly) return;
     const archive = !existing.archivedAt;
-    try {
-      run((d, ctx) => archiveProductTx(d, existing.id, archive, ctx, archive ? undefined : limit.max));
+    void saveOnce(async () => {
+      await act.archiveProduct(existing.id, archive, limit.max);
       toast(archive ? tr("Product archived", "পণ্য আর্কাইভ হয়েছে") : tr("Product restored", "পণ্য ফিরিয়ে আনা হয়েছে"));
-      setF(p => ({ ...p, archivedAt: archive ? new Date().toISOString() : null }));
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
+      const now = shopStore.get(tenant).products.find(x => x.id === existing.id);
+      if (now) { setVersion(v => (v === existing.version ? now.version : v)); setF(p => ({ ...p, archivedAt: now.archivedAt })); }
+    });
   };
 
   const catOpts = [{ value: "", label: tr("No category", "ক্যাটাগরি নেই") }, ...db.categories.filter(c => !c.archivedAt || c.id === f.categoryId).map(c => ({ value: c.id, label: (c.parentId ? "— " : "") + (bn ? c.nameBn : c.nameEn) }))];
   const brandOpts = [{ value: "", label: tr("No brand", "ব্র্যান্ড নেই") }, ...db.brands.filter(b => !b.archivedAt || b.id === f.brandId).map(b => ({ value: b.id, label: b.name }))];
-  const moves = existing ? db.movements.filter(m => m.productId === existing.id || children.some(c => c.id === m.productId)).slice().sort((a, b) => b.at.localeCompare(a.at)).slice(0, 50) : [];
-  const chosenImg = DEMO_IMAGES.find(n => f.img?.includes(`/products/${n}.webp`));
 
   return (
     <Page
       title={isNew ? tr("New product", "নতুন পণ্য") : productName(db, existing, bn)}
       subtitle={existing ? <span className="flex flex-wrap items-center gap-2">{existing.sku}{existing.archivedAt && <StatusBadge tone="warning">{tr("Archived", "আর্কাইভ")}</StatusBadge>}<span>· {tr(KIND_LABEL[existing.kind][0], KIND_LABEL[existing.kind][1])}</span></span> : tr("Fill in what you know; you can change it later.", "যা জানেন তা লিখুন, পরে বদলাতে পারবেন।")}
-      back={{ label: tr("Products", "পণ্য"), to: "products" }}
+      back={existing?.parentId ? { label: tr("Main product", "মূল পণ্য"), to: `products/${existing.parentId}` } : { label: tr("Products", "পণ্য"), to: "products" }}
       actions={<>
         {existing && !readOnly && <Button variant="secondary" icon={existing.archivedAt ? "rotateCcw" : "boxOpen"} onClick={toggleArchive}>{existing.archivedAt ? tr("Unarchive", "ফিরিয়ে আনুন") : tr("Archive", "আর্কাইভ")}</Button>}
-        <Button icon="check" loading={saving} disabled={readOnly || blockedNew} onClick={save}>{isNew ? tr("Save product", "পণ্য সংরক্ষণ") : tr("Save changes", "সংরক্ষণ")}</Button>
+        <Button icon="check" loading={saving} disabled={readOnly || blockedNew || uploading} onClick={save}>{isNew ? tr("Save product", "পণ্য সংরক্ষণ") : tr("Save changes", "সংরক্ষণ")}</Button>
       </>}
     >
-      {readOnly && <PlanNote>{tr("Your shop is read-only right now. Renew to make changes.", "আপনার দোকান এখন শুধু দেখার জন্য। পরিবর্তন করতে নবায়ন করুন।")}</PlanNote>}
+      {readOnly && <PlanNote>{full ? tr("Your role can look at products but not change them.", "আপনার রোল পণ্য দেখতে পারে, বদলাতে পারে না।") : tr("Your shop is read-only right now. Renew to make changes.", "আপনার দোকান এখন শুধু দেখার জন্য। পরিবর্তন করতে নবায়ন করুন।")}</PlanNote>}
       {blockedNew && (
         <div className="flex flex-col gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center">
           <p className="flex-1 text-[13px] font-medium text-red-800">{tr("You've used all {n} products on your plan. Upgrade or archive old products to add more.", "প্ল্যানের {n}টি পণ্যই ব্যবহার হয়েছে। আরও যোগ করতে আপগ্রেড করুন বা পুরনো পণ্য আর্কাইভ করুন।", { n: num(limit.max ?? 0) })}</p>
@@ -234,10 +260,12 @@ export default function ProductEditor({ id }: { id?: string }) {
                 <Select label={tr("Brand", "ব্র্যান্ড")} value={f.brandId ?? ""} onChange={v => set("brandId", v || null)} options={brandOpts} />
                 <Select label={tr("Unit", "একক")} value={f.unitId} onChange={v => set("unitId", v)} options={db.units.map(u => ({ value: u.id, label: bn ? u.nameBn : u.name }))} />
                 <TextInput label="SKU" value={f.sku} onChange={e => { setSkuTouched(true); set("sku", e.target.value.toUpperCase()); }} hint={!skuTouched && f.sku ? tr("Suggested from the name", "নাম থেকে প্রস্তাবিত") : undefined} />
+                {shopConnected && !existing?.parentId && f.kind !== "service" && <SizeChartSelect value={f.sizeChartId} onChange={v => set("sizeChartId", v)} inherit={tr("Same as the category", "ক্যাটাগরির মতো")} />}
               </div>
               {f.kind !== "variant_parent" && (
                 <div className="flex items-end gap-2">
                   <div className="min-w-0 flex-1"><TextInput label={tr("Barcode", "বারকোড")} inputMode="numeric" value={f.barcode ?? ""} onChange={e => set("barcode", toAsciiDigits(e.target.value).trim())} placeholder={tr("Scan or type", "স্ক্যান বা টাইপ করুন")} /></div>
+                  <ScanButton onCode={c => set("barcode", c)} />
                   <Button variant="secondary" icon="barcode" className="mb-px h-11" onClick={() => set("barcode", generateEan13())}>{tr("Generate", "তৈরি করুন")}</Button>
                 </div>
               )}
@@ -249,17 +277,19 @@ export default function ProductEditor({ id }: { id?: string }) {
             <div className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <MoneyInput label={tr("Selling price", "বিক্রয়মূল্য")} paisa={f.price} onChange={v => set("price", v)} />
-                <MoneyInput label={tr("Cost price", "ক্রয়মূল্য")} paisa={f.cost} onChange={v => set("cost", v)} />
+                {seesCost && <MoneyInput label={tr("Cost price", "ক্রয়মূল্য")} paisa={f.cost} onChange={v => set("cost", v)} />}
                 <MoneyInput label={tr("MRP (optional)", "এমআরপি (ঐচ্ছিক)")} paisa={f.mrp ?? 0} onChange={v => set("mrp", v || undefined)} />
                 <MoneyInput label={tr("Lowest price allowed", "সর্বনিম্ন দাম")} paisa={f.minPrice ?? 0} onChange={v => set("minPrice", v || undefined)} hint={tr("Selling below this needs a manager PIN", "এর নিচে বিক্রি করতে ম্যানেজার পিন লাগবে")} />
                 <TextInput label={tr("VAT %", "ভ্যাট %")} inputMode="decimal" value={String(f.vatRate)} onChange={e => set("vatRate", Math.min(100, Number(toAsciiDigits(e.target.value).replace(/[^0-9.]/g, "")) || 0))} />
                 <TextInput label={tr("SD % (supplementary duty)", "এসডি %")} inputMode="decimal" value={String(f.sdRate)} onChange={e => set("sdRate", Math.min(500, Number(toAsciiDigits(e.target.value).replace(/[^0-9.]/g, "")) || 0))} />
               </div>
               <Toggle checked={f.priceIncludesVat} onChange={v => set("priceIncludesVat", v)} label={tr("Price includes VAT", "দামে ভ্যাট অন্তর্ভুক্ত")} description={tr("Turn off if VAT is added on top at the counter", "কাউন্টারে ভ্যাট আলাদা যোগ হলে বন্ধ রাখুন")} />
-              <div className="grid grid-cols-3 gap-2 rounded-xl bg-neutral-50 p-3 text-center">
+              <div className={`grid gap-2 rounded-xl bg-neutral-50 p-3 text-center ${seesCost ? "grid-cols-3" : ""}`}>
                 <div><div className="text-[11.5px] text-neutral-500">{tr("Price ex. VAT", "ভ্যাট ছাড়া")}</div><div className="text-[14px] font-bold tabular-nums">{money(Math.round(exVat))}</div></div>
+                {seesCost && <>
                 <div><div className="text-[11.5px] text-neutral-500">{tr("Profit / unit", "প্রতি ইউনিটে লাভ")}</div><div className={`text-[14px] font-bold tabular-nums ${exVat - f.cost < 0 ? "text-red-600" : ""}`}>{money(Math.round(exVat - f.cost))}</div></div>
                 <div><div className="text-[11.5px] text-neutral-500">{tr("Margin", "মার্জিন")}</div><div className={`text-[14px] font-bold tabular-nums ${marginPct < 0 ? "text-red-600" : ""}`}>{num(Math.round(marginPct * 10) / 10, 1)}%</div></div>
+                </>}
               </div>
               {f.minPrice !== undefined && f.minPrice > f.price && <p className="text-[12.5px] font-medium text-red-600">{tr("Lowest price is above the selling price.", "সর্বনিম্ন দাম বিক্রয়মূল্যের চেয়ে বেশি।")}</p>}
               {db.priceLists.length > 0 && (can("catalog.price_lists") ? (
@@ -275,6 +305,9 @@ export default function ProductEditor({ id }: { id?: string }) {
               ) : <PlanNote>{tr("Wholesale and dealer price lists come with a higher plan", "পাইকারি ও ডিলার মূল্য তালিকা উচ্চতর প্ল্যানে")}</PlanNote>)}
             </div>
           </Card>
+
+          {canPack && <PacksCard key={`packs${version}`} f={f} variant={f.kind === "variant_parent"} disabled={readOnly} onChange={v => set("packs", v)} />}
+          {canPack && !existing?.parentId && <MedicineCard value={f.medicine} disabled={readOnly} onChange={v => set("medicine", v)} />}
 
           {/* Variants */}
           {f.kind === "variant_parent" && (
@@ -321,10 +354,10 @@ export default function ProductEditor({ id }: { id?: string }) {
                     <ul className="divide-y divide-neutral-100 rounded-xl border border-neutral-200">
                       {children.map(c => (
                         <li key={c.id} className="flex items-center gap-3 px-3 py-2.5 text-[13px]">
-                          <span className="min-w-0 flex-1">
+                          <button type="button" onClick={() => go(`products/${c.id}`)} className="min-w-0 flex-1 text-left hover:underline">
                             <span className="block truncate font-semibold">{Object.values(c.attributes ?? {}).join(" / ")}{c.archivedAt ? ` · ${tr("archived", "আর্কাইভ")}` : ""}</span>
                             <span className="block truncate text-[12px] text-neutral-500">{c.sku}{c.barcode ? ` · ${c.barcode}` : ""}</span>
-                          </span>
+                          </button>
                           <span className="font-semibold tabular-nums">{money(c.price)}</span>
                           <span className="w-16 text-right tabular-nums text-neutral-600">{num(onHand(db, c.id, "all", db.branchIds))}</span>
                         </li>
@@ -381,7 +414,7 @@ export default function ProductEditor({ id }: { id?: string }) {
                   <div className="space-y-2">
                     <div className="text-[12.5px] font-semibold text-neutral-800">{tr("Opening stock", "শুরুর স্টক")}</div>
                     <div className="divide-y divide-neutral-100 rounded-xl border border-neutral-200">
-                      {branches.map(b => (
+                      {mine.map(b => (
                         <div key={b.id} className="space-y-2 p-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-[13px] font-semibold">{branchLabel(b, bn)}</span>
@@ -419,7 +452,7 @@ export default function ProductEditor({ id }: { id?: string }) {
               </div>
               {tab === "stock" ? (
                 <ul className="divide-y divide-neutral-100 px-4">
-                  {branches.map(b => (
+                  {mine.map(b => (
                     <li key={b.id} className="py-2.5 text-[13px]">
                       <div className="flex items-center justify-between gap-3">
                         <span className="truncate">{branchLabel(b, bn)}</span>
@@ -435,39 +468,23 @@ export default function ProductEditor({ id }: { id?: string }) {
                   ))}
                   <li className="flex justify-between py-2.5 text-[13px] font-bold"><span>{tr("Total", "মোট")}</span><span className="tabular-nums">{num(stockOf(db, existing, "all"))}</span></li>
                 </ul>
-              ) : moves.length === 0 ? <p className="p-6 text-center text-[13px] text-neutral-500">{tr("No movements yet", "এখনও কোনো চলাচল নেই")}</p> : (
+              ) : moves.length === 0 ? <p className="p-6 text-center text-[13px] text-neutral-500">{history.error || (history.loading ? tr("Loading…", "লোড হচ্ছে…") : tr("No movements yet", "এখনও কোনো চলাচল নেই"))}</p> : (
                 <ul className="max-h-[420px] divide-y divide-neutral-100 overflow-y-auto px-4">
-                  {moves.map(m => (
+                  {moves.slice(0, history.more ? undefined : 200).map(m => (
                     <li key={m.id} className="flex items-center gap-3 py-2 text-[12.5px]">
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-semibold capitalize">{m.reason.replace(/_/g, " ")}{m.productId !== existing.id ? ` · ${productName(db, db.products.find(x => x.id === m.productId), bn)}` : ""}</span>
-                        <span className="block truncate text-neutral-500">{date(m.at, true)} · {branchLabel(branches.find(b => b.id === m.branchId), bn)}</span>
+                        <span className="block truncate text-neutral-500">{date(m.at, true)} · {branchLabel(branchOf(m.branchId), bn)}</span>
                       </span>
                       <span className={`font-bold tabular-nums ${m.qty < 0 ? "text-red-600" : "text-black"}`}>{m.qty > 0 ? "+" : ""}{num(m.qty)}</span>
                     </li>
                   ))}
+                  {history.more && <li className="py-2 text-center"><Button size="sm" variant="ghost" onClick={history.more}>{tr("Show older", "আগেরগুলো")}</Button></li>}
                 </ul>
               )}
             </Card>
           )}
-          {/* Media */}
-          <Card title={tr("Photo", "ছবি")}>
-            <div className="space-y-3">
-              <div className="flex items-center gap-3">
-                <ProductThumb src={f.img} name={f.nameEn || "?"} size={72} className="rounded-2xl" />
-                <p className="text-[12.5px] text-neutral-500">{tr("Pick a demo photo. Uploads arrive with cloud storage.", "ডেমো ছবি বেছে নিন। আপলোড পরে আসছে।")}</p>
-              </div>
-              <div className="grid grid-cols-5 gap-2">
-                <button type="button" onClick={() => set("img", undefined)} aria-pressed={!f.img} className={`flex aspect-square items-center justify-center rounded-xl border text-[11px] font-semibold ${!f.img ? "border-black ring-2 ring-black" : "border-neutral-200 text-neutral-500"}`}>{tr("None", "নেই")}</button>
-                {DEMO_IMAGES.map(n => (
-                  <button key={n} type="button" title={n} onClick={() => set("img", demoAsset(`products/${n}.webp?v=2`))} aria-pressed={chosenImg === n}
-                    className={`aspect-square overflow-hidden rounded-xl border bg-neutral-50 ${chosenImg === n ? "border-black ring-2 ring-black" : "border-neutral-200"}`}>
-                    <img src={demoAsset(`products/${n}.webp?v=2`)} alt={n} loading="lazy" className="h-full w-full object-cover" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          </Card>
+          <PhotoCard img={f.img} imageId={f.imageId} gallery={f.gallery} name={f.nameEn} disabled={readOnly} onBusy={setUploading} onChange={ph => setF(p => ({ ...p, ...ph }))} />
 
           {/* Online */}
           <Card title={tr("Online shop", "অনলাইন শপ")}>

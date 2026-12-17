@@ -1,7 +1,6 @@
 // /workspace/audit: every platform action with before/after, filters and CSV export.
-import { useState } from "react";
-import { mockNow } from "../../data/mock/store";
-import { useWsDb } from "../wsData";
+import { useEffect, useState } from "react";
+import { connected, errorText, useWsDb, wsNow } from "../wsData";
 import type { AuditCategory, AuditEntry } from "../../data/types";
 import { useLocale } from "../../i18n";
 import Button from "../../ui/Button";
@@ -9,7 +8,10 @@ import { PageHeader, StatusBadge } from "../../ui/Display";
 import Icon from "../../ui/Icon";
 import Sheet from "../../ui/Sheet";
 import { Card, ExportMenu, FilterSelect, KV, SearchBox, relTime } from "../kit";
-import { downloadCsv, exportTables } from "../export";
+import { downloadCsv, exportTables, type ExportFormat } from "../export";
+import { EXPORT_MAX, allAudit, useAuditLog, type AuditFilter } from "../connected/auditLog";
+import { ErrorState } from "../../ui/States";
+import { useToast } from "../../ui/Toast";
 
 const CATS: AuditCategory[] = ["plan", "catalogue", "addon", "tenant", "lifecycle", "override", "billing", "coupon", "flag", "announcement", "support", "application", "settings", "team", "content", "auth"];
 
@@ -21,7 +23,7 @@ function Json({ value }: { value: unknown }) {
 export function AuditList({ entries, onOpen }: { entries: AuditEntry[]; onOpen?: (e: AuditEntry) => void }) {
   const [open, setOpen] = useState<AuditEntry | null>(null);
   const { date } = useLocale();
-  const now = mockNow();
+  const now = wsNow();
   const pick = onOpen ?? setOpen;
   return (
     <>
@@ -70,8 +72,8 @@ export function AuditDrawer({ entry, onClose }: { entry: AuditEntry | null; onCl
           <KV k="Entry id" v={<code className="text-[11.5px]">{entry.id}</code>} />
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <div><div className="mb-1 text-[12px] font-semibold text-neutral-500">Before</div><Json value={entry.before} /></div>
-          <div><div className="mb-1 text-[12px] font-semibold text-neutral-500">After</div><Json value={entry.after} /></div>
+          {!connected && <div><div className="mb-1 text-[12px] font-semibold text-neutral-500">Before</div><Json value={entry.before} /></div>}
+          <div className={connected ? "sm:col-span-2" : ""}><div className="mb-1 text-[12px] font-semibold text-neutral-500">{connected ? "Details" : "After"}</div><Json value={entry.after} /></div>
         </div>
         <p className="text-[12px] text-neutral-500">Audit entries are append-only. Nobody, including owners, can edit or delete them.</p>
       </div>
@@ -79,49 +81,93 @@ export function AuditDrawer({ entry, onClose }: { entry: AuditEntry | null; onCl
   );
 }
 
-export default function Audit() {
-  const audit = useWsDb(d => d.platform.audit);
+type Filters = { q: string; cat: string; actor: string; shop: string; range: string };
+
+/** CSV keeps the full details; the PDF is the readable trail. */
+function exportAudit(f: ExportFormat, rows: AuditEntry[], x: Filters & { actorName: string }, tenants: { id: string; name: string }[]) {
+  const now = wsNow(), name = `devengine-audit-${now.toISOString().slice(0, 10)}`;
+  const shopName = (id?: string | null) => tenants.find(t => t.id === id)?.name ?? "";
+  const json = (v: unknown) => (v === undefined || v === null ? "" : JSON.stringify(v));
+  const values = connected ? ["Details"] : ["Before", "After"];
+  if (f === "csv") return downloadCsv(`${name}.csv`, [["At", "Actor", "Kind", "Category", "Action", "Target", "Shop", "Reason", "Emergency", ...values], ...rows.map(a => [a.at, a.actor, a.actorKind, a.category, a.action, a.target, shopName(a.tenantId), a.reason ?? "", a.emergency ? "yes" : "", ...(connected ? [json(a.after)] : [json(a.before), json(a.after)])])]);
+  const filters = [x.cat !== "all" && x.cat, x.actor !== "all" && x.actorName, x.shop !== "all" && shopName(x.shop), x.range !== "all" && `last ${x.range} day${x.range === "1" ? "" : "s"}`, x.q && `"${x.q}"`].filter(Boolean).join(" · ");
+  return exportTables("pdf", name, [{
+    title: "Audit log",
+    subtitle: filters ? `Filtered by ${filters}` : "All entries",
+    summary: [["Entries", String(rows.length)], ["Actors", String(new Set(rows.map(a => a.actor)).size)], ["Emergency", String(rows.filter(a => a.emergency).length)], ["Shops touched", String(new Set(rows.map(a => a.tenantId).filter(Boolean)).size)]],
+    columns: [{ header: "When", width: 30 }, { header: "Actor", width: 34 }, { header: "Category", width: 27 }, { header: "Action", width: 42 }, { header: "Target" }, { header: "Shop" }, { header: "Reason" }],
+    rows: rows.map(a => [new Date(a.at).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }), a.actor, a.category, `${a.action}${a.emergency ? " (EMERGENCY)" : ""}`, a.target, shopName(a.tenantId), a.reason ?? ""]),
+    note: `${connected ? "Details are" : "Before/after values are"} included in the CSV export.`,
+  }], { kicker: "Audit", now, landscape: true });
+}
+
+function FilterBar({ x, set, actors }: { x: Filters; set: (p: Partial<Filters>) => void; actors: { value: string; label: string }[] }) {
   const tenants = useWsDb(d => d.tenants);
-  const [q, setQ] = useState("");
-  const [cat, setCat] = useState("all");
-  const [actor, setActor] = useState("all");
-  const [shop, setShop] = useState("all");
-  const [range, setRange] = useState("all");
-  const now = mockNow();
-  const actors = [...new Set(audit.map(a => a.actor))].sort();
+  return (
+    <div className="flex flex-wrap gap-2">
+      <SearchBox value={x.q} onChange={q => set({ q })} placeholder={connected ? "Search action, person, shop, reason" : "Search action, target, reason"} />
+      <FilterSelect label="Category" value={x.cat} onChange={cat => set({ cat })} options={[{ value: "all", label: "All categories" }, ...CATS.filter(c => !connected || c !== "content").map(c => ({ value: c, label: c }))]} />
+      <FilterSelect label="Actor" value={x.actor} onChange={actor => set({ actor })} options={[{ value: "all", label: "Anyone" }, ...actors]} />
+      <FilterSelect label="Shop" value={x.shop} onChange={shop => set({ shop })} options={[{ value: "all", label: "All shops" }, ...tenants.map(t => ({ value: t.id, label: t.name }))]} />
+      <FilterSelect label="Date" value={x.range} onChange={range => set({ range })} options={[{ value: "all", label: "Any time" }, { value: "1", label: "Last 24 hours" }, { value: "7", label: "Last 7 days" }, { value: "30", label: "Last 30 days" }, ...(connected ? [{ value: "365", label: "Last 12 months" }] : [])]} />
+    </div>
+  );
+}
+const START: Filters = { q: "", cat: "all", actor: "all", shop: "all", range: "all" };
+
+/** API mode: the server filters and pages, so the log is complete however old it gets. */
+function ServerAudit() {
+  const tenants = useWsDb(d => d.tenants), members = useWsDb(d => d.platform.members), toast = useToast();
+  const [x, setX] = useState(START);
+  const [filter, setFilter] = useState<AuditFilter>({});
+  // typing waits a moment; the start of a date range stays put while pages are loaded
+  useEffect(() => {
+    const id = setTimeout(() => setFilter({
+      q: x.q.trim() || undefined, group: x.cat === "all" ? undefined : x.cat, actor: x.actor === "all" ? undefined : x.actor, tenantId: x.shop === "all" ? undefined : x.shop,
+      from: x.range === "all" ? undefined : new Date(Date.now() - Number(x.range) * 86400000).toISOString(),
+    }), 250);
+    return () => clearTimeout(id);
+  }, [x]);
+  const log = useAuditLog(filter);
+  const actors = [...members.map(m => ({ value: m.id, label: m.name })), { value: "shop", label: "Shop owners and staff" }, { value: "system", label: "System" }];
+  return (
+    <div className="space-y-4">
+      <PageHeader eyebrow="Admin" title="Audit log" subtitle={log.total === null ? undefined : `${log.total.toLocaleString("en-IN")} ${log.total === 1 ? "entry" : "entries"}`} actions={
+        <ExportMenu disabled={!log.total} onExport={async f => {
+          try {
+            const rows = await allAudit(filter);
+            await exportAudit(f, rows, { ...x, actorName: actors.find(a => a.value === x.actor)?.label ?? "" }, tenants);
+            if (log.total && log.total > EXPORT_MAX) toast(`Only the newest ${EXPORT_MAX.toLocaleString("en-IN")} are in the file. Narrow the filters for older ones.`, "info");
+          } catch (e) { toast(errorText(e), "error"); }
+        }} />
+      } />
+      <FilterBar x={x} set={p => setX({ ...x, ...p })} actors={actors} />
+      <Card pad={false}>
+        {log.error && !log.items.length ? <div className="p-4"><ErrorState message={log.error} onRetry={log.reload} /></div>
+          : log.loading && !log.items.length ? <div className="flex h-40 items-center justify-center"><span className="h-7 w-7 animate-spin rounded-full border-2 border-black border-t-brand" /></div>
+          : <div className={log.loading ? "opacity-60" : ""}><AuditList entries={log.items} /></div>}
+        {log.next && <div className="border-t border-neutral-100 p-3 text-center"><Button variant="secondary" loading={log.loading} onClick={log.more}>Show older</Button></div>}
+      </Card>
+    </div>
+  );
+}
+
+function MockAudit() {
+  const audit = useWsDb(d => d.platform.audit), tenants = useWsDb(d => d.tenants);
+  const [x, setX] = useState(START);
+  const now = wsNow();
   const rows = audit.filter(a =>
-    (cat === "all" || a.category === cat) && (actor === "all" || a.actor === actor) && (shop === "all" || a.tenantId === shop) &&
-    (range === "all" || now.getTime() - new Date(a.at).getTime() < Number(range) * 86400000) &&
-    `${a.action} ${a.target} ${a.reason ?? ""}`.toLowerCase().includes(q.toLowerCase()),
+    (x.cat === "all" || a.category === x.cat) && (x.actor === "all" || a.actor === x.actor) && (x.shop === "all" || a.tenantId === x.shop) &&
+    (x.range === "all" || now.getTime() - new Date(a.at).getTime() < Number(x.range) * 86400000) &&
+    `${a.action} ${a.target} ${a.reason ?? ""}`.toLowerCase().includes(x.q.toLowerCase()),
   );
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Admin" title="Audit log" subtitle={`${rows.length} of ${audit.length} entries`} actions={
-        <ExportMenu onExport={f => {
-          const name = `devengine-audit-${now.toISOString().slice(0, 10)}`;
-          const shopName = (id?: string | null) => tenants.find(t => t.id === id)?.name ?? "";
-          const json = (v: unknown) => (v === undefined ? "" : JSON.stringify(v));
-          // CSV keeps the full before/after JSON; the PDF is the readable trail.
-          if (f === "csv") return downloadCsv(`${name}.csv`, [["At", "Actor", "Kind", "Category", "Action", "Target", "Shop", "Reason", "Emergency", "Before", "After"], ...rows.map(a => [a.at, a.actor, a.actorKind, a.category, a.action, a.target, shopName(a.tenantId), a.reason ?? "", a.emergency ? "yes" : "", json(a.before), json(a.after)])]);
-          const filters = [cat !== "all" && cat, actor !== "all" && actor, shop !== "all" && shopName(shop), range !== "all" && `last ${range} day${range === "1" ? "" : "s"}`, q && `"${q}"`].filter(Boolean).join(" · ");
-          return exportTables("pdf", name, [{
-            title: "Audit log",
-            subtitle: filters ? `Filtered by ${filters}` : "All entries",
-            summary: [["Entries", String(rows.length)], ["Actors", String(new Set(rows.map(a => a.actor)).size)], ["Emergency", String(rows.filter(a => a.emergency).length)], ["Shops touched", String(new Set(rows.map(a => a.tenantId).filter(Boolean)).size)]],
-            columns: [{ header: "When", width: 30 }, { header: "Actor", width: 34 }, { header: "Category", width: 27 }, { header: "Action", width: 42 }, { header: "Target" }, { header: "Shop" }, { header: "Reason" }],
-            rows: rows.map(a => [new Date(a.at).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }), a.actor, a.category, `${a.action}${a.emergency ? " (EMERGENCY)" : ""}`, a.target, shopName(a.tenantId), a.reason ?? ""]),
-            note: "Before/after values are included in the CSV export.",
-          }], { kicker: "Audit", now, landscape: true });
-        }} />
-      } />
-      <div className="flex flex-wrap gap-2">
-        <SearchBox value={q} onChange={setQ} placeholder="Search action, target, reason" />
-        <FilterSelect label="Category" value={cat} onChange={setCat} options={[{ value: "all", label: "All categories" }, ...CATS.map(c => ({ value: c, label: c }))]} />
-        <FilterSelect label="Actor" value={actor} onChange={setActor} options={[{ value: "all", label: "Anyone" }, ...actors.map(a => ({ value: a, label: a }))]} />
-        <FilterSelect label="Shop" value={shop} onChange={setShop} options={[{ value: "all", label: "All shops" }, ...tenants.map(t => ({ value: t.id, label: t.name }))]} />
-        <FilterSelect label="Date" value={range} onChange={setRange} options={[{ value: "all", label: "Any time" }, { value: "1", label: "Last 24 hours" }, { value: "7", label: "Last 7 days" }, { value: "30", label: "Last 30 days" }]} />
-      </div>
+      <PageHeader eyebrow="Admin" title="Audit log" subtitle={`${rows.length} of ${audit.length} entries`} actions={<ExportMenu onExport={f => exportAudit(f, rows, { ...x, actorName: x.actor }, tenants)} />} />
+      <FilterBar x={x} set={p => setX({ ...x, ...p })} actors={[...new Set(audit.map(a => a.actor))].sort().map(a => ({ value: a, label: a }))} />
       <Card pad={false}><AuditList entries={rows} /></Card>
     </div>
   );
 }
+
+export default connected ? ServerAudit : MockAudit;

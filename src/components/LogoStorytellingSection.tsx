@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import devEngineFaviconImg from "../../asstes/images/devengine_favicons.png";
+import { BrandIcon } from "../marketing/brand";
+import { brand, say } from "../brand";
 
 export type LogoStoryPointId = "A" | "B" | "C" | "D";
 
@@ -179,7 +180,7 @@ export default function LogoStorytellingSection() {
             More than a symbol. A connected system.
           </h2>
           <p className="mt-4 text-sm leading-7 text-slate-300 sm:text-base">
-            Every element of the DevEngine identity represents a connected, intelligent retail ecosystem —
+            Every element of the {brand.short} identity represents a connected, intelligent retail ecosystem —
             designed to bring businesses, operations, and commerce together.
           </p>
         </div>
@@ -198,14 +199,9 @@ export default function LogoStorytellingSection() {
               <span className="absolute -bottom-px -right-px h-4 w-4 rounded-br-[12px] border-b-2 border-r-2 border-cyan-400/45" />
             </div>
 
-            {/* Original DevEngine favicon artwork — stationary, unrotated, unmodified */}
+            {/* The platform's icon: stationary, unrotated */}
             <div className="logo-story-mark pointer-events-none absolute left-1/2 top-1/2 z-10 h-[38.235%] w-[21.667%] -translate-x-1/2 -translate-y-1/2">
-              <img
-                src={devEngineFaviconImg}
-                alt="DevEngine POS official symbol"
-                className="h-full w-full select-none object-contain drop-shadow-[0_18px_36px_rgba(0,169,204,0.22)]"
-                draggable={false}
-              />
+              <BrandIcon big className="h-full w-full select-none object-contain drop-shadow-[0_18px_36px_rgba(0,169,204,0.22)]" />
             </div>
 
             {/* Responsive Technical Connection SVG */}
@@ -383,12 +379,7 @@ export default function LogoStorytellingSection() {
           <div className="rounded-[28px] border border-white/10 bg-[#050505]/95 p-5 sm:p-7 lg:hidden">
             <div className="logo-story-mobile-stage relative mx-auto flex aspect-square max-w-[260px] items-center justify-center rounded-3xl border border-cyan-400/15 bg-[#050505] p-6">
               <div className="logo-story-ambient-glow pointer-events-none absolute inset-3 rounded-full" aria-hidden="true" />
-              <img
-                src={devEngineFaviconImg}
-                alt="DevEngine POS official symbol"
-                className="relative z-10 h-40 w-40 object-contain drop-shadow-[0_14px_30px_rgba(0,169,204,0.22)] sm:h-44 sm:w-44"
-                draggable={false}
-              />
+              <BrandIcon big className="relative z-10 h-40 w-40 object-contain drop-shadow-[0_14px_30px_rgba(0,169,204,0.22)] sm:h-44 sm:w-44" />
 
               <svg viewBox="455 195 290 290" className="pointer-events-none absolute inset-0 z-20 h-full w-full" aria-hidden="true">
                 {LOGO_STORY_ITEMS.map((item, idx) => {

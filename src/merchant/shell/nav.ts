@@ -13,6 +13,9 @@ export const MERCHANT_NAV: NavGroup[] = [
       { id: "dashboard", label: "nav.dashboard", icon: "dashboard" },
       { id: "pos", label: "nav.pos", icon: "pos", feature: "pos.core" },
       { id: "sales", label: "nav.sales", icon: "receipt", feature: "pos.core" },
+      { id: "quotations", label: "nav.quotations", icon: "copy", feature: "sales.quotations" },
+      { id: "kisti", label: "nav.kisti", icon: "calendar", feature: "sales.installments" },
+      { id: "service", label: "nav.service", icon: "shield", feature: "service.repairs" },
     ],
   },
   {
@@ -25,6 +28,7 @@ export const MERCHANT_NAV: NavGroup[] = [
       { id: "inventory", label: "nav.inventory", icon: "inventory" },
       { id: "transfers", label: "nav.transfers", icon: "layers", feature: "inventory.transfers" },
       { id: "purchases", label: "nav.purchases", icon: "purchases", feature: "purchases.orders" },
+      { id: "used-goods", label: "nav.used-goods", icon: "phone", feature: "purchases.used_goods" },
     ],
   },
   {
@@ -43,6 +47,7 @@ export const MERCHANT_NAV: NavGroup[] = [
     label: "navg.online",
     items: [
       { id: "orders", label: "nav.orders", icon: "orders", feature: "orders.inbox" },
+      { id: "unfinished", label: "nav.unfinished", icon: "shoppingCart", feature: "orders.incomplete" },
       { id: "delivery", label: "nav.delivery", icon: "truck", feature: "delivery.manual" },
       { id: "online-store", label: "nav.online-store", icon: "store", feature: "storefront.basic" },
     ],
@@ -52,6 +57,7 @@ export const MERCHANT_NAV: NavGroup[] = [
     label: "navg.growth",
     items: [
       { id: "promotions", label: "nav.promotions", icon: "sparkle", feature: "promo.discount_rules" },
+      { id: "campaigns", label: "nav.campaigns", icon: "send", feature: "promo.sms_campaigns" },
       { id: "gift-cards", label: "nav.gift-cards", icon: "gift", feature: "promo.gift_cards" },
       { id: "loyalty", label: "nav.loyalty", icon: "star", feature: "promo.loyalty" },
     ],
@@ -61,6 +67,7 @@ export const MERCHANT_NAV: NavGroup[] = [
     label: "navg.money",
     items: [
       { id: "cash", label: "nav.cash", icon: "banknote", feature: "pos.register_sessions" },
+      { id: "accounts", label: "nav.accounts", icon: "bank", feature: "money.accounts" },
       { id: "expenses", label: "nav.expenses", icon: "expenses", feature: "expenses.core" },
       { id: "finance", label: "nav.finance", icon: "finance", feature: "reports.advanced" },
       { id: "reports", label: "nav.reports", icon: "reports", feature: "reports.basic" },
@@ -71,8 +78,10 @@ export const MERCHANT_NAV: NavGroup[] = [
     label: "navg.setup",
     items: [
       { id: "billing", label: "nav.subscription", icon: "zap" },
+      { id: "activity", label: "nav.activity", icon: "activity", feature: "staff.activity_log" },
       { id: "notifications", label: "nav.notifications", icon: "bell" },
       { id: "settings", label: "nav.settings", icon: "settings" },
+      { id: "help", label: "nav.help", icon: "help" },
     ],
   },
 ];

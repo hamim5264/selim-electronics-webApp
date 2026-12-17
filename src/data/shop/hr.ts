@@ -3,68 +3,44 @@
 // (category "Salaries") so the profit and cash-flow reports include them.
 import { audit, fail, nextNo, sum, uid, type Ctx } from "./base";
 import { addExpenseTx } from "./money";
-import type {
-  Attendance, AttendanceStatus, DayKey, HrSettings, HrState, LeaveRequest, Member, PayItem, PayLine, PayProfile, PayrollRun, SalaryAdvance, ShopDb,
-} from "./types";
+import type { Attendance, HrSettings, HrState, LeaveRequest, Member, PayProfile, PayrollRun, SalaryAdvance, ShopDb } from "./types";
+import {
+  addDays, checkAdvance, checkDecision, checkHrSettings, checkLeave, checkPayProfile, checkPayrollMonth, clockStep, computeLine, dayKey, daysBetween, editDay, emptyHr, isWorkDay, leaveDays, sortHolidays,
+  type DayEdit, type LeaveAsk, type Problem,
+} from "@devengine/core/hr";
 
-const DHAKA = 6 * 3600000;
+// The rules themselves live in @devengine/core (shared with the backend).
+export {
+  advanceLeft, computeLine, dayKey, daysOfMonth, dayState, isWorkDay, leaveBalance, leaveDays, monthSummary, shiftMinutes, workDaysIn, type DayState, type MonthSummary,
+} from "@devengine/core/hr";
+
 const MIN = 60000;
-/** Dhaka calendar day of a moment. */
-export const dayKey = (d: Date) => new Date(d.getTime() + DHAKA).toISOString().slice(0, 10);
-/** Minutes after Dhaka midnight. */
-const minuteOfDay = (d: Date) => { const x = new Date(d.getTime() + DHAKA); return x.getUTCHours() * 60 + x.getUTCMinutes(); };
-const hm = (s: string) => { const [h, m] = s.split(":").map(Number); return h * 60 + (m || 0); };
-export const shiftMinutes = (s: HrSettings) => Math.max(60, hm(s.shiftEnd) - hm(s.shiftStart));
-const weekday = (day: DayKey) => new Date(`${day}T12:00:00Z`).getUTCDay();
-const addDays = (day: DayKey, n: number) => new Date(new Date(`${day}T12:00:00Z`).getTime() + n * 86400000).toISOString().slice(0, 10);
-export const daysOfMonth = (month: string): DayKey[] => {
-  const [y, m] = month.split("-").map(Number);
-  const n = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  return Array.from({ length: n }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`);
-};
-export const isWorkDay = (s: HrSettings, day: DayKey) => !s.weeklyOff.includes(weekday(day)) && !s.holidays.some(h => h.date === day);
-export const workDaysIn = (s: HrSettings, month: string) => daysOfMonth(month).filter(d => isWorkDay(s, d)).length;
+const must = (p: Problem) => { if (p) fail(p.code, p.msg); };
 
-export function defaultHr(): HrState {
-  return {
-    settings: {
-      weeklyOff: [5], shiftStart: "10:00", shiftEnd: "20:00", graceMin: 15, mealPerDay: 8000,
-      overtime: { enabled: true, multiplier: 1.5 }, deductAbsence: true, lateDaysPerDeduction: 3,
-      holidays: [{ date: "2026-12-16", name: "Victory Day" }, { date: "2027-02-21", name: "Language Martyrs' Day" }, { date: "2027-03-26", name: "Independence Day" }],
-      leaveTypes: [
-        { id: "lt_casual", name: "Casual leave", nameBn: "নৈমিত্তিক ছুটি", daysPerYear: 10, paid: true },
-        { id: "lt_sick", name: "Sick leave", nameBn: "অসুস্থতার ছুটি", daysPerYear: 14, paid: true },
-        { id: "lt_unpaid", name: "Unpaid leave", nameBn: "বিনা বেতনে ছুটি", daysPerYear: 0, paid: false },
-      ],
-    },
-    profiles: [], attendance: [], leaves: [], advances: [], payroll: [],
-  };
-}
+export const defaultHr = emptyHr;
 
 const withHr = (db: ShopDb, hr: Partial<HrState>): ShopDb => ({ ...db, hr: { ...db.hr, ...hr } });
 const member = (db: ShopDb, id: string) => db.members.find(m => m.id === id) ?? fail("not_found", "Staff member not found");
 export const profileOf = (db: Pick<ShopDb, "hr">, memberId: string) => db.hr.profiles.find(p => p.memberId === memberId);
-/** People on the attendance sheet and payroll: active, non-owner members. */
-export const hrMembers = (db: Pick<ShopDb, "members">) => db.members.filter(m => m.status === "active" && !m.owner);
+/** People on the attendance sheet and payroll: active, non-owner members. With `month` (connected mode) also those who left since but have days in it. */
+export function hrMembers(db: Pick<ShopDb, "members" | "hrServer">, month?: string): Pick<Member, "id" | "name" | "avatar">[] {
+  if (!db.hrServer) return db.members.filter(m => m.status === "active" && !m.owner);
+  const then = month ? db.hrServer.months[month]?.ids : undefined;
+  return db.hrServer.people.filter(p => (then ? then.includes(p.id) : !p.left));
+}
+export const hrName = (db: Pick<ShopDb, "members" | "hrServer">, id: string) => db.members.find(m => m.id === id)?.name ?? db.hrServer?.people.find(p => p.id === id)?.name ?? "";
 
 // ── settings and profiles ────────────────────────────────────────────────────────
 export function saveHrSettingsTx(db: ShopDb, s: HrSettings, ctx: Ctx): ShopDb {
-  if (!/^\d{2}:\d{2}$/.test(s.shiftStart) || !/^\d{2}:\d{2}$/.test(s.shiftEnd) || hm(s.shiftEnd) <= hm(s.shiftStart)) fail("invalid", "The shift must end after it starts");
-  if (s.weeklyOff.length > 3) fail("invalid", "Pick at most three weekly off days");
-  if (s.graceMin < 0 || s.graceMin > 120) fail("invalid", "Grace time is 0 to 120 minutes");
-  if (s.mealPerDay < 0 || s.overtime.multiplier < 1 || s.overtime.multiplier > 3) fail("invalid", "Check the meal allowance and overtime rate");
-  if (s.leaveTypes.some(t => !t.name.trim() || t.daysPerYear < 0 || t.daysPerYear > 60)) fail("invalid", "Each leave type needs a name and 0 to 60 days a year");
-  const d = withHr(db, { settings: { ...s, holidays: [...s.holidays].sort((a, b) => a.date.localeCompare(b.date)) } });
+  must(checkHrSettings(s));
+  const d = withHr(db, { settings: sortHolidays(s) });
   audit(d, ctx, "hr.settings", "work rules");
   return d;
 }
 
 export function saveProfileTx(db: ShopDb, p: PayProfile, ctx: Ctx): ShopDb {
   const m = member(db, p.memberId);
-  if (m.owner) fail("invalid", "The owner isn't on the payroll");
-  if (!(p.baseSalary >= 0)) fail("invalid", "Enter the monthly salary");
-  if (p.allowances.some(a => !a.name.trim() || !(a.amount > 0))) fail("invalid", "Each allowance needs a name and an amount");
-  if ((p.payMethod === "bkash" || p.payMethod === "nagad") && p.payAccount && !/^01[3-9]\d{8}$/.test(p.payAccount)) fail("invalid", "Check the wallet number (01XXXXXXXXX)");
+  must(checkPayProfile(p, !!m.owner));
   const prev = profileOf(db, p.memberId);
   const d = withHr(db, { profiles: prev ? db.hr.profiles.map(x => (x.memberId === p.memberId ? p : x)) : [...db.hr.profiles, p] });
   audit(d, ctx, "hr.salary", m.name, { detail: prev && prev.baseSalary !== p.baseSalary ? `salary ৳${prev.baseSalary / 100} → ৳${p.baseSalary / 100}` : undefined });
@@ -72,28 +48,18 @@ export function saveProfileTx(db: ShopDb, p: PayProfile, ctx: Ctx): ShopDb {
 }
 
 // ── attendance ───────────────────────────────────────────────────────────────────
-const statusFor = (s: HrSettings, at: Date): AttendanceStatus => (minuteOfDay(at) > hm(s.shiftStart) + s.graceMin ? "late" : "present");
-
 /** Clock in, or clock out if already in today. Returns what happened. */
 export function clockTx(db: ShopDb, memberId: string, ctx: Ctx): { db: ShopDb; action: "in" | "out"; record: Attendance } {
   const m = member(db, memberId);
   if (m.status !== "active") fail("state", "Only active staff can clock in");
   const today = dayKey(ctx.now);
   const rec = db.hr.attendance.find(a => a.memberId === memberId && a.date === today);
-  if (rec?.status === "leave") fail("state", "You're on approved leave today");
-  if (rec?.out) fail("state", "You've already clocked out today");
-  if (rec && rec.in) {
-    if (ctx.now.getTime() - new Date(rec.in).getTime() < MIN) fail("state", "You just clocked in");
-    const worked = (ctx.now.getTime() - new Date(rec.in).getTime()) / MIN;
-    const record: Attendance = { ...rec, out: ctx.now.toISOString(), status: rec.status !== "absent" && worked < shiftMinutes(db.hr.settings) / 2 ? "half_day" : rec.status };
-    const d = withHr(db, { attendance: db.hr.attendance.map(a => (a.id === rec.id ? record : a)) });
-    audit(d, { ...ctx, by: m.name }, "hr.clock_out", m.name);
-    return { db: d, action: "out", record };
-  }
-  const record: Attendance = { id: uid("att"), memberId, date: today, in: ctx.now.toISOString(), out: null, status: statusFor(db.hr.settings, ctx.now), by: m.name };
+  const r = clockStep(db.hr.settings, rec, ctx.now);
+  if (r.problem) return fail(r.problem.code, r.problem.msg);
+  const record: Attendance = { id: rec?.id ?? uid("att"), memberId, date: today, ...r.next, by: rec?.by ?? m.name };
   const d = withHr(db, { attendance: [record, ...db.hr.attendance.filter(a => a.id !== rec?.id)] });
-  audit(d, { ...ctx, by: m.name }, "hr.clock_in", m.name, { detail: record.status === "late" ? "late" : undefined });
-  return { db: d, action: "in", record };
+  audit(d, { ...ctx, by: m.name }, r.action === "in" ? "hr.clock_in" : "hr.clock_out", m.name, { detail: r.action === "in" && record.status === "late" ? "late" : undefined });
+  return { db: d, action: r.action, record };
 }
 
 /** Kiosk: the person types their own PIN. */
@@ -103,92 +69,24 @@ export function clockByPinTx(db: ShopDb, pin: string, ctx: Ctx) {
 }
 
 /** A manager sets or corrects a day (forgotten clock-in, absent, half day). Leave days come from leave requests. */
-export function setAttendanceTx(db: ShopDb, input: { memberId: string; date: DayKey; status: AttendanceStatus | "clear"; in?: string; out?: string; note?: string }, ctx: Ctx): ShopDb {
+export function setAttendanceTx(db: ShopDb, input: { memberId: string } & DayEdit, ctx: Ctx): ShopDb {
   const m = member(db, input.memberId);
-  if (input.date > dayKey(ctx.now)) fail("invalid", "You can't mark a future day");
-  if (input.status !== "clear" && input.status !== "absent" && !input.note?.trim() && !input.in) fail("invalid", "Add the clock-in time or a note");
   const rec = db.hr.attendance.find(a => a.memberId === m.id && a.date === input.date);
-  if (rec?.status === "leave" && input.status !== "leave") fail("state", "This day is approved leave. Cancel the leave first.");
-  if (input.status === "leave") fail("invalid", "Leave days come from an approved leave request");
-  const at = (t?: string) => (t ? new Date(`${input.date}T${t}:00+06:00`).toISOString() : null);
+  const r = editDay(rec, input, ctx.now);
+  if (r.problem) return fail(r.problem.code, r.problem.msg);
   let rows = db.hr.attendance.filter(a => a.id !== rec?.id);
-  if (input.status !== "clear") {
-    rows = [{ id: rec?.id ?? uid("att"), memberId: m.id, date: input.date, in: at(input.in) ?? rec?.in ?? null, out: at(input.out) ?? rec?.out ?? null, status: input.status, note: input.note?.trim() || undefined, by: rec?.by ?? ctx.by, editedBy: ctx.by }, ...rows];
-  }
+  if (r.next) rows = [{ id: rec?.id ?? uid("att"), memberId: m.id, date: input.date, ...r.next, by: rec?.by ?? ctx.by, editedBy: ctx.by }, ...rows];
   const d = withHr(db, { attendance: rows });
   audit(d, ctx, "hr.attendance_edit", m.name, { detail: `${input.date} → ${input.status}${input.note ? ` · ${input.note}` : ""}` });
   return d;
 }
 
-export type DayState = AttendanceStatus | "off" | "holiday" | "upcoming" | "unmarked";
-/** What a day was for someone: a record, approved leave, a day off, or absent if it passed with nothing. */
-export function dayState(db: Pick<ShopDb, "hr">, memberId: string, day: DayKey, today: DayKey, joinDate?: DayKey): DayState {
-  const s = db.hr.settings;
-  const rec = db.hr.attendance.find(a => a.memberId === memberId && a.date === day);
-  if (rec) return rec.status;
-  if (approvedLeaveOn(db, memberId, day)) return "leave";
-  if (s.holidays.some(h => h.date === day)) return "holiday";
-  if (s.weeklyOff.includes(weekday(day))) return "off";
-  if (day > today || (joinDate && day < joinDate)) return "upcoming";
-  if (day === today) return "unmarked";
-  return "absent";
-}
-const approvedLeaveOn = (db: Pick<ShopDb, "hr">, memberId: string, day: DayKey) =>
-  db.hr.leaves.find(l => l.memberId === memberId && l.status === "approved" && l.from <= day && l.to >= day);
-
-export type MonthSummary = { workDays: number; present: number; late: number; halfDays: number; absent: number; paidLeave: number; unpaidLeave: number; overtimeHours: number; worked: number };
-export function monthSummary(db: Pick<ShopDb, "hr">, memberId: string, month: string, today: DayKey): MonthSummary {
-  const s = db.hr.settings;
-  const join = db.hr.profiles.find(p => p.memberId === memberId)?.joinDate;
-  const r: MonthSummary = { workDays: workDaysIn(s, month), present: 0, late: 0, halfDays: 0, absent: 0, paidLeave: 0, unpaidLeave: 0, overtimeHours: 0, worked: 0 };
-  let otMin = 0;
-  for (const day of daysOfMonth(month)) {
-    const st = dayState(db, memberId, day, today, join);
-    if (st === "present") r.present++;
-    else if (st === "late") r.late++;
-    else if (st === "half_day") r.halfDays++;
-    else if (st === "absent" && isWorkDay(s, day)) r.absent++;
-    else if (st === "leave" && isWorkDay(s, day)) {
-      const l = approvedLeaveOn(db, memberId, day);
-      const paid = l ? s.leaveTypes.find(t => t.id === l.typeId)?.paid !== false : true;
-      if (paid) r.paidLeave++; else r.unpaidLeave++;
-    }
-    const rec = db.hr.attendance.find(a => a.memberId === memberId && a.date === day);
-    if (rec?.in && rec.out) otMin += Math.max(0, (new Date(rec.out).getTime() - new Date(rec.in).getTime()) / MIN - shiftMinutes(s));
-  }
-  r.worked = r.present + r.late + r.halfDays;
-  r.overtimeHours = s.overtime.enabled ? Math.floor((otMin / 60) * 2) / 2 : 0;
-  return r;
-}
-
 // ── leave ────────────────────────────────────────────────────────────────────────
-/** Work days a leave covers (off days and holidays don't count). */
-export const leaveDays = (s: HrSettings, from: DayKey, to: DayKey) => {
-  let n = 0;
-  for (let d = from; d <= to; d = addDays(d, 1)) if (isWorkDay(s, d)) n++;
-  return n;
-};
-/** Days used and left this year per leave type. */
-export function leaveBalance(db: Pick<ShopDb, "hr">, memberId: string, year: string) {
-  return db.hr.settings.leaveTypes.map(t => {
-    const used = sum(db.hr.leaves.filter(l => l.memberId === memberId && l.typeId === t.id && l.status === "approved" && l.from.startsWith(year)), l => l.days);
-    const pending = sum(db.hr.leaves.filter(l => l.memberId === memberId && l.typeId === t.id && l.status === "pending" && l.from.startsWith(year)), l => l.days);
-    return { type: t, used, pending, left: t.paid ? Math.max(0, t.daysPerYear - used) : Infinity };
-  });
-}
-
-export function requestLeaveTx(db: ShopDb, input: { memberId: string; typeId: string; from: DayKey; to: DayKey; reason: string }, ctx: Ctx): ShopDb {
+export function requestLeaveTx(db: ShopDb, input: LeaveAsk, ctx: Ctx): ShopDb {
   const m = member(db, input.memberId);
-  const t = db.hr.settings.leaveTypes.find(x => x.id === input.typeId) ?? fail("invalid", "Choose a leave type");
-  if (!input.from || !input.to || input.to < input.from) fail("invalid", "The leave must end on or after its first day");
-  if (!input.reason.trim()) fail("invalid", "Give a short reason");
-  const days = leaveDays(db.hr.settings, input.from, input.to);
-  if (!days) fail("invalid", "Those dates are all days off or holidays");
-  if (db.hr.leaves.some(l => l.memberId === m.id && (l.status === "pending" || l.status === "approved") && l.from <= input.to && l.to >= input.from)) fail("duplicate", "This overlaps another leave request");
-  if (t.paid) {
-    const bal = leaveBalance(db, m.id, input.from.slice(0, 4)).find(b => b.type.id === t.id)!;
-    if (days > bal.left - bal.pending) fail("limit_reached", `Only ${Math.max(0, bal.left - bal.pending)} days of ${t.name.toLowerCase()} left this year`);
-  }
+  const r = checkLeave(db, input);
+  if (r.problem) return fail(r.problem.code, r.problem.msg);
+  const { days, type: t } = r;
   const l: LeaveRequest = { id: uid("lv"), memberId: m.id, typeId: t.id, from: input.from, to: input.to, days, reason: input.reason.trim(), status: "pending", at: ctx.now.toISOString(), by: ctx.by };
   const d = withHr(db, { leaves: [l, ...db.hr.leaves] });
   audit(d, ctx, "hr.leave_request", m.name, { detail: `${t.name} · ${input.from} to ${input.to} · ${days} days` });
@@ -197,8 +95,7 @@ export function requestLeaveTx(db: ShopDb, input: { memberId: string; typeId: st
 
 export function decideLeaveTx(db: ShopDb, id: string, decision: "approved" | "rejected" | "cancelled", note: string, ctx: Ctx): ShopDb {
   const l = db.hr.leaves.find(x => x.id === id) ?? fail("not_found", "Leave request not found");
-  if (decision === "cancelled" ? l.status === "rejected" || l.status === "cancelled" : l.status !== "pending") fail("state", "This request was already decided");
-  if (decision === "rejected" && !note.trim()) fail("invalid", "Say why it's rejected");
+  must(checkDecision(l.status, decision, note));
   const m = member(db, l.memberId);
   const next: LeaveRequest = { ...l, status: decision, decidedBy: ctx.by, decidedAt: ctx.now.toISOString(), decisionNote: note.trim() || undefined };
   let attendance = db.hr.attendance;
@@ -206,7 +103,7 @@ export function decideLeaveTx(db: ShopDb, id: string, decision: "approved" | "re
   const inRange = (a: Attendance) => a.memberId === l.memberId && a.date >= l.from && a.date <= l.to;
   if (decision === "approved") {
     attendance = attendance.filter(a => !inRange(a));
-    for (let day = l.from; day <= l.to; day = addDays(day, 1)) if (isWorkDay(db.hr.settings, day)) attendance = [{ id: uid("att"), memberId: l.memberId, date: day, status: "leave", note: l.reason, by: ctx.by }, ...attendance];
+    for (const day of daysBetween(l.from, l.to)) if (isWorkDay(db.hr.settings, day)) attendance = [{ id: uid("att"), memberId: l.memberId, date: day, status: "leave", note: l.reason, by: ctx.by }, ...attendance];
   }
   if (decision === "cancelled" && l.status === "approved") attendance = attendance.filter(a => !(inRange(a) && a.status === "leave"));
   const d = withHr(db, { leaves: db.hr.leaves.map(x => (x.id === id ? next : x)), attendance });
@@ -215,13 +112,9 @@ export function decideLeaveTx(db: ShopDb, id: string, decision: "approved" | "re
 }
 
 // ── advances ─────────────────────────────────────────────────────────────────────
-export const advanceLeft = (a: SalaryAdvance) => a.amount - a.recovered;
 export function giveAdvanceTx(db: ShopDb, input: { memberId: string; amount: number; perMonth: number; note?: string; branchId: string; method: PayProfile["payMethod"] }, ctx: Ctx): ShopDb {
   const m = member(db, input.memberId);
-  if (!(input.amount > 0)) fail("invalid", "Enter the advance amount");
-  if (!(input.perMonth > 0) || input.perMonth > input.amount) fail("invalid", "The monthly cut must be more than zero and no more than the advance");
-  const p = profileOf(db, m.id);
-  if (p && p.baseSalary > 0 && input.perMonth > p.baseSalary) fail("invalid", "The monthly cut can't be more than the salary");
+  must(checkAdvance(input, profileOf(db, m.id)?.baseSalary ?? 0));
   const { db: d1, expense } = addExpenseTx(db, { branchId: input.branchId, categoryId: salaryCategory(db), amount: input.amount, method: payMethod(input.method), vendor: m.name, note: `Salary advance${input.note ? ` · ${input.note}` : ""}` }, ctx);
   const a: SalaryAdvance = { id: uid("adv"), memberId: m.id, amount: Math.round(input.amount), perMonth: Math.round(input.perMonth), recovered: 0, note: input.note?.trim() || undefined, at: ctx.now.toISOString(), by: ctx.by, expenseId: expense.id };
   const d = withHr(d1, { advances: [a, ...db.hr.advances] });
@@ -232,49 +125,8 @@ const salaryCategory = (db: ShopDb) => (db.expenseCategories.find(c => c.id === 
 const payMethod = (m: PayProfile["payMethod"]) => (m === "bank" ? "bank" : m) as Parameters<typeof addExpenseTx>[1]["method"];
 
 // ── payroll ──────────────────────────────────────────────────────────────────────
-const round = (x: number) => Math.round(x);
-/** One person's pay for a month: base + allowances + meals + overtime − absence, late and advance cuts. */
-export function computeLine(db: Pick<ShopDb, "hr" | "members">, m: Member, month: string, today: DayKey, adjustment = 0, adjustmentNote?: string): PayLine {
-  const s = db.hr.settings;
-  const p = db.hr.profiles.find(x => x.memberId === m.id);
-  const base = p?.baseSalary ?? 0;
-  const sm = monthSummary(db, m.id, month, today);
-  const dayRate = sm.workDays ? base / sm.workDays : 0;
-  const hourRate = dayRate / (shiftMinutes(s) / 60);
-  const worked = sm.present + sm.late + sm.halfDays * 0.5;
-  const earnings: PayItem[] = [{ label: "Basic salary", amount: base }];
-  for (const a of p?.allowances ?? []) earnings.push({ label: a.name, amount: round(a.per === "month" ? a.amount : a.amount * worked) });
-  if (p?.mealEligible !== false && s.mealPerDay > 0 && sm.worked > 0) earnings.push({ label: `Meal allowance (${sm.worked} days)`, amount: s.mealPerDay * sm.worked });
-  if (s.overtime.enabled && sm.overtimeHours > 0) earnings.push({ label: `Overtime (${sm.overtimeHours} h)`, amount: round(hourRate * s.overtime.multiplier * sm.overtimeHours) });
-  if (adjustment > 0) earnings.push({ label: adjustmentNote || "Bonus", amount: adjustment });
-  const deductions: PayItem[] = [];
-  const missed = sm.absent + sm.unpaidLeave + sm.halfDays * 0.5;
-  if (s.deductAbsence && missed > 0) deductions.push({ label: `Absent / unpaid (${missed} days)`, amount: round(dayRate * missed) });
-  const lateCuts = s.lateDaysPerDeduction > 0 ? Math.floor(sm.late / s.lateDaysPerDeduction) : 0;
-  if (lateCuts > 0) deductions.push({ label: `Late ${sm.late} times (${lateCuts} day${lateCuts > 1 ? "s" : ""})`, amount: round(dayRate * lateCuts) });
-  if (adjustment < 0) deductions.push({ label: adjustmentNote || "Deduction", amount: -adjustment });
-  const gross = sum(earnings, e => e.amount);
-  // advances are cut last, and never take the pay below zero
-  let room = Math.max(0, gross - sum(deductions, d => d.amount));
-  const advanceRecovery: PayLine["advanceRecovery"] = [];
-  for (const a of db.hr.advances.filter(x => x.memberId === m.id && advanceLeft(x) > 0).sort((x, y) => x.at.localeCompare(y.at))) {
-    const amt = Math.min(a.perMonth, advanceLeft(a), room);
-    if (amt <= 0) break;
-    advanceRecovery.push({ advanceId: a.id, amount: amt });
-    room -= amt;
-  }
-  if (advanceRecovery.length) deductions.push({ label: "Advance repayment", amount: sum(advanceRecovery, r => r.amount) });
-  return {
-    memberId: m.id, name: m.name, designation: p?.designation, base, workDays: sm.workDays, present: sm.present, late: sm.late, halfDays: sm.halfDays,
-    absent: sm.absent, paidLeave: sm.paidLeave, unpaidLeave: sm.unpaidLeave, overtimeHours: sm.overtimeHours, earnings, deductions, adjustment,
-    adjustmentNote, gross, net: Math.max(0, gross - sum(deductions, d => d.amount)), advanceRecovery,
-  };
-}
-
 export function createPayrollTx(db: ShopDb, month: string, ctx: Ctx): { db: ShopDb; run: PayrollRun } {
-  if (!/^\d{4}-\d{2}$/.test(month)) fail("invalid", "Pick a month");
-  if (month > dayKey(ctx.now).slice(0, 7)) fail("invalid", "You can't run payroll for a future month");
-  if (db.hr.payroll.some(r => r.month === month)) fail("duplicate", "There's already a payroll for this month");
+  must(checkPayrollMonth(month, dayKey(ctx.now), db.hr.payroll.map(r => r.month)));
   const people = hrMembers(db).filter(m => (profileOf(db, m.id)?.baseSalary ?? 0) > 0);
   if (!people.length) fail("state", "Set a salary for at least one staff member first");
   const d = { ...db, seq: { ...db.seq } };

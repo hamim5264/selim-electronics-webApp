@@ -4,6 +4,7 @@ import type { INestApplication } from "@nestjs/common";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ENV } from "../src/config/env.js";
+import { TokenService } from "../src/common/auth/token.service.js";
 import { hashSecret } from "../src/common/crypto/passwords.js";
 import { totpAt } from "../src/common/crypto/totp.js";
 import { newId } from "../src/common/ids.js";
@@ -138,6 +139,27 @@ describe("tills and PIN switching", () => {
     const ctx = await t.get(`/t/${slug}/context`); // the till now acts as that member
     expect(ctx.status).toBe(200);
     expect(ctx.body.member.id).toBe(memberId);
+  });
+
+  it("renews a PIN sign-in on the same till only", async () => {
+    const t = till();
+    const inn = (await t.send("POST", `/t/${slug}/till/switch`, { memberId, pin: "4821" }, { "x-device-token": deviceToken })).body;
+    const renew = (token: string, device = deviceToken) => till().send("POST", `/t/${slug}/till/renew`, {}, { "x-device-token": device, authorization: `Bearer ${token}` });
+    const next = await renew(inn.accessToken);
+    expect(next.status).toBe(200);
+    expect((await renew(next.body.accessToken)).body.memberId).toBe(memberId);
+    const other = (await owner.send("POST", `/t/${slug}/devices`, { name: "Other till" }, { "idempotency-key": key() })).body.deviceToken;
+    expect((await renew(inn.accessToken, other)).status).toBe(401);
+    // an ordinary sign-in is renewed with its refresh cookie, never this way
+    const tokens = app.get(TokenService);
+    const userId = inn.userId;
+    const deviceId = (await tokens.verify(inn.accessToken, "shop")).did;
+    // back after an hour without a connection: the token ran out, the PIN still counts
+    const old = await tokens.sign({ sub: userId, aud: "shop", did: deviceId, pin: Math.floor(Date.now() / 1000) - 2 * 3600 }, -3600);
+    expect((await till().send("GET", `/t/${slug}/context`, undefined, { authorization: `Bearer ${old}` })).status).toBe(401);
+    expect((await renew(old)).status).toBe(200);
+    expect((await renew(await tokens.sign({ sub: userId, aud: "shop" }))).status).toBe(401);
+    expect((await renew(await tokens.sign({ sub: userId, aud: "shop", did: deviceId, pin: Math.floor(Date.now() / 1000) - 13 * 3600 }))).status).toBe(401);
   });
 
   it("locks the PIN after 5 wrong tries; the owner's reset clears it", async () => {
@@ -299,7 +321,7 @@ describe("platform team", () => {
 
     const c = client(url);
     expect((await c.post("/platform/auth/login", { email, password: "chosen-password-1" })).status).toBe(401);
-    expect((await c.post("/platform/auth/invite/check", { token })).body).toEqual({ name: "New Person", email });
+    expect((await c.post("/platform/auth/invite/check", { token })).body).toEqual({ name: "New Person", email, purpose: "invite" });
     expect((await c.post("/platform/auth/invite/accept", { token, password: "short" })).status).toBe(400);
     expect((await c.post("/platform/auth/invite/accept", { token, password: "chosen-password-1" })).status).toBe(204);
     expect((await c.post("/platform/auth/invite/accept", { token, password: "chosen-password-1" })).status).toBe(404);
@@ -337,7 +359,7 @@ describe("OpenAPI", () => {
 
 describe("throttle", () => {
   it("answers 429 once an IP passes its budget, but never counts health checks", async () => {
-    const small = await startApp({ THROTTLE_PER_MIN: "5" });
+    const small = await startApp({ THROTTLE_PER_MIN: "5", STOREFRONT_KEY: "the-storefront-server-key" });
     try {
       const c = client(small.url);
       for (let i = 0; i < 8; i++) expect((await c.get("/health")).status).toBe(200);
@@ -346,6 +368,11 @@ describe("throttle", () => {
       for (let i = 0; i < 12; i++) codes.push((await c.get("/catalog")).status);
       expect(codes.slice(0, 5).filter((s) => s === 200).length).toBe(5);
       expect(codes).toContain(429);
+      // The storefront server asks for every visitor from one address: its key lets it read, nothing else.
+      const as = (key: string, method = "GET") => c.send(method, method === "GET" ? "/catalog" : "/auth/login", undefined, { "x-storefront-key": key });
+      expect((await as("the-storefront-server-key")).status).toBe(200);
+      expect((await as("a-wrong-key")).status).toBe(429);
+      expect((await as("the-storefront-server-key", "POST")).status).toBe(429);
     } finally {
       await small.app.close();
     }

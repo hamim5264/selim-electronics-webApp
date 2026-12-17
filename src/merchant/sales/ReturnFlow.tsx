@@ -1,15 +1,23 @@
 // Returns and exchanges (docs/phase-C §5.3): find the sale, pick lines and quantities, restock or mark
 // defective, refund to the original tender, cash, khata or store credit; exchange = return + new sale in one step.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useEntitlement } from "../../entitlements";
 import { UpgradeCard } from "../../entitlements/ui";
 import { useLocale } from "../../i18n";
 import { toAsciiDigits } from "../../i18n/format";
 import { mockNow } from "../../data/mock/store";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { exchangeTx, priceCart, refundFor, returnable, returnSaleTx, trxSeen } from "../../data/shop/core";
+import { ApiError } from "../../api/client";
+import { errorText } from "../../data/shop/actions";
+import { refreshAfter, shopConnected } from "../../data/shop/connected";
+import { priceCart, refundFor, returnable, trxSeen } from "../../data/shop/core";
+import type { Approved } from "../../data/shop/outbox";
+import { useTillActions } from "../../data/shop/tillActions";
+import { lookupSales, serialsOut, useSale, useTrxUsed } from "../../data/shop/useSales";
+import { PackQtyInput, usePackUnits, useQtyText } from "../PackQty";
+import { lineCount, packsOf, repriceLines, switchUnit, withCount } from "../pos/cartLines";
 import { drawerSession } from "../../data/shop/money";
-import { useShop } from "../../data/shop/store";
+import { useSaleFeatures } from "../money/shared";
+import { useShop, useShopTenant } from "../../data/shop/store";
 import type { CartLine, Product, Sale, SaleReturn, Tender } from "../../data/shop/types";
 import Button from "../../ui/Button";
 import { ProductThumb } from "../../ui/Avatar";
@@ -17,7 +25,9 @@ import Icon from "../../ui/Icon";
 import Sheet, { Dialog } from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
 import { useActor, useCan } from "../access";
-import { PinDialog, ProductPicker, QtyInput, branchLabel, printNode, productName, useScanner } from "../kit";
+import { PinDialog, ProductPicker, QtyInput, branchLabel, printNode, productName, unitName, useScanner } from "../kit";
+import { useCashDrawer } from "../print";
+import ScanButton from "../devices/ScanButton";
 import { CreditNoteView, tenderLabel, usePrintReceipt } from "./Receipt";
 import { PAY_TENDERS, SaleStatusBadge, needsTrx } from "./shared";
 
@@ -38,7 +48,7 @@ export default function ReturnFlow({ open, onClose, saleId, onDone }: { open: bo
       ) : picked ? (
         <ReturnForm key={picked} saleId={picked} exchange={exchange} setExchange={setExchange} onBack={saleId ? undefined : () => setPicked(null)} onClose={onClose} onDone={onDone} />
       ) : (
-        <Lookup onPick={setPicked} />
+        shopConnected ? <ServerLookup onPick={setPicked} /> : <Lookup onPick={setPicked} />
       )}
     </Sheet>
   );
@@ -46,7 +56,7 @@ export default function ReturnFlow({ open, onClose, saleId, onDone }: { open: bo
 
 // ── step 1: find the sale ───────────────────────────────────────────────────────
 function Lookup({ onPick }: { onPick: (id: string) => void }) {
-  const { tr, bn, money, date } = useLocale();
+  const { tr, bn } = useLocale();
   const db = useShop(d => d);
   const toast = useToast();
   const [q, setQ] = useState("");
@@ -67,27 +77,65 @@ function Lookup({ onPick }: { onPick: (id: string) => void }) {
     if (hit) onPick(hit.id);
     else toast(tr("No sale found for {c}", "{c} এর কোনো বিক্রি নেই", { c }), "error");
   };
-  useScanner(findCode);
-  const cust = (id?: string | null) => db.customers.find(c => c.id === id);
+  const name = (x: Sale) => { const c = db.customers.find(y => y.id === x.customerId); return c ? (bn && c.nameBn ? c.nameBn : c.nameEn) : tr("Walk-in", "সাধারণ গ্রাহক"); };
+  return <LookupView q={q} setQ={setQ} results={results} name={name} onPick={onPick} onCode={findCode} />;
+}
+
+/** The server looks in invoice and receipt numbers, phones, names, serials and TrxIDs, at the branches this person works at. */
+function ServerLookup({ onPick }: { onPick: (id: string) => void }) {
+  const { tr } = useLocale();
+  const tenant = useShopTenant();
+  const toast = useToast();
+  const [q, setQ] = useState("");
+  const [state, setState] = useState<{ rows: Sale[]; loading: boolean; error: string }>({ rows: [], loading: true, error: "" });
+  useEffect(() => {
+    let live = true;
+    setState(s => ({ ...s, loading: true, error: "" }));
+    const id = setTimeout(() => {
+      lookupSales(tenant, q.trim()).then(rows => live && setState({ rows, loading: false, error: "" })).catch(e => live && setState({ rows: [], loading: false, error: errorText(e) }));
+    }, q ? 250 : 0);
+    return () => { live = false; clearTimeout(id); };
+  }, [tenant, q]);
+  const findCode = async (code: string) => {
+    const c = code.trim();
+    try {
+      const rows = await lookupSales(tenant, c);
+      const exact = rows.filter(x => [x.invoiceNo, x.receiptNo].some(n => n?.toLowerCase() === c.toLowerCase()) || x.lines.some(l => l.serialNos?.includes(c)));
+      const hit = exact.length === 1 ? exact[0] : rows.length === 1 ? rows[0] : undefined;
+      if (hit) onPick(hit.id);
+      else if (rows.length) setQ(c);
+      else toast(tr("No sale found for {c}", "{c} এর কোনো বিক্রি নেই", { c }), "error");
+    } catch (e) { toast(errorText(e), "error"); }
+  };
+  return <LookupView q={q} setQ={setQ} results={state.rows} loading={state.loading} error={state.error} name={x => x.customerName || tr("Walk-in", "সাধারণ গ্রাহক")} onPick={onPick} onCode={c => void findCode(c)} />;
+}
+
+function LookupView({ q, setQ, results, loading = false, error = "", name, onPick, onCode }: {
+  q: string; setQ: (q: string) => void; results: Sale[]; loading?: boolean; error?: string; name: (s: Sale) => string; onPick: (id: string) => void; onCode: (code: string) => void;
+}) {
+  const { tr, money, date } = useLocale();
+  useScanner(onCode);
   return (
     <div className="space-y-3">
       <p className="text-[13px] text-neutral-600">{tr("Find the original sale by invoice number, customer phone or name. You can also scan the receipt or an IMEI.", "চালান নম্বর, গ্রাহকের ফোন বা নাম দিয়ে বিক্রি খুঁজুন। রসিদ বা IMEI স্ক্যানও করতে পারেন।")}</p>
       <label className="flex h-12 items-center gap-2 rounded-xl border border-neutral-200 px-3 focus-within:border-black">
         <Icon name="search" size={16} className="text-neutral-400" />
-        <input data-autofocus aria-label={tr("Find sale", "বিক্রি খুঁজুন")} value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && q.trim()) { if (results.length === 1) onPick(results[0].id); else findCode(q); } }}
+        <input data-autofocus aria-label={tr("Find sale", "বিক্রি খুঁজুন")} value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && q.trim()) { if (results.length === 1 && !loading) onPick(results[0].id); else onCode(q); } }}
           placeholder={tr("BR1-2026-000123 or 017…", "BR1-2026-000123 বা ০১৭…")} className="h-full min-w-0 flex-1 bg-transparent text-[14px] outline-none" />
+        <ScanButton small onCode={onCode} />
       </label>
-      <div className="text-[11.5px] font-semibold uppercase tracking-wide text-neutral-400">{s ? tr("Matches", "মিল") : tr("Recent sales", "সাম্প্রতিক বিক্রি")}</div>
+      <div className="text-[11.5px] font-semibold uppercase tracking-wide text-neutral-400">{q.trim() ? tr("Matches", "মিল") : tr("Recent sales", "সাম্প্রতিক বিক্রি")}</div>
       <ul className="divide-y divide-neutral-100 rounded-xl border border-neutral-200">
-        {results.length === 0 && <li className="p-6 text-center text-[13px] text-neutral-500">{tr("No returnable sale matches", "ফেরতযোগ্য কোনো বিক্রি মেলেনি")}</li>}
+        {error && <li role="alert" className="p-6 text-center text-[13px] text-red-600">{error}</li>}
+        {loading && results.length === 0 && <li className="p-6 text-center text-[13px] text-neutral-500">{tr("Looking…", "খোঁজা হচ্ছে…")}</li>}
+        {!loading && !error && results.length === 0 && <li className="p-6 text-center text-[13px] text-neutral-500">{tr("No returnable sale matches", "ফেরতযোগ্য কোনো বিক্রি মেলেনি")}</li>}
         {results.map(x => {
-          const c = cust(x.customerId);
           return (
             <li key={x.id}>
               <button onClick={() => onPick(x.id)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-neutral-50">
                 <span className="min-w-0 flex-1">
                   <span className="block font-mono text-[13px] font-semibold text-black">{x.invoiceNo}</span>
-                  <span className="block truncate text-[12px] text-neutral-500">{date(x.createdAt, true)} · {c ? (bn && c.nameBn ? c.nameBn : c.nameEn) : tr("Walk-in", "সাধারণ গ্রাহক")}</span>
+                  <span className="block truncate text-[12px] text-neutral-500">{date(x.createdAt, true)} · {name(x)}</span>
                 </span>
                 <span className="text-right">
                   <span className="block text-[13.5px] font-semibold">{money(x.total)}</span>
@@ -105,51 +153,82 @@ function Lookup({ onPick }: { onPick: (id: string) => void }) {
 // ── step 2: lines, refund, exchange ─────────────────────────────────────────────
 function ReturnForm({ saleId, exchange, setExchange, onBack, onClose, onDone }: { saleId: string; exchange: boolean; setExchange: (v: boolean) => void; onBack?: () => void; onClose: () => void; onDone?: () => void }) {
   const { tr, bn, money, num, date } = useLocale();
-  const { tenant } = useEntitlement();
+  const { tenant, can } = useEntitlement();
   const db = useShop(d => d);
-  const run = useShopRun();
+  const actions = useTillActions();
   const toast = useToast();
-  const printReceipt = usePrintReceipt();
-  const sale = db.sales.find(s => s.id === saleId);
+  const printReceipt = usePrintReceipt(), cashDrawer = useCashDrawer();
+  const { sale, customer, loading, error } = useSale(saleId);
   const [sel, setSel] = useState<Record<number, LineSel>>({});
   const [reason, setReason] = useState("");
   const canDo = useCan();
   const { member: actor } = useActor();
-  const [approvedBy, setApprovedBy] = useState<string | null>(() => (canDo("sales.return.after_window") ? actor.name : null));
+  const [approval, setApproval] = useState<Approved | null>(null);
+  const approvedBy = approval?.by ?? (canDo("sales.return.after_window") ? actor.name : null);
+  /** one id per exchange, however often the button is pressed */ const exchangeId = useRef<string>(crypto.randomUUID());
   const [pin, setPin] = useState(false);
   const firstTender = (sale?.payments.find(p => p.method !== "exchange")?.method ?? "cash") as Tender;
-  const [refundMethod, setRefundMethod] = useState<RefundMethod>(firstTender === "gift_card" ? "cash" : firstTender);
+  const [refundPick, setRefundMethod] = useState<RefundMethod | null>(null); // the sale may still be loading
+  const features = useSaleFeatures();
+  const [refundTrx, setRefundTrx] = useState("");
   const [newLines, setNewLines] = useState<CartLine[]>([]);
   const [picker, setPicker] = useState(false);
   const [serialFor, setSerialFor] = useState<Product | null>(null);
-  const [payMethod, setPayMethod] = useState<(typeof PAY_TENDERS)[number]>("cash");
+  const [payMethod, setPayMethod] = useState<(typeof PAY_TENDERS)[number] | "khata">("cash");
+  /** the difference goes over the customer's credit limit: a manager's PIN, then it is sent again */
+  const [overLimit, setOverLimit] = useState<{ ask: string | null; given: Approved | null; send: boolean }>({ ask: null, given: null, send: false });
+  const again = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => { if (overLimit.send) { setOverLimit(c => ({ ...c, send: false })); void again.current(); } }, [overLimit.send]);
   const [trxId, setTrxId] = useState("");
   const [tendered, setTendered] = useState("");
   const [done, setDone] = useState<{ ret: SaleReturn; sale?: Sale } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (!sale) return <p className="text-[13px] text-neutral-500">{tr("Sale not found", "বিক্রি পাওয়া যায়নি")}</p>;
+  const [trxUsed] = useTrxUsed([exchange && needsTrx(payMethod) ? trxId : ""]);
+
+  if (!sale) return <p className="text-[13px] text-neutral-500">{loading ? tr("Loading…", "লোড হচ্ছে…") : error || tr("Sale not found", "বিক্রি পাওয়া যায়নি")}</p>;
   const now = mockNow();
   const ageDays = (now.getTime() - new Date(sale.createdAt).getTime()) / 86400000;
   const outOfWindow = ageDays > db.settings.returnWindowDays;
-  const customer = db.customers.find(c => c.id === sale.customerId);
   const rows = returnable(sale);
   const product = (id: string) => db.products.find(p => p.id === id);
   const chosen = Object.entries(sel).map(([i, v]) => ({ index: Number(i), ...v })).filter(l => l.qty > 0);
   const credit = chosen.reduce((s, l) => s + refundFor(sale.lines[l.index], l.qty), 0);
-  const serialMissing = chosen.some(l => product(sale.lines[l.index].productId)?.tracking === "serial" && l.serialIds.length !== l.qty);
-  const newTotal = newLines.length ? priceCart(db, newLines).total : 0;
+  /** sold with serial numbers: which ones come back is picked, not counted */
+  const bySerial = (line: Sale["lines"][number]) => !!line.serialIds?.length || product(line.productId)?.tracking === "serial";
+  const serialMissing = chosen.some(l => bySerial(sale.lines[l.index]) && l.serialIds.length !== l.qty);
+  // the customer's price list counts here as it does at the till
+  const listsOn = can("catalog.price_lists");
+  const pricedLines = repriceLines(db, newLines, customer ?? null, listsOn, !!features.groups);
+  const packUnits = usePackUnits(), qtyText = useQtyText();
+  // on the server an exchange gets the offers a new sale would get, for the customer of this sale
+  const pricing = customer && !db.customers.some(c => c.id === customer.id) ? { ...db, customers: [...db.customers, customer] } : db;
+  const newTotal = newLines.length ? priceCart(pricing, pricedLines, undefined, shopConnected ? { now, customerId: sale.customerId, features } : undefined).total : 0;
   const applied = Math.min(credit, newTotal);
   const due = exchange ? newTotal - applied : 0;
   const refundBack = exchange ? credit - applied : credit;
-  const dupe = needsTrx(payMethod) && trxId.trim() ? trxSeen(db, trxId, now) : undefined;
+  const dupe = needsTrx(payMethod) && trxId.trim() ? trxUsed ?? trxSeen(db, trxId, now)?.invoiceNo : undefined;
   const tenderedPaisa = Math.round((Number(toAsciiDigits(tendered).replace(/[^\d.]/g, "")) || 0) * 100);
-  const refundOptions: { value: RefundMethod; label: string; disabled?: boolean }[] = [
+  const original = (m: Tender) => `${tr("Original", "আগের মাধ্যম")}: ${tenderLabel(m, bn)}`;
+  /** a card and points get back no more than they paid */
+  const paidWith = (m: Tender) => sale.payments.filter(p => p.method === m).reduce((s, p) => s + p.amount, 0);
+  const balances = (["gift_card", "loyalty"] as Tender[]).filter(m => paidWith(m) > 0);
+  const payTenders = [...PAY_TENDERS, ...(shopConnected && customer && can("khata.core") ? ["khata" as const] : [])];
+  const refundOptions: { value: RefundMethod; label: string; disabled?: boolean }[] = shopConnected ? [
+    ...(needsTrx(firstTender) ? [{ value: firstTender as RefundMethod, label: original(firstTender) }] : []),
+    ...balances.map(m => ({ value: m as RefundMethod, label: original(m), disabled: refundBack > paidWith(m) })),
+    { value: "cash", label: tenderLabel("cash", bn) },
+    ...(can("khata.core") ? [{ value: "khata" as RefundMethod, label: firstTender === "khata" ? original("khata") : tenderLabel("khata", bn), disabled: !customer }] : []),
+    { value: "store_credit", label: tenderLabel("store_credit", bn), disabled: !customer },
+  ] : [
     { value: firstTender, label: `${tr("Original", "আগের মাধ্যম")}: ${tenderLabel(firstTender, bn)}` },
     ...(firstTender !== "cash" ? [{ value: "cash" as RefundMethod, label: tenderLabel("cash", bn) }] : []),
     ...(firstTender !== "khata" ? [{ value: "khata" as RefundMethod, label: tenderLabel("khata", bn), disabled: !customer }] : []),
     { value: "store_credit", label: tenderLabel("store_credit", bn), disabled: !customer },
   ];
+  const usual = refundOptions.find(o => o.value === firstTender && !o.disabled)?.value ?? "cash";
+  const picked = refundPick && !refundOptions.find(o => o.value === refundPick)?.disabled ? refundPick : null;
+  const refundMethod: RefundMethod = picked ?? (shopConnected ? usual : firstTender === "gift_card" ? "cash" : firstTender);
   const setLine = (i: number, patch: Partial<LineSel>) => setSel(prev => ({ ...prev, [i]: { ...(prev[i] ?? { qty: 0, restock: true, serialIds: [] }), ...patch } }));
 
   const problems: string[] = [];
@@ -162,36 +241,44 @@ function ReturnForm({ saleId, exchange, setExchange, onBack, onClose, onDone }: 
   if (exchange && due > 0 && payMethod === "cash" && tendered && tenderedPaisa < due) problems.push(tr("Cash is less than due", "নগদ কম"));
   if (refundBack > 0 && (refundMethod === "khata" || refundMethod === "store_credit") && !customer) problems.push(tr("Credit refunds need a customer", "ক্রেডিটের জন্য গ্রাহক লাগবে"));
 
-  const submit = () => {
+  const session = drawerSession(db, sale.branchId);
+  const submit = async () => {
+    if (busy) return;
     setBusy(true);
     try {
-      const retInput = { saleId: sale.id, lines: chosen.map(l => ({ index: l.index, qty: l.qty, restock: l.restock, serialIds: l.serialIds.length ? l.serialIds : undefined })), reason, approvedBy };
+      const retInput = { saleId: sale.id, lines: chosen.map(l => ({ index: l.index, qty: l.qty, restock: l.restock, serialIds: l.serialIds.length ? l.serialIds : undefined })), reason, approvedBy, approvals: [approval, overLimit.given].filter(a => a !== null), sessionId: session?.id ?? null };
+      const refundTrxId = needsTrx(refundMethod) ? refundTrx.trim() || undefined : undefined;
       if (!exchange) {
-        const r = run((d, ctx) => returnSaleTx(d, { ...retInput, refunds: [{ method: refundMethod, amount: credit }], sessionId: drawerSession(d, sale.branchId)?.id ?? null }, ctx));
+        const r = await actions.giveBack({ ...retInput, refunds: [{ method: refundMethod, amount: credit, trxId: refundTrxId }] });
+        if (r.ret.refunds.some(x => x.method === "cash")) cashDrawer();
         setDone({ ret: r.ret });
         toast(tr("Return {n} saved · refund {a}", "ফেরত {n} সংরক্ষিত · ফেরত {a}", { n: r.ret.number, a: money(r.ret.total) }));
       } else {
         const payAmount = payMethod === "cash" && tenderedPaisa > due ? tenderedPaisa : due;
         const payments = due > 0 ? [{ method: payMethod as Tender, amount: payAmount, trxId: needsTrx(payMethod) ? trxId.trim() : undefined }] : [];
-        const reg = tenant.registers.find(r => r.branchId === sale.branchId)?.id ?? "";
-        const r = run((d, ctx) => {
-          // money moves through the branch's open drawer, if there is one
-          const ses = drawerSession(d, sale.branchId);
-          return exchangeTx(d, { ...retInput, sessionId: ses?.id ?? null }, { idempotencyKey: `ex-${sale.id}-${Date.now()}`, branchId: sale.branchId, registerId: ses?.registerId ?? reg, cashierId: sale.cashierId, customerId: sale.customerId, lines: newLines, payments, approvedBy, sessionId: ses?.id ?? null }, refundMethod, ctx);
-        });
+        // money moves through the branch's open drawer, if there is one
+        const registerId = session?.registerId ?? tenant.registers.find(r => r.branchId === sale.branchId)?.id ?? "";
+        const r = await actions.exchange({ ...retInput, id: exchangeId.current, registerId, newLines: pricedLines, newTotal, payments, refundMethod, refundTrxId });
+        if ([...r.ret.refunds, ...r.sale.payments].some(x => x.method === "cash")) cashDrawer();
         setDone({ ret: r.ret, sale: r.sale });
         toast(tr("Exchange done · new invoice {n}", "এক্সচেঞ্জ সম্পন্ন · নতুন চালান {n}", { n: r.sale.invoiceNo }));
       }
       onDone?.();
     } catch (e) {
+      if (e instanceof ApiError && e.code === "approval_required") { setApproval(null); setPin(true); }
+      if (e instanceof ApiError && e.code === "credit_limit") { setOverLimit({ ask: e.message, given: null, send: false }); return; }
+      if (e instanceof ApiError && !e.unreachable) void refreshAfter(tenant, ["setup", "products", "stock", "customers", "promotions", "settings", "sessions"]); // the shop changed meanwhile
       toast(errorText(e), "error");
     } finally {
       setBusy(false);
     }
   };
 
+  again.current = submit;
+
   if (done) {
     const s = db.sales.find(x => x.id === sale.id) ?? sale;
+    const newCredit = done.ret.refunds.some(r => r.method === "store_credit") ? db.giftCards.find(g => g.kind === "store_credit" && g.status === "active" && g.customerId === sale.customerId) : undefined;
     return (
       <div className="space-y-4 text-center">
         <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-black text-brand"><Icon name="check" size={26} stroke={2.4} /></span>
@@ -200,6 +287,7 @@ function ReturnForm({ saleId, exchange, setExchange, onBack, onClose, onDone }: 
           <div className="font-mono text-[20px] font-bold">{done.ret.number}</div>
           <div className="mt-1 text-[14px]">{tr("Return value", "ফেরত মূল্য")}: <b>{money(done.ret.total)}</b></div>
           {done.ret.refunds.map((r, i) => <div key={i} className="text-[13px] text-neutral-600">{tenderLabel(r.method, bn)}: {money(r.amount)}</div>)}
+          {newCredit && <div className="mt-1 text-[13px]">{tr("Store credit code", "স্টোর ক্রেডিট কোড")}: <b className="font-mono">{newCredit.code}</b> · {money(newCredit.balance)}</div>}
           {done.sale && <div className="mt-2 text-[13.5px]">{tr("New invoice", "নতুন চালান")}: <b className="font-mono">{done.sale.invoiceNo}</b> · {money(done.sale.total)}</div>}
         </div>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -245,25 +333,25 @@ function ReturnForm({ saleId, exchange, setExchange, onBack, onClose, onDone }: 
           {rows.map(({ index, line, left }) => {
             const p = product(line.productId);
             const v = sel[index] ?? { qty: 0, restock: true, serialIds: [] };
-            const serials = (line.serialIds ?? []).map(id => db.serials.find(s => s.id === id)).filter(s => s && s.status === "sold");
+            const serials = shopConnected ? serialsOut(db, sale, line) : (line.serialIds ?? []).map(id => db.serials.find(s => s.id === id)).filter(s => !!s && s.status === "sold").map(s => ({ id: s!.id, serial: s!.serial }));
             return (
               <li key={index} className={`rounded-2xl border p-3 ${v.qty > 0 ? "border-black" : "border-neutral-200"} ${left <= 0 ? "opacity-50" : ""}`}>
-                <div className="flex items-start gap-3">
+                <div className="flex flex-wrap items-start gap-3">
                   <ProductThumb src={p?.img} name={line.nameSnapshot} size={40} className="rounded-lg" />
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-[140px] flex-1">
                     <div className="text-[13.5px] font-semibold text-black">{p ? productName(db, p, bn) : line.nameSnapshot}</div>
-                    <div className="text-[12px] text-neutral-500">{num(line.qty)} × {money(line.unitPrice)} · {tr("paid", "পরিশোধ")} {money(line.total)}{(line.returnedQty ?? 0) > 0 ? ` · ${tr("returned", "ফেরত")} ${num(line.returnedQty ?? 0)}` : ""}</div>
+                    <div className="text-[12px] text-neutral-500">{qtyText(line)} × {money(line.pack?.price ?? line.unitPrice)} · {tr("paid", "পরিশোধ")} {money(line.total)}{(line.returnedQty ?? 0) > 0 ? ` · ${tr("returned", "ফেরত")} ${qtyText(line, line.returnedQty ?? 0)}` : ""}</div>
                   </div>
-                  {left > 0 && p?.tracking !== "serial" && <QtyInput size="sm" value={v.qty} min={0} max={left} decimals={line.qty % 1 ? 3 : 0} onChange={n => setLine(index, { qty: n })} label={tr("Return quantity", "ফেরতের পরিমাণ")} />}
-                  {left > 0 && p?.tracking === "serial" && <span className="text-[12px] font-semibold text-neutral-500">{num(v.serialIds.length)}/{num(left)}</span>}
+                  {left > 0 && !bySerial(line) && <PackQtyInput value={v.qty} max={left} decimals={line.qty % 1 ? 3 : 0} units={line.pack ? [{ id: line.pack.unitId, name: (bn && line.pack.nameBn) || line.pack.name, factor: line.pack.factor }] : []} start={line.pack?.unitId} piece={unitName(db, line.unitId, bn)} onChange={n => setLine(index, { qty: n })} label={tr("Return quantity", "ফেরতের পরিমাণ")} />}
+                  {left > 0 && bySerial(line) && <span className="text-[12px] font-semibold text-neutral-500">{num(v.serialIds.length)}/{num(left)}</span>}
                 </div>
-                {left > 0 && p?.tracking === "serial" && (
+                {left > 0 && bySerial(line) && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {serials.map(s => {
-                      const on = v.serialIds.includes(s!.id);
+                      const on = v.serialIds.includes(s.id);
                       return (
-                        <button key={s!.id} aria-pressed={on} onClick={() => { const ids = on ? v.serialIds.filter(x => x !== s!.id) : [...v.serialIds, s!.id]; setLine(index, { serialIds: ids, qty: ids.length }); }}
-                          className={`rounded-lg border px-2 py-1 font-mono text-[11.5px] ${on ? "border-black bg-black text-white" : "border-neutral-200 text-neutral-700 hover:border-black"}`}>{s!.serial}</button>
+                        <button key={s.id} aria-pressed={on} onClick={() => { const ids = on ? v.serialIds.filter(x => x !== s.id) : [...v.serialIds, s.id]; setLine(index, { serialIds: ids, qty: ids.length }); }}
+                          className={`rounded-lg border px-2 py-1 font-mono text-[11.5px] ${on ? "border-black bg-black text-white" : "border-neutral-200 text-neutral-700 hover:border-black"}`}>{s.serial}</button>
                       );
                     })}
                   </div>
@@ -301,16 +389,19 @@ function ReturnForm({ saleId, exchange, setExchange, onBack, onClose, onDone }: 
           </div>
           {newLines.length === 0 && <p className="rounded-xl border border-dashed border-neutral-300 p-4 text-center text-[13px] text-neutral-500">{tr("Pick what the customer takes instead.", "বদলে গ্রাহক কী নেবেন তা বাছুন।")}</p>}
           <ul className="space-y-2">
-            {newLines.map(l => {
+            {pricedLines.map(l => {
               const p = product(l.productId);
               return (
-                <li key={l.key} className="flex items-center gap-3 rounded-2xl border border-neutral-200 p-3">
+                <li key={l.key} className="flex flex-wrap items-center gap-3 rounded-2xl border border-neutral-200 p-3">
                   <ProductThumb src={p?.img} name={p?.nameEn ?? ""} size={36} className="rounded-lg" />
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-[120px] flex-1">
                     <div className="truncate text-[13.5px] font-semibold">{productName(db, p, bn)}</div>
-                    <div className="text-[12px] text-neutral-500">{money(l.unitPrice)}{l.serialIds?.length ? ` · ${l.serialIds.map(id => db.serials.find(s => s.id === id)?.serial).join(", ")}` : ""}</div>
+                    <div className="text-[12px] text-neutral-500">{money(l.pack?.price ?? l.unitPrice)}{l.serialIds?.length ? ` · ${l.serialIds.map(id => db.serials.find(s => s.id === id)?.serial).join(", ")}` : ""}</div>
                   </div>
-                  {p?.tracking !== "serial" && <QtyInput size="sm" value={l.qty} min={1} onChange={n => setNewLines(ls => ls.map(x => (x.key === l.key ? { ...x, qty: n } : x)))} />}
+                  {p && packsOf(p).length > 0 && <select aria-label={tr("Unit", "একক")} value={l.pack?.unitId ?? ""} onChange={e => setNewLines(ls => ls.map(x => (x.key === l.key ? switchUnit(db, p, x, e.target.value || null) : x)))} className="h-8 max-w-[120px] rounded-xl border border-neutral-200 bg-white px-2 text-[12.5px] font-semibold">
+                    <option value="">{unitName(db, p.unitId, bn)}</option>{packUnits(p).map(u => <option key={u.id} value={u.id}>{u.name} ({u.factor})</option>)}
+                  </select>}
+                  {p?.tracking !== "serial" && <QtyInput size="sm" value={lineCount(l)} min={1} onChange={n => setNewLines(ls => ls.map(x => (x.key === l.key ? withCount(x, n) : x)))} />}
                   <button aria-label={tr("Remove", "সরান")} onClick={() => setNewLines(ls => ls.filter(x => x.key !== l.key))} className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-500 hover:bg-red-50 hover:text-red-600"><Icon name="trash" size={15} /></button>
                 </li>
               );
@@ -336,6 +427,7 @@ function ReturnForm({ saleId, exchange, setExchange, onBack, onClose, onDone }: 
                 className={`rounded-xl border px-3 py-2 text-[12.5px] font-semibold disabled:opacity-40 ${refundMethod === o.value ? "border-black bg-black text-white" : "border-neutral-200 text-black"}`}>{o.label}</button>
             ))}
           </div>
+          {needsTrx(refundMethod) && <input aria-label={tr("Refund TrxID", "ফেরতের TrxID")} value={refundTrx} onChange={e => setRefundTrx(toAsciiDigits(e.target.value).toUpperCase().slice(0, 40))} placeholder={tr("TrxID of the refund (optional)", "ফেরতের TrxID (ঐচ্ছিক)")} className="mt-2 h-11 w-full rounded-xl border border-neutral-200 px-3.5 font-mono text-[14px] focus:border-black focus:outline-none" />}
           {!customer && <p className="mt-1.5 text-[12px] text-neutral-500">{tr("Khata and store credit need a customer on the sale.", "খাতা ও স্টোর ক্রেডিটের জন্য বিক্রিতে গ্রাহক থাকতে হবে।")}</p>}
         </div>
       )}
@@ -343,16 +435,18 @@ function ReturnForm({ saleId, exchange, setExchange, onBack, onClose, onDone }: 
       {exchange && due > 0 && (
         <div className="space-y-2">
           <div className="text-[12.5px] font-semibold text-neutral-800">{tr("Customer pays the difference by", "পার্থক্য পরিশোধের মাধ্যম")}</div>
-          <div className="grid grid-cols-4 gap-2">
-            {PAY_TENDERS.map(m => (
+          <div className={`grid gap-2 ${payTenders.length > 4 ? "grid-cols-3 sm:grid-cols-5" : "grid-cols-4"}`}>
+            {payTenders.map(m => (
               <button key={m} aria-pressed={payMethod === m} onClick={() => { setPayMethod(m); setTrxId(""); }} className={`h-10 rounded-xl border text-[12.5px] font-semibold ${payMethod === m ? "border-black bg-black text-white" : "border-neutral-200"}`}>{tenderLabel(m, bn)}</button>
             ))}
           </div>
           {needsTrx(payMethod) ? (
             <>
               <input aria-label="TrxID" value={trxId} onChange={e => setTrxId(e.target.value.toUpperCase())} placeholder={payMethod === "card" ? tr("Last 4 digits", "শেষ ৪ সংখ্যা") : "TrxID"} className="h-11 w-full rounded-xl border border-neutral-200 px-3.5 font-mono text-[14px] focus:border-black focus:outline-none" />
-              {dupe && <p className="rounded-lg bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800">{tr("This TrxID was already used on {n} ({d}). Check before continuing.", "এই TrxID আগে {n} ({d}) এ ব্যবহার হয়েছে। নিশ্চিত হয়ে নিন।", { n: dupe.invoiceNo, d: date(dupe.createdAt) })}</p>}
+              {dupe && <p className="rounded-lg bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800">{tr("This TrxID was already used on {n}. Check before continuing.", "এই TrxID আগে {n} এ ব্যবহার হয়েছে। নিশ্চিত হয়ে নিন।", { n: dupe })}</p>}
             </>
+          ) : payMethod === "khata" ? (
+            <p className="text-[12.5px] text-neutral-600">{tr("Goes on {n}'s khata", "{n}-এর খাতায় যাবে", { n: customer ? (bn && customer.nameBn ? customer.nameBn : customer.nameEn) : "" })}</p>
           ) : (
             <>
               <input aria-label={tr("Cash received", "নগদ গ্রহণ")} inputMode="decimal" value={tendered} onChange={e => setTendered(e.target.value)} placeholder={tr("Cash received (optional)", "নগদ গ্রহণ (ঐচ্ছিক)")} className="h-11 w-full rounded-xl border border-neutral-200 px-3.5 text-[14px] focus:border-black focus:outline-none" />
@@ -363,21 +457,22 @@ function ReturnForm({ saleId, exchange, setExchange, onBack, onClose, onDone }: 
       )}
 
       {problems.length > 0 && chosen.length > 0 && <p className="text-[12.5px] text-neutral-500">{problems.join(" · ")}</p>}
-      <Button block size="lg" loading={busy} disabled={problems.length > 0} onClick={submit}>
+      <Button block size="lg" loading={busy} disabled={problems.length > 0} onClick={() => void submit()}>
         {exchange ? tr("Complete exchange", "এক্সচেঞ্জ সম্পন্ন করুন") : tr("Refund {a}", "{a} ফেরত দিন", { a: money(credit) })}
       </Button>
 
       <ProductPicker open={picker} onClose={() => setPicker(false)} branchId={sale.branchId} filter={p => p.kind !== "variant_parent"}
         onPick={p => {
           if (p.tracking === "serial") { setSerialFor(p); return; }
-          setNewLines(ls => (ls.some(l => l.productId === p.id) ? ls.map(l => (l.productId === p.id ? { ...l, qty: l.qty + 1 } : l)) : [...ls, { key: `${p.id}-${Date.now()}`, productId: p.id, qty: 1, unitPrice: p.price, discount: { kind: "fixed", value: 0 } }]));
+          setNewLines(ls => (ls.some(l => l.productId === p.id) ? ls.map(l => (l.productId === p.id ? withCount(l, lineCount(l) + 1) : l)) : [...ls, { key: `${p.id}-${Date.now()}`, productId: p.id, qty: 1, unitPrice: p.price, discount: { kind: "fixed", value: 0 } }]));
         }} />
       <SerialPick product={serialFor} branchId={sale.branchId} taken={newLines.flatMap(l => l.serialIds ?? [])} onClose={() => setSerialFor(null)}
         onPick={(p, id) => setNewLines(ls => {
           const ex = ls.find(l => l.productId === p.id);
           return ex ? ls.map(l => (l === ex ? { ...l, serialIds: [...(l.serialIds ?? []), id], qty: l.qty + 1 } : l)) : [...ls, { key: `${p.id}-${Date.now()}`, productId: p.id, qty: 1, unitPrice: p.price, discount: { kind: "fixed", value: 0 }, serialIds: [id] }];
         })} />
-      <PinDialog open={pin} onClose={() => setPin(false)} reason={tr("Return after {w} days", "{w} দিন পর ফেরত", { w: num(db.settings.returnWindowDays) })} permission="sales.return.after_window" onApprove={setApprovedBy} />
+      <PinDialog open={pin} onClose={() => setPin(false)} reason={tr("Return after {w} days", "{w} দিন পর ফেরত", { w: num(db.settings.returnWindowDays) })} permission="sales.return.after_window" onApprove={(_, a) => setApproval(a)} />
+      <PinDialog open={overLimit.ask !== null} onClose={() => setOverLimit(c => ({ ...c, ask: null }))} reason={overLimit.ask ?? ""} permission="sales.credit.above_limit" onApprove={(_, a) => setOverLimit({ ask: null, given: a, send: true })} />
       <span className="sr-only">{branchLabel(tenant.branches.find(b => b.id === sale.branchId), bn)}</span>
     </div>
   );
@@ -391,7 +486,7 @@ function SaleHead({ sale, onBack }: { sale: Sale; onBack?: () => void }) {
       <div className="min-w-0">
         {onBack && <button onClick={onBack} className="mb-1 inline-flex items-center gap-1 text-[12px] font-semibold text-neutral-500 hover:text-black"><Icon name="chevronLeft" size={13} /> {tr("Find another sale", "অন্য বিক্রি খুঁজুন")}</button>}
         <div className="font-mono text-[14px] font-bold">{sale.invoiceNo}</div>
-        <div className="truncate text-[12.5px] text-neutral-500">{date(sale.createdAt, true)} · {customer ? (bn && customer.nameBn ? customer.nameBn : customer.nameEn) : tr("Walk-in", "সাধারণ গ্রাহক")}</div>
+        <div className="truncate text-[12.5px] text-neutral-500">{date(sale.createdAt, true)} · {customer ? (bn && customer.nameBn ? customer.nameBn : customer.nameEn) : sale.customerName || tr("Walk-in", "সাধারণ গ্রাহক")}</div>
       </div>
       <div className="text-right"><div className="text-[15px] font-bold">{money(sale.total)}</div><SaleStatusBadge status={sale.status} /></div>
     </div>

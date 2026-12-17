@@ -1,32 +1,28 @@
 // API mode (VITE_API_MODULES includes "auth"): real sign-up with an SMS code, the shop
 // application, its status, and password reset. Only real data from the server is shown here.
+import { BUSINESSES } from "@devengine/core/business";
 import { useEffect, useState } from "react";
-import type { ApplicationView } from "@devengine/contracts/applications";
 import type { CatalogResponse } from "@devengine/contracts/context";
+import { PLAN_FOR } from "@devengine/core/entitlements/plans";
 import { ApiError, api } from "../api/client";
 import { useShopSession, type Me } from "../api/shopSession";
 import Button from "../ui/Button";
 import { Select, TextInput } from "../ui/Form";
 import { Dialog } from "../ui/Sheet";
+import ApplicationStatus, { useSignupRules } from "./ApplicationStatus";
 import { DevEngineLogo } from "./brand";
+import { say } from "../brand";
 
-const VERTICALS = [
-  { value: "electronics", label: "Electronics" },
-  { value: "fashion", label: "Fashion" },
-  { value: "pharmacy", label: "Pharmacy" },
-  { value: "grocery", label: "Grocery" },
-  { value: "wholesale", label: "Wholesale" },
-  { value: "general", label: "General store" },
-];
+const VERTICALS = BUSINESSES.map(b => ({ value: b.key as string, label: b.en as string }));
 
 const taka = (paisa: number) => `৳${Math.round(paisa / 100).toLocaleString("en-US")}`;
-const msg = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong. Please try again.");
+export const msg = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong. Please try again.");
 /** While typing: lowercase, letters/digits/dashes only, no leading or double dashes. */
 const slugTyping = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40);
 /** Final form (also generated from the shop name): no trailing dash either. */
 const slugify = (s: string) => slugTyping(s.trim()).replace(/-+$/, "");
 
-function Frame({ title, subtitle, onBack, children }: { title: string; subtitle: string; onBack: () => void; children: React.ReactNode }) {
+export function Frame({ title, subtitle, onBack, children }: { title: string; subtitle: string; onBack: () => void; children: React.ReactNode }) {
   return (
     <main className="min-h-dvh bg-neutral-950 px-4 py-6 text-white sm:px-8 sm:py-10">
       <div className="mx-auto max-w-[560px]">
@@ -44,7 +40,7 @@ function Frame({ title, subtitle, onBack, children }: { title: string; subtitle:
   );
 }
 
-function Alert({ children }: { children: React.ReactNode }) {
+export function Alert({ children }: { children: React.ReactNode }) {
   return <div role="alert" className="rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-[13px] font-medium text-black">{children}</div>;
 }
 
@@ -173,7 +169,7 @@ function BusinessStep({ me, initialPlan, onDone }: { me: Me; initialPlan?: strin
     <form onSubmit={submit} className="space-y-4" noValidate>
       <TextInput label="Shop name" value={f.businessName} onChange={set("businessName")} placeholder="Selim Electronics" />
       <TextInput
-        label="Shop address on DevEngine"
+        label={say("Shop address on DevEngine")}
         value={f.slug}
         onChange={set("slug")}
         hint={slugOk === false ? undefined : `Your staff sign in at /${slugify(f.slug) || "your-shop"}/login`}
@@ -181,7 +177,7 @@ function BusinessStep({ me, initialPlan, onDone }: { me: Me; initialPlan?: strin
       />
       <TextInput label="Owner name" value={f.ownerName} onChange={set("ownerName")} />
       <div className="grid gap-4 sm:grid-cols-2">
-        <Select label="Type of shop" value={f.vertical} onChange={v => setF({ ...f, vertical: v })} options={VERTICALS} />
+        <Select label="Type of business" value={f.vertical} onChange={v => setF({ ...f, vertical: v })} options={VERTICALS} />
         <TextInput label="District" value={f.district} onChange={set("district")} placeholder="Dhaka" />
       </div>
       <TextInput label="Shop address" value={f.address} onChange={set("address")} placeholder="Shop no, market, area" />
@@ -201,6 +197,7 @@ function BusinessStep({ me, initialPlan, onDone }: { me: Me; initialPlan?: strin
                   <input type="radio" name="plan" checked={planId === p.id} onChange={() => setPlanId(p.id)} className="accent-black" />
                   <span>
                     <span className="block text-[14px] font-bold">{p.nameEn}{p.badge ? <span className="ml-2 rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-black">{p.badge}</span> : null}</span>
+                    {PLAN_FOR[p.id] && <span className="block text-[12.5px] text-neutral-600">{PLAN_FOR[p.id].en}</span>}
                     {v && v.trialDays > 0 && <span className="block text-[12px] text-neutral-500">{v.trialDays}-day free trial</span>}
                   </span>
                 </span>
@@ -218,34 +215,6 @@ function BusinessStep({ me, initialPlan, onDone }: { me: Me; initialPlan?: strin
   );
 }
 
-const STATUS_TEXT: Record<ApplicationView["status"], { title: string; body: string }> = {
-  pending: { title: "Your application is under review", body: "DevEngine checks every new shop, usually within one working day. You'll get an SMS when it's approved." },
-  docs_requested: { title: "We need a little more from you", body: "Please reply to our message below, then we'll finish the review." },
-  approved: { title: "Your shop is ready", body: "Your application was approved. Open your shop to start selling." },
-  rejected: { title: "Your application was not approved", body: "You can read the reason below and apply again." },
-};
-
-/** What a signed-in person without a shop sees: their application and its status. */
-function StatusCard({ app, onOpenShop, onApplyAgain }: { app: ApplicationView; onOpenShop: (slug: string) => void; onApplyAgain: () => void }) {
-  const t = STATUS_TEXT[app.status];
-  return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border border-neutral-200 p-4">
-        <div className="text-[15px] font-bold">{t.title}</div>
-        <p className="mt-1 text-[13px] text-neutral-600">{t.body}</p>
-        <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[13px]">
-          <dt className="text-neutral-500">Shop</dt><dd className="font-semibold">{app.businessName}</dd>
-          <dt className="text-neutral-500">Address</dt><dd className="font-mono">/{app.slug}</dd>
-          <dt className="text-neutral-500">Submitted</dt><dd>{new Date(app.submittedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</dd>
-        </dl>
-        {app.message && <p className="mt-3 rounded-xl bg-neutral-50 p-3 text-[13px]"><span className="font-semibold">Message from DevEngine:</span> {app.message}</p>}
-      </div>
-      {app.status === "approved" && <Button variant="primary" size="lg" block iconRight="arrowRight" onClick={() => onOpenShop(app.slug)}>Open my shop</Button>}
-      {app.status === "rejected" && <Button variant="secondary" size="lg" block onClick={onApplyAgain}>Apply again</Button>}
-    </div>
-  );
-}
-
 /**
  * /signup in API mode. Signed out → account step. Signed in without an open application →
  * business step. Otherwise the latest application's status (or the shop, once approved).
@@ -259,10 +228,19 @@ export function ConnectedSignup({ initialPlan, onBack, onOpenShop, onSignIn }: {
     setChecking(true);
     try { await session.reload(); } finally { setChecking(false); setCheckedAt(new Date()); }
   };
+  const rules = useSignupRules();
   const me = session.me;
   const latest = me?.applications[0];
 
   if (session.status === "loading") return <Frame title="Loading…" subtitle="" onBack={onBack}><div className="h-10" /></Frame>;
+  // sign-ups are closed: an application that is already in keeps its page
+  if (rules && !rules.open && !me?.memberships[0] && !me?.applications.some(a => a.status === "pending" || a.status === "docs_requested")) {
+    return (
+      <Frame title="New sign-ups are closed for now" subtitle={rules.note || say("DevEngine isn't taking new shops at the moment. Please check back later.")} onBack={onBack}>
+        <p className="text-[13.5px] text-neutral-600">Already have a shop? <button type="button" onClick={onSignIn} className="min-h-11 font-semibold text-black underline">Sign in</button></p>
+      </Frame>
+    );
+  }
   if (!me) {
     return (
       <Frame title="Create your account" subtitle="Step 1 of 2 · We'll send a code to your mobile to confirm it's yours." onBack={onBack}>
@@ -274,7 +252,7 @@ export function ConnectedSignup({ initialPlan, onBack, onOpenShop, onSignIn }: {
   const shop = me.memberships[0];
   if (shop && !applyAgain) {
     return (
-      <Frame title={`Welcome, ${me.user.name.split(" ")[0]}`} subtitle="You already have a shop on DevEngine." onBack={onBack}>
+      <Frame title={`Welcome, ${me.user.name.split(" ")[0]}`} subtitle={say("You already have a shop on DevEngine.")} onBack={onBack}>
         <Button variant="primary" size="lg" block iconRight="arrowRight" onClick={() => onOpenShop(shop.slug)}>Open {shop.name}</Button>
       </Frame>
     );
@@ -282,24 +260,24 @@ export function ConnectedSignup({ initialPlan, onBack, onOpenShop, onSignIn }: {
   if (latest && !applyAgain && latest.status !== "approved") {
     return (
       <Frame title="Your shop application" subtitle={`Signed in as ${me.user.name}`} onBack={onBack}>
-        <StatusCard app={latest} onOpenShop={onOpenShop} onApplyAgain={() => setApplyAgain(true)} />
+        <ApplicationStatus app={latest} onOpenShop={onOpenShop} onApplyAgain={() => setApplyAgain(true)} />
         <button type="button" disabled={checking} onClick={() => void checkAgain()} className="mt-4 min-h-11 w-full text-[13px] font-semibold text-neutral-600 underline disabled:no-underline disabled:opacity-60">{checking ? "Checking…" : "Check again"}</button>
         {checkedAt && !checking && <p role="status" className="text-center text-[12.5px] text-neutral-500">No change yet · checked at {checkedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</p>}
       </Frame>
     );
   }
   return (
-    <Frame title="Tell us about your shop" subtitle="Step 2 of 2 · DevEngine reviews every new shop before it goes live." onBack={onBack}>
+    <Frame title="Tell us about your shop" subtitle={say("Step 2 of 2 · DevEngine reviews every new shop before it goes live.")} onBack={onBack}>
       <BusinessStep me={me} initialPlan={initialPlan} onDone={() => setApplyAgain(false)} />
     </Frame>
   );
 }
 
-/** "Forgot password?" in API mode: SMS code + new password. */
+/** "Forgot password?" in API mode: a code by SMS or email + new password. */
 export function ConnectedPasswordReset({ open, onClose }: { open: boolean; onClose: () => void }) {
   const session = useShopSession();
   const [f, setF] = useState({ phone: "", code: "", password: "" });
-  const [sent, setSent] = useState<{ devCode?: string } | null>(null);
+  const [sent, setSent] = useState<{ devCode?: string; via: "sms" | "email" } | null>(null);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -315,6 +293,7 @@ export function ConnectedPasswordReset({ open, onClose }: { open: boolean; onClo
       setBusy(false);
     }
   };
+  const send = (via: "sms" | "email") => run(async () => { const r = await session.sendOtp(f.phone, "reset", via); setSent({ devCode: r.devCode, via }); });
   const close = () => { setF({ phone: "", code: "", password: "" }); setSent(null); setDone(false); setError(""); onClose(); };
 
   return (
@@ -325,7 +304,10 @@ export function ConnectedPasswordReset({ open, onClose }: { open: boolean; onClo
       footer={done ? <Button variant="primary" onClick={close}>Back to sign in</Button> : sent ? (
         <Button variant="primary" loading={busy} disabled={f.code.length !== 6 || f.password.length < 8} onClick={() => run(async () => { await session.resetPassword(f); setDone(true); })}>Save new password</Button>
       ) : (
-        <Button variant="primary" loading={busy} disabled={!f.phone.trim()} onClick={() => run(async () => { const r = await session.sendOtp(f.phone, "reset"); setSent({ devCode: r.devCode }); })}>Send code by SMS</Button>
+        <>
+          <Button variant="secondary" disabled={busy || !f.phone.trim()} onClick={() => send("email")}>Email me a code</Button>
+          <Button variant="primary" loading={busy} disabled={!f.phone.trim()} onClick={() => send("sms")}>Send code by SMS</Button>
+        </>
       )}
     >
       {done ? (
@@ -335,7 +317,7 @@ export function ConnectedPasswordReset({ open, onClose }: { open: boolean; onClo
           <TextInput label="Mobile number" value={f.phone} onChange={set("phone")} inputMode="tel" disabled={!!sent} placeholder="01XXXXXXXXX" />
           {sent && (
             <>
-              <TextInput label="6-digit code from SMS" value={f.code} onChange={set("code")} inputMode="numeric" maxLength={6} autoComplete="one-time-code" />
+              <TextInput label={sent.via === "email" ? "6-digit code from the email" : "6-digit code from SMS"} value={f.code} onChange={set("code")} inputMode="numeric" maxLength={6} autoComplete="one-time-code" />
               {sent.devCode && <p className="text-[12px] text-neutral-500">Development: your code is <span className="font-mono font-bold text-black">{sent.devCode}</span>.</p>}
               <TextInput label="New password" value={f.password} onChange={set("password")} type="password" autoComplete="new-password" hint="At least 8 characters." />
             </>

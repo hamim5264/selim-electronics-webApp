@@ -1,5 +1,6 @@
 import React from "react";
-import devEngineLogoWhite from "../../asstes/images/devengine_pos_landscape_white.png";
+import { DevEngineLogo } from "../marketing/brand";
+import { brand, say } from "../brand";
 
 /*
  * Static promotional panel for the workspace sign-in screen.
@@ -48,7 +49,7 @@ export default function SignInAdvert({ onRegister }: { onRegister: () => void })
 
       {/* Header */}
       <div className="relative flex flex-wrap items-center justify-between gap-4">
-        <img src={devEngineLogoWhite} alt="DevEngine POS" className="w-[190px]" />
+        <DevEngineLogo tone="light" className="w-[190px]" />
         <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-slate-300">
           <Glyph d={D.lock} size={12} className="text-cyan-300" />
           Secure business workspace
@@ -81,7 +82,7 @@ export default function SignInAdvert({ onRegister }: { onRegister: () => void })
           <div className="rounded-[26px] bg-white p-6 pb-16 text-slate-950 shadow-[0_40px_100px_-20px_rgba(0,0,0,0.7)] ring-1 ring-white/10">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />Live · Today · All branches</div>
+                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Example · Today · All branches</div>
                 <div className="mt-2 text-[clamp(1.9rem,3vw,2.6rem)] font-black leading-none tracking-tight tabular-nums">৳2,48,600</div>
                 <div className="mt-2 inline-flex items-center gap-1.5 text-[12.5px] font-bold text-emerald-600"><Glyph d={D.trend} size={14} />+14.2% vs yesterday</div>
               </div>
@@ -128,14 +129,14 @@ export default function SignInAdvert({ onRegister }: { onRegister: () => void })
       {/* Offer */}
       <div className="relative mt-12 flex flex-col gap-5 rounded-2xl border border-white/10 bg-gradient-to-r from-white/[0.08] to-white/[0.02] p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="text-[15px] font-bold">14-day free trial on every plan</div>
+          <div className="text-[15px] font-bold">30-day free trial on every plan</div>
           <div className="mt-1 text-[13px] text-slate-400">No card required · Cash, bKash, Nagad and card ready from day one.</div>
         </div>
         <button type="button" onClick={onRegister} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 text-[14px] font-bold text-slate-950 transition hover:bg-slate-200">
           Start free trial <Glyph d={D.arrow} size={15} />
         </button>
       </div>
-      <div className="relative mt-6 text-[12px] text-slate-500">© {new Date().getFullYear()} DevEngine POS · Built by DevEngine</div>
+      <div className="relative mt-6 text-[12px] text-slate-500">© {new Date().getFullYear()} {brand.name} · Built by {brand.short}</div>
     </aside>
   );
 }

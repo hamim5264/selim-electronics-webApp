@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { IMAGE_TYPES } from "./files.ts";
+import { DOC_KINDS, DocRule } from "./settings.ts";
 
 /** Shop address on devengine (selim-electronics). Lowercase letters, digits and dashes. */
 export const Slug = z
@@ -25,6 +27,25 @@ export const ApplicationInput = z.object({
 });
 export type ApplicationInput = z.infer<typeof ApplicationInput>;
 
+// ── papers ─────────────────────────────────────────────────────────────────────────────
+export const DOC_TYPES = [...IMAGE_TYPES, "application/pdf"] as const;
+export const MAX_DOC_BYTES = 10 * 1024 * 1024;
+export const DocInput = z.object({ kind: z.enum(DOC_KINDS), mime: z.enum(DOC_TYPES), size: z.number().int().min(1).max(MAX_DOC_BYTES) });
+export type DocInput = z.infer<typeof DocInput>;
+export const DocView = z.object({ id: z.string(), kind: z.enum(DOC_KINDS), mime: z.string(), size: z.number().int(), at: z.string() });
+export type DocView = z.infer<typeof DocView>;
+export const ApplicationMessageView = z.object({ id: z.string(), side: z.enum(["staff", "applicant"]), author: z.string(), body: z.string(), at: z.string() });
+export type ApplicationMessageView = z.infer<typeof ApplicationMessageView>;
+/** GET /applications/rules: may shops apply now, and what they send. */
+export const SignupRules = z.object({ open: z.boolean(), note: z.string(), docs: z.record(z.enum(DOC_KINDS), DocRule) });
+export type SignupRules = z.infer<typeof SignupRules>;
+/** The applicant's answer. It puts the application back in the review queue. */
+export const ApplicationReply = z.object({ body: z.string().trim().max(1000).default("") });
+export type ApplicationReply = z.infer<typeof ApplicationReply>;
+/** Whether a message of DevEngine reached the person. "off": that service isn't set up, or there is no such address. */
+export const DeliveryView = z.object({ template: z.string(), at: z.string(), sms: z.enum(["waiting", "sent", "failed", "off"]), email: z.enum(["waiting", "sent", "failed", "off"]) });
+export type DeliveryView = z.infer<typeof DeliveryView>;
+
 export const ApplicationView = z.object({
   id: z.string(),
   businessName: z.string(),
@@ -43,6 +64,10 @@ export const ApplicationView = z.object({
   submittedAt: z.string(),
   decidedAt: z.string().nullable(),
   approvedTenantId: z.string().nullable(),
+  docs: z.array(DocView),
+  thread: z.array(ApplicationMessageView),
+  /** for reviewers only: who decided, and what was sent to the applicant */
+  review: z.object({ decidedBy: z.string().nullable(), sent: z.array(DeliveryView) }).optional(),
 });
 export type ApplicationView = z.infer<typeof ApplicationView>;
 

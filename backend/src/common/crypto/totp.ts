@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { brandShort } from "../brand.js";
 
 // TOTP (RFC 6238): HMAC-SHA1, 6 digits, 30-second steps; works with Google Authenticator,
 // Authy, 1Password, Microsoft Authenticator. ±1 step of clock drift is accepted.
@@ -65,5 +66,5 @@ export function verifyTotp(secretB32: string, code: string, now = Date.now(), la
   return null;
 }
 
-export const otpauthUrl = (secret: string, account: string, issuer = "DevEngine") =>
+export const otpauthUrl = (secret: string, account: string, issuer = brandShort()) =>
   `otpauth://totp/${encodeURIComponent(`${issuer}:${account}`)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;

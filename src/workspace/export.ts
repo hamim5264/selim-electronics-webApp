@@ -1,6 +1,8 @@
 // CSV + branded PDF export for the Super Admin workspace.
 // jsPDF is loaded only when a PDF is actually requested, so it never weighs on page load.
 import logoWhiteUrl from "../../asstes/images/devengine_pos_landscape_white.png";
+import { DEFAULT_PLATFORM_NAME } from "@devengine/core/platform/brand";
+import { brand, say } from "../brand";
 
 export type Cell = string | number | null | undefined;
 /** `money: true` columns hold paisa: CSV writes taka with 2 decimals, PDF writes "1,199.00". */
@@ -16,7 +18,7 @@ export type ReportTable = {
   summary?: [string, string][];
   note?: string;
 };
-export type ExportFormat = "csv" | "pdf";
+export type ExportFormat = "csv" | "pdf" | "xlsx";
 
 // ── formatting ───────────────────────────────────────────────────────────────────
 const taka = (paisa: number) => (paisa / 100).toFixed(2);
@@ -38,12 +40,16 @@ export function pdfText(v: Cell): string {
 // ── CSV ──────────────────────────────────────────────────────────────────────────
 export function toCsv(rows: Cell[][]): string {
   const esc = (v: Cell) => {
-    const s = v === null || v === undefined ? "" : String(v);
+    let s = v === null || v === undefined ? "" : String(v);
+    // a name that starts like a formula would run when the file is opened in Excel; a phone number is only a number
+    if (typeof v === "string" && /^[=+\-@\t\r]/.test(s) && !/^[+-]?[\d.]+$/.test(s)) s = `'${s}`;
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   return rows.map(r => r.map(esc).join(",")).join("\n");
 }
 
+/** Saves a file through the browser. */
+export const saveFile = (filename: string, blob: Blob) => save(blob, filename);
 function save(blob: Blob, filename: string) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -82,11 +88,14 @@ type Doc = import("jspdf").jsPDF;
 const BLACK: [number, number, number] = [10, 10, 10];
 const CYAN: [number, number, number] = [0, 169, 204];
 const GREY: [number, number, number] = [115, 115, 115];
-let logoCache: Promise<{ data: string; w: number; h: number } | null> | null = null;
+let logoCache: { url: string; logo: Promise<{ data: string; w: number; h: number } | null> } | null = null;
 
-/** The white landscape logo, scaled down so the PDF stays small. */
+/** The logo for dark backgrounds, scaled down so the PDF stays small. Without one of its own, a renamed platform shows its name. */
 function loadLogo() {
-  logoCache ??= new Promise(resolve => {
+  const url = brand.logoDark ?? (brand.name === DEFAULT_PLATFORM_NAME && !brand.logo ? logoWhiteUrl : "");
+  if (!url) return Promise.resolve(null);
+  if (logoCache?.url === url) return logoCache.logo;
+  const logo = new Promise<{ data: string; w: number; h: number } | null>(resolve => {
     const img = new Image();
     img.onload = () => {
       try {
@@ -102,9 +111,10 @@ function loadLogo() {
       }
     };
     img.onerror = () => resolve(null);
-    img.src = logoWhiteUrl;
+    img.src = url;
   });
-  return logoCache;
+  logoCache = { url, logo };
+  return logo;
 }
 
 async function newDoc(landscape: boolean) {
@@ -126,7 +136,7 @@ function band(doc: Doc, logo: { data: string; w: number; h: number } | null, kic
     doc.setTextColor(255, 255, 255);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(14);
-    doc.text("DevEngine", 14, 12.5);
+    doc.text(say("DevEngine"), 14, 12.5);
   }
   doc.setTextColor(0, 212, 240);
   doc.setFont("helvetica", "bold");
@@ -146,7 +156,7 @@ function footers(doc: Doc, generated: string) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7.5);
     doc.setTextColor(...GREY);
-    doc.text(`DevEngine POS · Confidential · Generated ${generated}`, 14, H - 7.5);
+    doc.text(say(`DevEngine POS · Confidential · Generated ${generated}`), 14, H - 7.5);
     doc.text(`Page ${i} of ${n}`, W - 14, H - 7.5, { align: "right" });
   }
 }
@@ -242,7 +252,8 @@ export async function downloadPdf(filename: string, tables: ReportTable[], opts:
 
 /** Export one or more tables in the chosen format. Filename is given without extension. */
 export async function exportTables(format: ExportFormat, basename: string, tables: ReportTable[], opts: { kicker?: string; landscape?: boolean; now?: Date } = {}) {
-  if (format === "csv") downloadCsv(`${basename}.csv`, tablesToCsvRows(tables));
+  if (format === "xlsx") save((await import("./sheets")).tablesToXlsx(tables), `${basename}.xlsx`);
+  else if (format === "csv") downloadCsv(`${basename}.csv`, tablesToCsvRows(tables));
   else await downloadPdf(`${basename}.pdf`, tables, opts);
 }
 
@@ -291,7 +302,7 @@ export async function downloadInvoicePdf(inv: InvoiceDoc, now = new Date()) {
       doc.text(pdfText(l), x, y + 5.5 + i * 4.6, { maxWidth: 80 });
     });
   };
-  block(14, "From", [inv.issuer.name, inv.issuer.address, `BIN ${inv.issuer.bin}`, inv.issuer.email]);
+  block(14, "From", [inv.issuer.name, inv.issuer.address, inv.issuer.bin ? `BIN ${inv.issuer.bin}` : "", inv.issuer.email]);
   block(W / 2 + 4, "Bill to", [inv.issuedTo.name, inv.issuedTo.owner ?? "", inv.issuedTo.phone ?? "", inv.issuedTo.address ?? ""]);
   y += 30;
 
@@ -351,7 +362,7 @@ export async function downloadInvoicePdf(inv: InvoiceDoc, now = new Date()) {
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
   doc.setTextColor(...GREY);
-  const note = inv.status === "open" ? "Pay with bKash, Nagad or card from Settings > Billing in your DevEngine admin, or by bank transfer quoting the invoice number." : "Thank you for your business.";
+  const note = inv.status === "open" ? say("Pay from Plan and billing in your DevEngine admin.") : "Thank you for your business.";
   doc.text(doc.splitTextToSize(`${note} Prices include VAT at ${inv.vatPct}% where shown. This is a computer-generated invoice and needs no signature.`, W - 28) as string[], 14, y);
   footers(doc, stamp(now));
   doc.save(`${inv.number}.pdf`);

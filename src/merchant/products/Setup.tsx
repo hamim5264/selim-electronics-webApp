@@ -4,10 +4,9 @@ import { useEntitlement } from "../../entitlements";
 import { UpgradeCard } from "../../entitlements/ui";
 import { useLocale } from "../../i18n";
 import { toAsciiDigits } from "../../i18n/format";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { uid } from "../../data/shop/core";
+import { uid, useSaving, useShopActions } from "../../data/shop/shopActions";
 import { useShop } from "../../data/shop/store";
-import type { Brand, Category, PriceList, ShopDb, Unit } from "../../data/shop/types";
+import type { Brand, Category, PriceList, Unit } from "../../data/shop/types";
 import Button from "../../ui/Button";
 import DataView from "../../ui/DataView";
 import { StatusBadge } from "../../ui/Display";
@@ -18,20 +17,22 @@ import { EmptyState } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
 import { Page, SearchBox, productName, useMerchantNav, useWritable } from "../kit";
 import { ModuleTabs } from "./shared";
+import SizeCharts from "./SizeCharts";
+import { SizeChartSelect } from "./ProductExtras";
+import { shopConnected } from "../../data/shop/connected";
 
-export type SetupTab = "categories" | "brands" | "units" | "price-lists";
+export type SetupTab = "categories" | "brands" | "units" | "price-lists" | "size-charts";
 
 const CAT_ICONS = ["tag", "products", "package", "boxOpen", "zap", "layers", "grid", "star", "bag", "phone", "activity", "shield"];
 
-/** Run a list update and toast any error. Returns true on success. */
-function useSave() {
-  const run = useShopRun();
+/** Saves a list change, then says so and closes the form. Errors show as a toast and keep the form open. */
+function useSave(close: () => void) {
+  const act = useShopActions();
   const toast = useToast();
-  return (fn: (d: ShopDb) => ShopDb, ok: string) => {
-    try { run(d => fn(d)); toast(ok); return true; } catch (e) { toast(errorText(e), "error"); return false; }
-  };
+  const [busy, saving] = useSaving();
+  const save = (fn: () => Promise<void>, ok: string) => void saving(async () => { await fn(); toast(ok); close(); });
+  return { act, busy, save };
 }
-const fail = (msg: string): never => { throw new Error(msg); };
 const numIn = (s: string) => toAsciiDigits(s).replace(/[^0-9.]/g, "");
 
 export default function Setup({ tab }: { tab: SetupTab }) {
@@ -40,7 +41,7 @@ export default function Setup({ tab }: { tab: SetupTab }) {
   return (
     <Page title={tr("Catalog setup", "ক্যাটালগ সেটআপ")} subtitle={tr("Categories, brands, units and price lists used by your products.", "আপনার পণ্যে ব্যবহৃত ক্যাটাগরি, ব্র্যান্ড, একক ও মূল্য তালিকা।")} tabs={<ModuleTabs value="setup" />}>
       <div className="flex flex-wrap gap-2">
-        {([["categories", tr("Categories", "ক্যাটাগরি")], ["brands", tr("Brands", "ব্র্যান্ড")], ["units", tr("Units", "একক")], ["price-lists", tr("Price lists", "মূল্য তালিকা")]] as [SetupTab, string][]).map(([v, l]) => (
+        {([["categories", tr("Categories", "ক্যাটাগরি")], ["brands", tr("Brands", "ব্র্যান্ড")], ["units", tr("Units", "একক")], ["price-lists", tr("Price lists", "মূল্য তালিকা")], ...(shopConnected ? [["size-charts", tr("Size charts", "সাইজ চার্ট")]] : [])] as [SetupTab, string][]).map(([v, l]) => (
           <button key={v} onClick={() => go(`products/${v}`)} aria-pressed={tab === v} className={`h-9 rounded-full px-4 text-[13px] font-semibold ${tab === v ? "bg-black text-white" : "border border-neutral-200 bg-white text-black hover:border-black"}`}>{l}</button>
         ))}
       </div>
@@ -48,6 +49,7 @@ export default function Setup({ tab }: { tab: SetupTab }) {
       {tab === "brands" && <Brands />}
       {tab === "units" && <Units />}
       {tab === "price-lists" && <PriceLists />}
+      {tab === "size-charts" && shopConnected && <SizeCharts />}
     </Page>
   );
 }
@@ -56,11 +58,11 @@ export default function Setup({ tab }: { tab: SetupTab }) {
 function Categories() {
   const { tr, bn, num } = useLocale();
   const writable = useWritable();
-  const save = useSave();
   const cats = useShop(d => d.categories);
   const products = useShop(d => d.products);
   const [archived, setArchived] = useState(false);
   const [edit, setEdit] = useState<Category | null>(null);
+  const { act, busy, save } = useSave(() => setEdit(null));
   const count = (id: string) => products.filter(p => p.categoryId === id && !p.archivedAt && !p.parentId).length;
   // parents first, children right after their parent
   const rows = useMemo(() => {
@@ -70,19 +72,10 @@ function Categories() {
   }, [cats, archived]);
   const nameOf = (c: Category) => (bn ? c.nameBn || c.nameEn : c.nameEn);
 
-  const submit = (c: Category) => {
-    const ok = save(d => {
-      if (!c.nameEn.trim()) fail("Enter the category name");
-      if (d.categories.some(x => x.id !== c.id && x.nameEn.trim().toLowerCase() === c.nameEn.trim().toLowerCase() && (x.parentId ?? null) === (c.parentId ?? null))) fail(`"${c.nameEn}" already exists`);
-      if (c.parentId === c.id) fail("A category can't be its own parent");
-      const clean = { ...c, nameEn: c.nameEn.trim(), nameBn: c.nameBn.trim() || c.nameEn.trim() };
-      return { ...d, categories: d.categories.some(x => x.id === c.id) ? d.categories.map(x => (x.id === c.id ? clean : x)) : [...d.categories, clean] };
-    }, tr("Category saved", "ক্যাটাগরি সংরক্ষিত"));
-    if (ok) setEdit(null);
-  };
+  const submit = (c: Category) => save(() => act.saveCategory(c, !cats.some(x => x.id === c.id)), tr("Category saved", "ক্যাটাগরি সংরক্ষিত"));
   const archive = (c: Category) => {
     const on = !c.archivedAt;
-    if (save(d => ({ ...d, categories: d.categories.map(x => (x.id === c.id ? { ...x, archivedAt: on ? new Date().toISOString() : null } : x)) }), on ? tr("Category archived", "ক্যাটাগরি আর্কাইভ") : tr("Category restored", "ক্যাটাগরি ফিরল"))) setEdit(null);
+    save(() => act.archiveCategory(c.id, on), on ? tr("Category archived", "ক্যাটাগরি আর্কাইভ") : tr("Category restored", "ক্যাটাগরি ফিরল"));
   };
 
   return (
@@ -109,8 +102,8 @@ function Categories() {
         )} />
       <Sheet open={!!edit} onClose={() => setEdit(null)} title={edit && cats.some(c => c.id === edit.id) ? tr("Edit category", "ক্যাটাগরি সম্পাদনা") : tr("New category", "নতুন ক্যাটাগরি")}
         footer={edit && <div className="flex flex-wrap justify-between gap-2">
-          {cats.some(c => c.id === edit.id) ? <Button variant="secondary" onClick={() => archive(edit)}>{edit.archivedAt ? tr("Unarchive", "ফিরিয়ে আনুন") : tr("Archive", "আর্কাইভ")}</Button> : <span />}
-          <Button onClick={() => submit(edit)}>{tr("Save", "সংরক্ষণ")}</Button>
+          {cats.some(c => c.id === edit.id) ? <Button variant="secondary" disabled={busy} onClick={() => archive(edit)}>{edit.archivedAt ? tr("Unarchive", "ফিরিয়ে আনুন") : tr("Archive", "আর্কাইভ")}</Button> : <span />}
+          <Button loading={busy} disabled={!edit.nameEn.trim()} onClick={() => submit(edit)}>{tr("Save", "সংরক্ষণ")}</Button>
         </div>}>
         {edit && (
           <div className="space-y-4">
@@ -119,6 +112,7 @@ function Categories() {
             <Select label={tr("Parent category", "মূল ক্যাটাগরি")} value={edit.parentId ?? ""} onChange={v => setEdit({ ...edit, parentId: v || null })}
               options={[{ value: "", label: tr("None (top level)", "নেই (শীর্ষ স্তর)") }, ...cats.filter(c => c.id !== edit.id && !c.parentId && !c.archivedAt).map(c => ({ value: c.id, label: nameOf(c) }))]} />
             <TextInput label={tr("Sort order", "ক্রম")} inputMode="numeric" value={String(edit.sort)} onChange={e => setEdit({ ...edit, sort: Number(numIn(e.target.value)) || 0 })} hint={tr("Lower numbers show first", "ছোট সংখ্যা আগে দেখাবে")} />
+            {shopConnected && <SizeChartSelect value={edit.sizeChartId} onChange={v => setEdit({ ...edit, sizeChartId: v })} inherit={edit.parentId ? tr("Same as the parent category", "মূল ক্যাটাগরির মতো") : tr("None", "নেই")} />}
             <div>
               <span className="mb-1.5 block text-[12.5px] font-semibold text-neutral-800">{tr("Icon", "আইকন")}</span>
               <div className="grid grid-cols-6 gap-2">
@@ -138,26 +132,19 @@ function Categories() {
 function Brands() {
   const { tr, num } = useLocale();
   const writable = useWritable();
-  const save = useSave();
   const brands = useShop(d => d.brands);
   const products = useShop(d => d.products);
   const [q, setQ] = useState("");
   const [archived, setArchived] = useState(false);
   const [edit, setEdit] = useState<Brand | null>(null);
+  const { act, busy, save } = useSave(() => setEdit(null));
   const rows = brands.filter(b => (archived ? !!b.archivedAt : !b.archivedAt) && b.name.toLowerCase().includes(q.toLowerCase().trim())).sort((a, b) => a.name.localeCompare(b.name));
   const count = (id: string) => products.filter(p => p.brandId === id && !p.archivedAt && !p.parentId).length;
   const exists = edit ? brands.some(b => b.id === edit.id) : false;
-  const submit = (b: Brand) => {
-    if (save(d => {
-      if (!b.name.trim()) fail("Enter the brand name");
-      if (d.brands.some(x => x.id !== b.id && x.name.trim().toLowerCase() === b.name.trim().toLowerCase())) fail(`"${b.name}" already exists`);
-      const clean = { ...b, name: b.name.trim() };
-      return { ...d, brands: d.brands.some(x => x.id === b.id) ? d.brands.map(x => (x.id === b.id ? clean : x)) : [...d.brands, clean] };
-    }, tr("Brand saved", "ব্র্যান্ড সংরক্ষিত"))) setEdit(null);
-  };
+  const submit = (b: Brand) => save(() => act.saveBrand(b, !exists), tr("Brand saved", "ব্র্যান্ড সংরক্ষিত"));
   const archive = (b: Brand) => {
     const on = !b.archivedAt;
-    if (save(d => ({ ...d, brands: d.brands.map(x => (x.id === b.id ? { ...x, archivedAt: on ? new Date().toISOString() : null } : x)) }), on ? tr("Brand archived", "ব্র্যান্ড আর্কাইভ") : tr("Brand restored", "ব্র্যান্ড ফিরল"))) setEdit(null);
+    save(() => act.archiveBrand(b.id, on), on ? tr("Brand archived", "ব্র্যান্ড আর্কাইভ") : tr("Brand restored", "ব্র্যান্ড ফিরল"));
   };
   return (
     <>
@@ -175,7 +162,7 @@ function Brands() {
         ]}
         renderCard={b => <div className="flex items-center justify-between gap-3"><span className="truncate font-semibold">{b.name}</span><span className="text-[12.5px] text-neutral-500">{num(count(b.id))} {tr("products", "পণ্য")}</span></div>} />
       <Sheet open={!!edit} onClose={() => setEdit(null)} title={exists ? tr("Edit brand", "ব্র্যান্ড সম্পাদনা") : tr("New brand", "নতুন ব্র্যান্ড")}
-        footer={edit && <div className="flex flex-wrap justify-between gap-2">{exists ? <Button variant="secondary" onClick={() => archive(edit)}>{edit.archivedAt ? tr("Unarchive", "ফিরিয়ে আনুন") : tr("Archive", "আর্কাইভ")}</Button> : <span />}<Button onClick={() => submit(edit)}>{tr("Save", "সংরক্ষণ")}</Button></div>}>
+        footer={edit && <div className="flex flex-wrap justify-between gap-2">{exists ? <Button variant="secondary" disabled={busy} onClick={() => archive(edit)}>{edit.archivedAt ? tr("Unarchive", "ফিরিয়ে আনুন") : tr("Archive", "আর্কাইভ")}</Button> : <span />}<Button loading={busy} disabled={!edit.name.trim()} onClick={() => submit(edit)}>{tr("Save", "সংরক্ষণ")}</Button></div>}>
         {edit && <TextInput label={tr("Brand name", "ব্র্যান্ডের নাম")} value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} placeholder="Walton" />}
       </Sheet>
     </>
@@ -188,24 +175,16 @@ function Units() {
   const { can } = useEntitlement();
   const { go } = useMerchantNav();
   const writable = useWritable() && can("catalog.units");
-  const save = useSave();
   const units = useShop(d => d.units);
   const products = useShop(d => d.products);
   const [edit, setEdit] = useState<Unit | null>(null);
+  const { act, busy, save } = useSave(() => setEdit(null));
   const exists = edit ? units.some(u => u.id === edit.id) : false;
   const label = (u?: Unit) => (u ? (bn ? u.nameBn : u.name) : "?");
-  const submit = (u: Unit) => {
-    if (save(d => {
-      if (!u.name.trim()) fail("Enter the unit name");
-      if (d.units.some(x => x.id !== u.id && x.name.trim().toLowerCase() === u.name.trim().toLowerCase())) fail(`"${u.name}" already exists`);
-      if (u.conversions.some(c => !c.unitId || !(c.factor > 0))) fail("Each conversion needs a unit and a number above 0");
-      const clean = { ...u, name: u.name.trim(), nameBn: u.nameBn.trim() || u.name.trim() };
-      return { ...d, units: d.units.some(x => x.id === u.id) ? d.units.map(x => (x.id === u.id ? clean : x)) : [...d.units, clean] };
-    }, tr("Unit saved", "একক সংরক্ষিত"))) setEdit(null);
-  };
+  const submit = (u: Unit) => save(() => act.saveUnit(u, !exists), tr("Unit saved", "একক সংরক্ষিত"));
   const remove = (u: Unit) => {
     if (products.some(p => p.unitId === u.id)) return;
-    if (save(d => ({ ...d, units: d.units.filter(x => x.id !== u.id).map(x => ({ ...x, conversions: x.conversions.filter(c => c.unitId !== u.id) })) }), tr("Unit removed", "একক মুছে ফেলা হলো"))) setEdit(null);
+    save(() => act.removeUnit(u.id), tr("Unit removed", "একক মুছে ফেলা হলো"));
   };
   return (
     <>
@@ -222,7 +201,7 @@ function Units() {
         ]}
         renderCard={u => <div><div className="font-semibold">{u.name} · {u.nameBn}</div><div className="text-[12px] text-neutral-500">{u.conversions.map(c => `1 = ${num(c.factor)} ${label(units.find(x => x.id === c.unitId))}`).join(", ") || (u.decimals ? tr("Decimals", "দশমিক") : tr("Whole numbers", "পূর্ণ সংখ্যা"))}</div></div>} />
       <Sheet open={!!edit} onClose={() => setEdit(null)} title={exists ? tr("Edit unit", "একক সম্পাদনা") : tr("New unit", "নতুন একক")}
-        footer={edit && <div className="flex flex-wrap justify-between gap-2">{exists && !products.some(p => p.unitId === edit.id) ? <Button variant="secondary" icon="trash" onClick={() => remove(edit)}>{tr("Remove", "মুছুন")}</Button> : <span />}<Button onClick={() => submit(edit)}>{tr("Save", "সংরক্ষণ")}</Button></div>}>
+        footer={edit && <div className="flex flex-wrap justify-between gap-2">{exists && !products.some(p => p.unitId === edit.id) ? <Button variant="secondary" icon="trash" disabled={busy} onClick={() => remove(edit)}>{tr("Remove", "মুছুন")}</Button> : <span />}<Button loading={busy} disabled={!edit.name.trim() || edit.conversions.some(c => !c.unitId || !(c.factor > 0))} onClick={() => submit(edit)}>{tr("Save", "সংরক্ষণ")}</Button></div>}>
         {edit && (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
@@ -260,23 +239,19 @@ function PriceLists() {
   const { can } = useEntitlement();
   const { go } = useMerchantNav();
   const writable = useWritable() && can("catalog.price_lists");
-  const save = useSave();
   const db = useShop(d => d);
   const [edit, setEdit] = useState<PlDraft | null>(null);
+  const { act, busy, save } = useSave(() => setEdit(null));
   const [q, setQ] = useState("");
   const exists = edit ? db.priceLists.some(p => p.id === edit.id) : false;
   const KIND: Record<PriceList["kind"], string> = { wholesale: tr("Wholesale", "পাইকারি"), dealer: tr("Dealer", "ডিলার"), custom: tr("Custom", "কাস্টম"), online: tr("Online store", "অনলাইন স্টোর") };
   const open = (pl?: PriceList) => { setQ(""); setEdit(pl ? { ...pl, prices: Object.fromEntries(Object.entries(pl.prices).map(([k, v]) => [k, String(v / 100)])) } : { id: uid("pl"), name: "", nameBn: "", kind: "wholesale", minQty: undefined, prices: {} }); };
   const submit = (p: PlDraft) => {
-    if (save(d => {
-      if (!p.name.trim()) fail("Enter the price list name");
-      const prices: Record<string, number> = {};
-      Object.entries(p.prices).forEach(([k, v]) => { if (v.trim() !== "" && !Number.isNaN(Number(v))) prices[k] = Math.round(Number(v) * 100); });
-      const clean: PriceList = { ...p, name: p.name.trim(), nameBn: p.nameBn.trim() || p.name.trim(), minQty: p.minQty || undefined, prices };
-      return { ...d, priceLists: d.priceLists.some(x => x.id === p.id) ? d.priceLists.map(x => (x.id === p.id ? clean : x)) : [...d.priceLists, clean] };
-    }, tr("Price list saved", "মূল্য তালিকা সংরক্ষিত"))) setEdit(null);
+    const prices: Record<string, number> = {};
+    Object.entries(p.prices).forEach(([k, v]) => { if (v.trim() !== "" && !Number.isNaN(Number(v))) prices[k] = Math.round(Number(v) * 100); });
+    save(() => act.savePriceList({ ...p, minQty: p.minQty || undefined, prices }, !exists), tr("Price list saved", "মূল্য তালিকা সংরক্ষিত"));
   };
-  const remove = (id: string) => { if (save(d => ({ ...d, priceLists: d.priceLists.filter(x => x.id !== id) }), tr("Price list removed", "মূল্য তালিকা মুছে ফেলা হলো"))) setEdit(null); };
+  const remove = (id: string) => save(() => act.removePriceList(id), tr("Price list removed", "মূল্য তালিকা মুছে ফেলা হলো"));
   const items = db.products.filter(p => !p.archivedAt && p.kind !== "variant_parent" && `${productName(db, p)} ${p.sku}`.toLowerCase().includes(q.toLowerCase().trim())).slice(0, 80);
 
   return (
@@ -296,7 +271,7 @@ function PriceLists() {
         ]}
         renderCard={p => <div className="flex items-center justify-between gap-3"><span className="min-w-0"><span className="block truncate font-semibold">{bn ? p.nameBn : p.name}</span><span className="block text-[12px] text-neutral-500">{KIND[p.kind]}{p.minQty ? ` · ${tr("min", "ন্যূনতম")} ${num(p.minQty)}` : ""}</span></span><span className="text-[12.5px] font-semibold">{num(Object.keys(p.prices).length)}</span></div>} />
       <Sheet open={!!edit} width={560} onClose={() => setEdit(null)} title={exists ? tr("Edit price list", "মূল্য তালিকা সম্পাদনা") : tr("New price list", "নতুন মূল্য তালিকা")}
-        footer={edit && <div className="flex flex-wrap justify-between gap-2">{exists ? <Button variant="secondary" icon="trash" onClick={() => remove(edit.id)}>{tr("Remove", "মুছুন")}</Button> : <span />}<Button onClick={() => submit(edit)}>{tr("Save", "সংরক্ষণ")}</Button></div>}>
+        footer={edit && <div className="flex flex-wrap justify-between gap-2">{exists ? <Button variant="secondary" icon="trash" disabled={busy} onClick={() => remove(edit.id)}>{tr("Remove", "মুছুন")}</Button> : <span />}<Button loading={busy} disabled={!edit.name.trim()} onClick={() => submit(edit)}>{tr("Save", "সংরক্ষণ")}</Button></div>}>
         {edit && (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">

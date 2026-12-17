@@ -1,6 +1,9 @@
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test } from "@nestjs/testing";
+import { Redis } from "ioredis";
 import pg from "pg";
 import { inject } from "vitest";
 import { AppModule } from "../../src/app.module.js";
@@ -24,6 +27,7 @@ export function useTestEnv(overrides: Record<string, string> = {}) {
     OTP_DEV_ECHO: "true",
     // Every test talks from 127.0.0.1: the global per-IP budget is off except in its own test.
     THROTTLE_PER_MIN: "0",
+    FILES_DIR: join(tmpdir(), "devengine-test-files"),
     ...overrides,
   });
 }
@@ -35,9 +39,17 @@ export async function connect(role: "admin" | "app" | "owner"): Promise<pg.Clien
   return client;
 }
 
+/** Empty rate limits: all tests sign up from 127.0.0.1. */
+export async function clearLimits(): Promise<void> {
+  const redis = new Redis(urls().redis);
+  await redis.flushdb();
+  await redis.quit();
+}
+
 /** Starts the real HTTP app (same setup as main.ts) on a random port. */
 export async function startApp(env: Record<string, string> = {}) {
   useTestEnv(env);
+  await clearLimits();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ bodyParser: false, bufferLogs: true });
   configureApp(app);
@@ -61,12 +73,12 @@ export function client(base: string) {
     const res = await fetch(`${base}${path}`, {
       method,
       headers: {
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...(body === undefined || Buffer.isBuffer(body) ? {} : { "content-type": "application/json" }),
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...(jar.size ? { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") } : {}),
         ...headers,
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      /* a picture goes as its bytes; its type is in the headers */ body: body === undefined ? undefined : Buffer.isBuffer(body) ? new Uint8Array(body) : JSON.stringify(body),
     });
     for (const c of res.headers.getSetCookie()) {
       const [pair] = c.split(";");
@@ -76,10 +88,11 @@ export function client(base: string) {
       if (!value || /max-age=0|expires=thu, 01 jan 1970/i.test(c)) jar.delete(name);
       else jar.set(name, value);
     }
-    const text = await res.text();
-    const json = text ? JSON.parse(text) : undefined;
+    const bytes = Buffer.from(await res.arrayBuffer()), text = bytes.toString("utf8");
+    // files (CSV, ZIP) come as they are: see `text` and `bytes`
+    const json = text && res.headers.get("content-type")?.includes("json") ? JSON.parse(text) : undefined;
     if (json?.accessToken) token = json.accessToken;
-    return { status: res.status, body: json, res };
+    return { status: res.status, body: json, res, text, bytes };
   }
   return {
     get: (p: string) => call("GET", p),

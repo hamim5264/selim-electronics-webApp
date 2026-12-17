@@ -1,6 +1,7 @@
 // Scenes and drawing helpers for the landing-page product tour (split from LandingProductTour.tsx).
 import React from "react";
-import devEngineLogoWhite from "../../asstes/images/devengine_pos_landscape_white.png";
+import { DevEngineLogo } from "../marketing/brand";
+import { brand, say, siteHost } from "../brand";
 
 export const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 export const ease = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
@@ -95,8 +96,8 @@ export function AppShell({ active, children, action }: { active: string; childre
           })}
         </nav>
         <div className="mt-auto rounded-xl border border-slate-200 bg-slate-50 p-3">
-          <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400">Growth plan</div>
-          <div className="mt-1 text-[13px] font-semibold">Trial · 13 days left</div>
+          <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400">Gonj plan</div>
+          <div className="mt-1 text-[13px] font-semibold">Trial · 29 days left</div>
           <div className="mt-2 h-1.5 rounded-full bg-slate-200"><div className="h-full w-[8%] rounded-full bg-emerald-500" /></div>
         </div>
       </aside>
@@ -131,7 +132,7 @@ export function Toast({ when, title, sub, tone = "dark" }: { when: boolean; titl
 
 // ─── Scene 1 · Registration ───────────────────────────────────────────────────
 export function SceneRegister({ t }: { t: number }) {
-  const plan = t >= 650 ? "Growth" : "";
+  const plan = t >= 650 ? "Gonj" : "";
   const name = typed("Selim Electronics", t, 1750, 15);
   const slug = name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");
   const phone = typed("01712-345678", t, 3700, 16);
@@ -143,7 +144,7 @@ export function SceneRegister({ t }: { t: number }) {
     <div className="flex h-full bg-white">
       <aside className="flex w-[380px] shrink-0 flex-col justify-between bg-slate-950 p-10 text-white">
         <div>
-          <img src={devEngineLogoWhite} alt="" className="w-[170px]" />
+          <DevEngineLogo tone="light" className="w-[170px]" />
           <div className="mt-12 text-[12px] font-bold uppercase tracking-[0.18em] text-cyan-300">Business registration</div>
           <div className="mt-3 text-[30px] font-black leading-[1.05] tracking-tight">Open your retail workspace.</div>
           <div className="mt-10 space-y-5">
@@ -159,26 +160,26 @@ export function SceneRegister({ t }: { t: number }) {
             })}
           </div>
         </div>
-        <div className="flex items-center gap-2 text-[12px] text-slate-400"><Glyph d={G.lock} size={14} />Encrypted · reviewed by DevEngine</div>
+        <div className="flex items-center gap-2 text-[12px] text-slate-400"><Glyph d={G.lock} size={14} />Encrypted · reviewed by {brand.short}</div>
       </aside>
       <div className="flex-1 overflow-hidden px-14 py-10">
         <div className="text-[13px] font-bold uppercase tracking-[0.16em] text-slate-400">Step {activeStep + 1} of 5</div>
         <div className="mt-2 text-[34px] font-black tracking-tight text-slate-950">{activeStep === 2 ? "Verify your business" : "Tell us about your business"}</div>
         <div className="mt-6 grid grid-cols-3 gap-3">
-          {[{ n: "Starter", p: "৳1,490" }, { n: "Growth", p: "৳3,490", tag: "Popular" }, { n: "Scale", p: "৳7,990" }].map(p => {
+          {[{ n: "Haat", p: "1 shop" }, { n: "Gonj", p: "2 branches", tag: "Popular" }, { n: "Bondor", p: "5 branches" }].map(p => {
             const on = plan === p.n;
             return (
               <div key={p.n} className={`relative rounded-2xl border-2 px-5 py-4 transition-all duration-300 ${on ? "border-slate-950 bg-slate-950 text-white shadow-xl shadow-slate-900/20" : "border-slate-200 bg-white"}`}>
                 {p.tag && <span className={`absolute right-4 top-4 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${on ? "bg-cyan-300 text-slate-950" : "bg-slate-100 text-slate-500"}`}>{p.tag}</span>}
                 <div className="text-[15px] font-bold">{p.n}</div>
-                <div className="mt-1 text-[24px] font-black tracking-tight">{p.p}<span className={`text-[13px] font-medium ${on ? "text-slate-400" : "text-slate-400"}`}>/mo</span></div>
+                <div className="mt-1 text-[24px] font-black tracking-tight">{p.p}</div>
               </div>
             );
           })}
         </div>
         <div className="mt-6 grid grid-cols-2 gap-x-5 gap-y-4">
           <Field label="Business name" value={name} focus={t >= 1500 && t < 3500} />
-          <Field label="Workspace URL" value={slug ? `devenginepos.com/${slug}` : "devenginepos.com/…"} muted={!slug} badge={t >= 3200 ? "Available" : undefined} />
+          <Field label="Workspace URL" value={slug ? `${siteHost}/${slug}` : `${siteHost}/…`} muted={!slug} badge={t >= 3200 ? "Available" : undefined} />
           <Field label="Business phone" value={phone} focus={t >= 3500 && t < 4600} />
           <Field label="Business type" value={t >= 4700 ? "Electronics & appliances retail" : ""} focus={t >= 4600 && t < 5100} />
         </div>
@@ -191,7 +192,7 @@ export function SceneRegister({ t }: { t: number }) {
           <span className="text-[13px] font-semibold text-slate-500">{uploadP >= 1 ? "Uploaded" : t >= 5300 ? `${Math.round(uploadP * 100)}%` : "PDF · JPG"}</span>
         </div>
         <div className="mt-6 flex items-center justify-between">
-          <div className="text-[13px] text-slate-500">14-day free trial · no card required</div>
+          <div className="text-[13px] text-slate-500">30-day free trial · no card required</div>
           <div className={`flex h-12 items-center gap-2 rounded-xl px-6 text-[15px] font-bold text-white transition-all duration-300 ${submitting ? "bg-emerald-600" : "bg-slate-950"}`}>
             {submitting ? <><span className="tour-spin h-4 w-4 rounded-full border-2 border-white/40 border-t-white" />Submitting…</> : <>Submit for verification <Glyph d={G.arrow} size={16} /></>}
           </div>
@@ -220,9 +221,9 @@ export function Field({ label, value, focus, muted, badge }: { label: string; va
 export function SceneLive({ t }: { t: number }) {
   const items = [
     { at: 400, label: "Business details received", sub: "Selim Electronics · Electronics retail" },
-    { at: 1100, label: "Documents verified by DevEngine", sub: "Trade licence · owner identity" },
+    { at: 1100, label: say("Documents verified by DevEngine"), sub: "Trade licence · owner identity" },
     { at: 1800, label: "Private workspace provisioned", sub: "Isolated data, roles and storage" },
-    { at: 2500, label: "Growth trial activated", sub: "14 days · up to 3 branches" },
+    { at: 2500, label: "Gonj trial activated", sub: "30 days · up to 2 branches" },
   ];
   const live = t >= 3200;
   const p = prog(t, 200, 2700);
@@ -251,7 +252,7 @@ export function SceneLive({ t }: { t: number }) {
             <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-emerald-500 text-white shadow-[0_0_0_12px_rgba(0,212,240,0.12)]"><Glyph d={G.check} size={38} /></span>
             <div className="mt-7 text-[36px] font-black tracking-tight">Your workspace is live</div>
             <div className="mt-3 text-[16px] text-slate-500">Invite your team, add products and start selling today.</div>
-            <div className="mx-auto mt-6 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-4 py-2 font-mono text-[14px] text-slate-700"><Glyph d={G.lock} size={14} />devenginepos.com/<b className="text-slate-950">selim-electronics</b></div>
+            <div className="mx-auto mt-6 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-4 py-2 font-mono text-[14px] text-slate-700"><Glyph d={G.lock} size={14} />{siteHost}/<b className="text-slate-950">selim-electronics</b></div>
             <div className="mx-auto mt-8 flex h-12 w-[260px] items-center justify-center gap-2 rounded-xl bg-slate-950 text-[15px] font-bold text-white">Open workspace <Glyph d={G.arrow} size={16} /></div>
           </div>
         )}
@@ -557,10 +558,10 @@ export function SceneReports({ t }: { t: number }) {
       {closing && (
         <div className="tour-fade absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950 text-center text-white">
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(0,212,240,0.22),transparent_55%)]" />
-          <img src={devEngineLogoWhite} alt="" className="tour-pop relative w-[260px]" />
+          <DevEngineLogo tone="light" className="tour-pop relative w-[260px]" />
           <div className="tour-in relative mt-8 text-[56px] font-black leading-none tracking-[-0.025em]" style={{ animationDelay: "200ms" }}>Your business, in motion.</div>
           <div className="tour-in relative mt-5 text-[18px] text-slate-400" style={{ animationDelay: "380ms" }}>Register · Sell · Track stock · Grow — all in one workspace.</div>
-          <div className="tour-in relative mt-9 flex h-14 items-center gap-2 rounded-2xl bg-white px-7 text-[16px] font-bold text-slate-950" style={{ animationDelay: "520ms" }}>Start your 14-day free trial <Glyph d={G.arrow} size={17} /></div>
+          <div className="tour-in relative mt-9 flex h-14 items-center gap-2 rounded-2xl bg-white px-7 text-[16px] font-bold text-slate-950" style={{ animationDelay: "520ms" }}>Start your 30-day free trial <Glyph d={G.arrow} size={17} /></div>
         </div>
       )}
     </div>

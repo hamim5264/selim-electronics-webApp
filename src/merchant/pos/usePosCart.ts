@@ -1,27 +1,24 @@
 // POS cart state (docs/phase-C §5.2). Prices follow the price-list rules unless the cashier overrides them.
 import { useMemo, useState } from "react";
+import { resolvePrice as priceFor } from "@devengine/core/sales";
 import { belowFloor, effectiveDiscountPct, priceCart, type SaleFeatures } from "../../data/shop/core";
+import type { QuotationView } from "@devengine/contracts/quotations";
 import { mockNow } from "../../data/mock/store";
+import { asQuoted, quoteLines, withQuotedTax } from "../../data/shop/quoteTill";
+import { shopConnected } from "../../data/shop/connected";
 import type { Discount } from "../../data/shop/posMath";
 import type { CartLine, Customer, Product, ShopDb } from "../../data/shop/types";
+import { levelProblems, listIdOf, packFor, repriceLines, switchUnit, withCount } from "./cartLines";
 
-/** Retail by default; the customer's list, or a wholesale list once its minimum quantity is reached. */
-export function resolvePrice(db: Pick<ShopDb, "priceLists">, p: Product, qty: number, customer: Customer | null, listsOn: boolean): { price: number; priceListId: string | null } {
-  let best = { price: p.price, priceListId: null as string | null };
-  if (!listsOn) return best;
-  const own = customer?.priceListId ? db.priceLists.find(l => l.id === customer.priceListId) : undefined;
-  if (own && own.prices[p.id] !== undefined && (!own.minQty || qty >= own.minQty)) best = { price: own.prices[p.id], priceListId: own.id };
-  for (const l of db.priceLists) {
-    if (l.kind !== "wholesale" || !l.minQty || qty < l.minQty || l.prices[p.id] === undefined) continue;
-    if (l.prices[p.id] < best.price) best = { price: l.prices[p.id], priceListId: l.id };
-  }
-  return best;
-}
+/** The product's price for this customer and quantity: their own price list, else their group's (both only when the plan has them). */
+export const resolvePrice = (db: Pick<ShopDb, "priceLists" | "customerGroups">, p: Product, qty: number, customer: Customer | null, listsOn: boolean, groupsOn = false) =>
+  priceFor(p, qty, listIdOf(db, customer, groupsOn), listsOn ? db.priceLists : []);
 
-const newKey = () => `sale-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+/** In connected mode it is the sale's id, on the server too. */
+const newKey = () => (shopConnected ? crypto.randomUUID() : `sale-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
 const NONE: Discount = { kind: "fixed", value: 0 };
 
-export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string, features: SaleFeatures = {}) {
+export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string, features: SaleFeatures = {}, levelsOn = false) {
   const [lines, setLines] = useState<CartLine[]>([]);
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [cartDiscount, setCartDiscount] = useState<Discount>(NONE);
@@ -31,31 +28,32 @@ export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string, featu
   const [approvedBy, setApprovedBy] = useState<string | null>(null);
   /** coupon typed at the till (phase D); priced and checked by the promotions engine */
   const [coupon, setCouponState] = useState("");
+  /** the quotation this cart came from; its prices count only while the cart is exactly what was quoted */
+  const [fromQuote, setFromQuote] = useState<QuotationView | null>(null);
+  const quote = fromQuote && asQuoted(fromQuote, lines, cartDiscount, customerId) ? fromQuote : null;
   const customer = db.customers.find(c => c.id === customerId) ?? null;
 
-  const reprice = (ls: CartLine[], cust: Customer | null) =>
-    ls.map(l => {
-      if (l.priceOverride) return l;
-      const p = db.products.find(x => x.id === l.productId);
-      if (!p) return l;
-      const r = resolvePrice(db, p, l.qty, cust, listsOn);
-      return { ...l, unitPrice: r.price, priceListId: r.priceListId };
-    });
+  const reprice = (ls: CartLine[], cust: Customer | null) => repriceLines(db, ls, cust, listsOn, !!features.groups);
 
   const api = {
-    lines, customer, cartDiscount, selected, idemKey, approvedBy, coupon,
+    lines, customer, cartDiscount, selected, idemKey, approvedBy, coupon, fromQuote, quote,
     setSelected,
     setApprovedBy,
-    add(p: Product, qty = 1, serialIds?: string[]) {
+    /** `unitId`: in this unit of the product (a carton), where qty counts cartons */
+    add(p: Product, qty = 1, serialIds?: string[], unitId?: string) {
       setLines(prev => {
         let next: CartLine[];
-        const ex = prev.find(l => l.productId === p.id && !l.priceOverride);
-        if (ex) {
+        const ex = prev.find(l => l.productId === p.id && !l.priceOverride && (l.pack?.unitId ?? null) === (unitId ?? null));
+        const packed = unitId ? packFor(db, p, unitId, qty) : null;
+        if (ex?.pack) {
+          next = prev.map(l => (l === ex ? withCount(l, ex.pack!.qty + qty) : l));
+          setSelected(ex.key);
+        } else if (ex) {
           next = prev.map(l => (l === ex ? { ...l, qty: Math.round((l.qty + qty) * 1000) / 1000, serialIds: serialIds ? [...(l.serialIds ?? []), ...serialIds] : l.serialIds } : l));
           setSelected(ex.key);
         } else {
-          const key = `${p.id}-${Date.now().toString(36)}`;
-          next = [...prev, { key, productId: p.id, qty, unitPrice: p.price, discount: NONE, serialIds }];
+          const key = `${p.id}-${packed ? `${packed.pack!.factor}-` : ""}${Date.now().toString(36)}`;
+          next = [...prev, { key, productId: p.id, qty, unitPrice: p.price, discount: NONE, serialIds, ...packed }];
           setSelected(key);
         }
         return reprice(next, customer);
@@ -63,15 +61,20 @@ export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string, featu
       setIdemKey(newKey());
     },
     setQty(key: string, qty: number) {
-      setLines(prev => reprice(prev.map(l => (l.key === key ? { ...l, qty: Math.max(0.001, Math.round(qty * 1000) / 1000) } : l)), customer));
+      setLines(prev => reprice(prev.map(l => (l.key === key ? withCount(l, qty) : l)), customer));
+      setIdemKey(newKey());
+    },
+    /** Piece or carton (null = the product's own unit). A typed price was for the other unit, so it goes. */
+    setUnit(key: string, unitId: string | null) {
+      setLines(prev => reprice(prev.map(l => { const p = l.key === key ? db.products.find(x => x.id === l.productId) : undefined; return p ? switchUnit(db, p, l, unitId) : l; }), customer));
       setIdemKey(newKey());
     },
     setSerials(key: string, serialIds: string[]) {
-      setLines(prev => prev.map(l => (l.key === key ? { ...l, serialIds, qty: serialIds.length } : l)).filter(l => l.qty > 0));
+      setLines(prev => reprice(prev.map(l => (l.key === key ? { ...l, serialIds, qty: serialIds.length } : l)).filter(l => l.qty > 0), customer));
       setIdemKey(newKey());
     },
     setPrice(key: string, unitPrice: number) {
-      setLines(prev => prev.map(l => (l.key === key ? { ...l, unitPrice, priceOverride: true, priceListId: null } : l)));
+      setLines(prev => reprice(prev.map(l => (l.key === key ? { ...l, unitPrice, priceOverride: true, priceListId: null, pack: l.pack && { ...l.pack, price: unitPrice } } : l)), customer));
       setIdemKey(newKey());
     },
     setLineDiscount(key: string, d: Discount) {
@@ -96,8 +99,13 @@ export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string, featu
       setCartDiscount(d);
       setIdemKey(newKey());
     },
+    loadQuote(q: QuotationView) {
+      api.load(quoteLines(q), q.customerId, q.cartDiscount);
+      setFromQuote(q);
+    },
     load(ls: CartLine[], custId: string | null, d: Discount) {
-      setLines(ls);
+      setFromQuote(null);
+      setLines(reprice(ls, db.customers.find(c => c.id === custId) ?? null));
       setCustomerId(custId);
       setCartDiscount(d);
       setCouponState("");
@@ -105,7 +113,13 @@ export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string, featu
       setApprovedBy(null);
       setIdemKey(newKey());
     },
+    /** The shop's prices changed while the cart was open: show today's. */
+    refreshPrices() {
+      setLines(prev => reprice(prev, customer));
+      setIdemKey(newKey());
+    },
     clear() {
+      setFromQuote(null);
       setLines([]);
       setCustomerId(null);
       setCartDiscount(NONE);
@@ -117,13 +131,15 @@ export function usePosCart(db: ShopDb, listsOn: boolean, branchId: string, featu
   };
   const fKey = JSON.stringify(features);
   const priced = useMemo(
-    () => priceCart(db, lines, cartDiscount, { now: mockNow(), customerId, coupon: coupon || null, features }),
+    () => quote ? priceCart(withQuotedTax(db, quote), lines, cartDiscount, { now: mockNow(), customerId, coupon: null, features: {} }) : priceCart(db, lines, cartDiscount, { now: mockNow(), customerId, coupon: coupon || null, features }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [db, lines, cartDiscount, customerId, coupon, fKey],
+    [db, lines, cartDiscount, customerId, coupon, fKey, quote],
   );
   const count = lines.reduce((s, l) => s + l.qty, 0);
   const discountPct = effectiveDiscountPct(lines, cartDiscount);
   const floorLines = useMemo(() => belowFloor(db, lines, branchId), [db, lines, branchId]);
-  return { ...api, priced, count, discountPct, floorLines };
+  /** a dealer level (pack.wholesale): the least of a product, the least of a sale */
+  const levelIssues = useMemo(() => (levelsOn && features.groups ? levelProblems(db, customer, lines, priced.subtotal - priced.discountTotal) : []), [db, customer, lines, priced, levelsOn, features.groups]);
+  return { ...api, priced, count, discountPct, floorLines, levelIssues };
 }
 export type PosCart = ReturnType<typeof usePosCart>;

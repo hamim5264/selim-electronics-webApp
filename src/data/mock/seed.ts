@@ -16,7 +16,7 @@ const fullTenants: Tenant[] = [
   {
     id: "t_selim", slug: "selim-electronics", name: "Selim Electronics", nameBn: "সেলিম ইলেকট্রনিক্স", vertical: "electronics",
     status: "active", planVersionId: "pv_growth_1",
-    addons: [{ addonId: "ad_pack_el", qty: 1, startsAt: T0 }],
+    addons: [],
     overrides: [],
     branches: [
       { id: "br_selim_1", nameEn: "Main Store, Elephant Road", nameBn: "মূল দোকান, এলিফ্যান্ট রোড", kind: "store", district: "Dhaka", isDefault: true },
@@ -30,7 +30,7 @@ const fullTenants: Tenant[] = [
   {
     id: "t_rang", slug: "rang-fashion", name: "Rang Fashion", nameBn: "রং ফ্যাশন", vertical: "fashion",
     status: "trialing", planVersionId: "pv_starter_1",
-    addons: [{ addonId: "ad_pack_fa", qty: 1, startsAt: T0 }],
+    addons: [],
     overrides: [],
     branches: [{ id: "br_rang_1", nameEn: "Bashundhara City Shop", nameBn: "বসুন্ধরা সিটি শপ", kind: "store", district: "Dhaka", isDefault: true }],
     registers: [{ id: "rg_rang_1", branchId: "br_rang_1", name: "Counter 1" }],
@@ -106,7 +106,7 @@ export function buildSeed(): MockDb {
     schema: 3, featureKeysSeen: [...FEATURE_KEYS], langDefaultV: 2,
     plans: SEED_PLANS,
     planVersions: SEED_PLAN_VERSIONS,
-    addons: SEED_ADDONS.map(a => ({ ...a, allowedPlanIds: a.key.startsWith("addon.pack_") ? ["plan_starter", "plan_growth"] : [] })),
+    addons: SEED_ADDONS.map(a => ({ ...a, allowedPlanIds: [] })),
     tenants,
     settings: { latencyMs: [150, 400], errorRate: 0, clockOffsetDays: 0 },
     platform: buildPlatformSeed(tenants, SEED_PLAN_VERSIONS),

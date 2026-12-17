@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { buildSeed } from "../mock/seed";
 import type { Tenant } from "../types";
 import { NAV_PERMISSION, WRITE_PERMISSION } from "../../merchant/access";
-import { EscPos, dotsFor, testPage, twoCol } from "../../hardware/escpos";
+import { EscPos, dotsFor } from "../../hardware/escpos";
 import { toBitmap } from "../../hardware/raster";
-import { ean13CheckDigit, internalBarcode, tsplLabel, zplLabel } from "../../hardware/tspl";
+import { ean13CheckDigit, internalBarcode, tsplBitmap, zplBitmap } from "../../hardware/tspl";
 import { capabilities, capabilityNote } from "../../hardware/capabilities";
 import { chunk } from "../../hardware/printing";
 import {
@@ -234,13 +234,10 @@ describe("migration", () => {
 });
 
 describe("printer encoders", () => {
-  it("ESC/POS: init, cut and drawer kick bytes; two-column lines fit the paper", () => {
+  it("ESC/POS: init, cut and drawer kick bytes", () => {
     const b = new EscPos().init().cut().drawer().bytes();
     expect([...b]).toEqual([0x1b, 0x40, 0x1d, 0x56, 0x42, 0x00, 0x1b, 0x70, 0x00, 0x19, 0xfa]);
-    expect(twoCol("Total", "৳1,250", 32)).toHaveLength(32);
     expect(new EscPos().text("দাম").bytes()).toEqual(Uint8Array.from([0x3f, 0x3f, 0x3f]));
-    const page = testPage({ shop: "Selim", paper: 80, autoCut: true, drawerKick: false, at: NOW });
-    expect(page[page.length - 1]).toBe(0x00); // ends with the cut
   });
 
   it("raster: 1-bit packing, MSB first, sent in bands of at most 255 rows", () => {
@@ -259,9 +256,11 @@ describe("printer encoders", () => {
     const code = internalBarcode("200", 42);
     expect(code).toHaveLength(13);
     expect(Number(code[12])).toBe(ean13CheckDigit(code.slice(0, 12)));
-    const item = { name: "USB cable", price: "৳250", barcode: code };
-    expect(tsplLabel(item, "38x25", { barcode: "ean13", copies: 2 })).toMatch(/SIZE 38 mm,25 mm[\s\S]*PRINT 2/);
-    expect(zplLabel(item, "50x25", { barcode: "code128" })).toMatch(/^\^XA[\s\S]*\^XZ$/);
+    const bmp = { width: 16, height: 1, data: Uint8Array.from([0xf0, 0x01]) };
+    const tspl = tsplBitmap(bmp, { w: 38, h: 25 }, 2), text = String.fromCharCode(...tspl);
+    expect(text).toMatch(/^SIZE 38 mm,25 mm\r\n[\s\S]*PRINT 2,1\r\n$/);
+    expect(text).toContain("BITMAP 0,0,2,1,0,\x0f\xfe"); // 0 is black there
+    expect(String.fromCharCode(...zplBitmap(bmp, 3))).toBe("^XA^PW16^LL1^FO0,0^GFA,2,2,2,F001^FS^PQ3^XZ\n");
   });
 
   it("connection support depends on the browser and a secure page; big jobs are chunked", () => {

@@ -8,4 +8,9 @@ export class DbHealth {
   async ping(): Promise<void> {
     await this.prisma.client.$queryRaw`select 1`;
   }
+
+  async sizeMb(): Promise<number> {
+    const [{ n }] = await this.prisma.client.$queryRaw<{ n: bigint }[]>`select pg_database_size(current_database()) as n`;
+    return Math.round(Number(n) / 1024 / 1024);
+  }
 }

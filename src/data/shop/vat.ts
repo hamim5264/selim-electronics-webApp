@@ -1,226 +1,158 @@
-// VAT and Mushak (docs/phase-D §5.5): registers built from sales, GRNs, returns and transfers, the monthly
-// 9.1 working summary, debit notes and the rolling 12-month turnover monitor.
-// Form layouts and thresholds are UNVERIFIED (§9): an accountant must check them before go-live.
+// The demo's VAT facts (docs/phase-D §5.5), debit notes, the turnover monitor and single Mushak forms. The rules and the
+// forms are in packages/core (vat.ts, reports/vat.ts), so the server makes the same figures from the same rules.
+import { bookFact, shareOut, type BookLine, type BookMove } from "@devengine/core/reports/book";
+import type { BookFact, Facts } from "@devengine/core/reports/facts";
+import { noteForm, transferForm, type MushakDoc, type MushakSide, type NoteFact } from "@devengine/core/reports/vat";
+import { VAT_RULES, alertOf, debitVat, purchaseVat, turnoverOf, type Turnover, type TurnoverAlert } from "@devengine/core/vat";
 import { audit, branchCode, fail, nextNo, uid, type Ctx } from "./base";
-import {
-  R, custName, daysOf, dhakaDay, inBranch, inRange, lineBase, pname, returnParts, returnsIn, salesIn, sumBy,
-  type RCell, type ReportDef, type ReportOut, type ReportParams,
-} from "./reportKit";
-import type { DebitNote, Grn, ShopDb } from "./types";
+import { custName, dhakaDay, inBranch, inRange, lineBase, pname, returnedLines, returnsIn, round3, salesIn, sumBy, type FactsOf, type ReportParams } from "./reportKit";
+import type { DebitNote, Grn, Sale, ShopDb, ShopSettings, StockMovement } from "./types";
 
-const LAKH = 100000 * 100;
-export const VAT_THRESHOLDS = [30 * LAKH, 50 * LAKH];
-/** Mushak-6.10: invoices above ৳2,00,000 */
-export const BIG_INVOICE = 2 * LAKH;
-/** input VAT on a purchase over ৳1 lakh is creditable only when it was paid through a bank channel */
-export const BANK_RULE = 1 * LAKH;
-export const TURNOVER_TAX_PCT = 4;
-
-// ── purchases (input VAT) ────────────────────────────────────────────────────────
-/** GRN costs are what the supplier billed (VAT inclusive); the VAT share is estimated from each product's rate. */
+const gross = (g: Grn) => g.lines.map(l => Math.round(l.qty * l.cost));
+const rateOf = (db: ShopDb, id: string) => db.products.find(p => p.id === id)?.vatRate ?? 0;
+/** What one goods receipt brings to the VAT return: its value, the VAT on the supplier's invoice, and how much of it counts. */
 export function grnVat(db: ShopDb, g: Grn) {
-  let value = 0, vat = 0;
-  for (const l of g.lines) {
-    const p = db.products.find(x => x.id === l.productId);
-    const gross = Math.round(l.cost * l.qty);
-    const v = p?.vatRate ? Math.round((gross * p.vatRate) / (100 + p.vatRate)) : 0;
-    value += gross - v; vat += v;
+  const sums = gross(g);
+  return purchaseVat(g.lines.map((l, i) => ({ gross: sums[i], rate: rateOf(db, l.productId) })), g.vatInvoice ?? null, db.suppliers.find(s => s.id === g.supplierId)?.bin || null);
+}
+const grnsIn = (db: ShopDb, p: ReportParams) => db.grns.filter(g => inRange(g.at, p) && inBranch(g.branchId, p));
+const saleOf = (db: ShopDb, id: string) => db.sales.find(s => s.id === id);
+const debitsIn = (db: ShopDb, p: ReportParams) => db.debitNotes.filter(n => inRange(n.at, p) && inBranch(saleOf(db, n.saleId)?.branchId, p));
+
+const seller = (db: ShopDb, id: string) => { const s = db.suppliers.find(x => x.id === id); return { name: s?.name ?? "—", address: s?.address ?? "", id: s?.bin ?? "" }; };
+const buyer = (db: ShopDb, id?: string | null) => {
+  const c = id ? db.customers.find(x => x.id === id) : undefined, a = c?.addresses?.[0];
+  return { name: custName(db, id), address: a ? [a.line, a.area, a.district].filter(Boolean).join(", ") : "", id: c?.taxId ?? "" };
+};
+const keepsStock = (db: ShopDb, id: string) => { const p = db.products.find(x => x.id === id); return !!p && p.trackStock && p.kind === "standard"; };
+
+function returnFacts(db: ShopDb, p: ReportParams): Facts["vat-9.1"] {
+  const rates = new Map<number, { rate: number; value: number; sd: number; vat: number }>();
+  for (const l of salesIn(db, p).flatMap(s => s.lines)) {
+    const a = rates.get(l.vatRate) ?? { rate: l.vatRate, value: 0, sd: 0, vat: 0 };
+    rates.set(l.vatRate, { rate: l.vatRate, value: a.value + lineBase(l), sd: a.sd + l.sdAmount, vat: a.vat + l.vatAmount });
   }
-  const s = db.suppliers.find(x => x.id === g.supplierId);
-  const bank = db.supplierEntries.some(e => e.supplierId === g.supplierId && e.kind === "payment" && !e.reversedBy && !e.reverses && (e.method === "bank" || e.method === "cheque"));
-  const reason = !s?.bin ? "no supplier BIN" : g.total > BANK_RULE && !bank ? "over ৳1 lakh not paid by bank" : null;
-  return { value, vat, eligible: reason ? 0 : vat, reason, bin: s?.bin ?? "", supplier: s?.name ?? "—" };
+  const back = returnsIn(db, p).flatMap(r => returnedLines(db, r)), debit = debitsIn(db, p);
+  return {
+    status: db.settings.vat.status, sales: [...rates.values()], credit: { value: sumBy(back, x => x.base), sd: sumBy(back, x => x.sd), vat: sumBy(back, x => x.vat) },
+    debit: { value: sumBy(debit, n => n.amount - n.vat), vat: sumBy(debit, n => n.vat) }, purchases: grnsIn(db, p).map(g => grnVat(db, g)),
+  };
 }
 
-// ── the monthly summary (Mushak-9.1 working) ─────────────────────────────────────
-export function vatSummary(db: ShopDb, p: ReportParams) {
-  const sales = salesIn(db, p), rets = returnsIn(db, p).map(r => ({ r, ...returnParts(db, r) }));
-  const grns = db.grns.filter(g => inRange(g.at, p) && inBranch(g.branchId, p)).map(g => ({ g, ...grnVat(db, g) }));
-  const debit = db.debitNotes.filter(n => inRange(n.at, p) && inBranch(db.sales.find(s => s.id === n.saleId)?.branchId, p));
-  const salesValue = sumBy(sales, s => sumBy(s.lines, lineBase));
-  const output = sumBy(sales, s => s.vatTotal), sd = sumBy(sales, s => s.sdTotal);
-  const creditVat = sumBy(rets, r => r.vat), debitVat = sumBy(debit, n => n.vat);
-  const input = sumBy(grns, g => g.vat), eligible = sumBy(grns, g => g.eligible);
-  const net = output - creditVat + debitVat - eligible;
-  const end = new Date(p.to.getTime() - 1 + 6 * 3600000);
-  const due = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 15));
-  return { salesValue, output, sd, creditVat, debitVat, input, eligible, ineligible: input - eligible, net, due: due.toISOString().slice(0, 10), grns, rets, sales, debit };
+function book(db: ShopDb, p: ReportParams): BookFact {
+  const sales = new Map(db.sales.map(s => [s.id, s])), opening: BookFact["opening"] = {}, moves = new Map<string, BookMove>();
+  // a sale's goods count on the day of the sale, also when it reached the server later
+  const when = (m: StockMovement) => (m.refType === "sale" ? sales.get(m.refId)?.createdAt ?? m.at : m.at);
+  const numbers = new Map<string, string>([...db.sales.map(s => [s.id, s.invoiceNo] as const), ...db.grns.map(g => [g.id, g.number] as const), ...db.returns.map(r => [r.id, r.number] as const), ...db.transfers.map(t => [t.id, t.number] as const), ...db.orders.map(o => [o.id, o.orderNo] as const)]);
+  for (const m of db.movements) {
+    if (!inBranch(m.branchId, p)) continue;
+    const at = when(m), value = Math.round(m.qty * m.unitCost);
+    if (new Date(at) < p.from) { const o = opening[m.productId] ?? { qty: 0, value: 0 }; opening[m.productId] = { qty: round3(o.qty + m.qty), value: o.value + value }; continue; }
+    if (!inRange(at, p)) continue;
+    const k = `${m.refId}|${m.productId}|${m.reason}`, a = moves.get(k);
+    if (a) { a.qty = round3(a.qty + m.qty); a.value += value; }
+    else moves.set(k, { ref: m.refId, productId: m.productId, product: pname(db, m.productId), at, reason: m.reason, doc: numbers.get(m.refId) ?? "", qty: m.qty, value });
+  }
+  const bought = grnsIn(db, p).flatMap((g): BookLine[] => {
+    const sums = gross(g), vat = shareOut(g.vatInvoice?.vat ?? 0, sums);
+    return g.lines.map((l, i) => ({
+      kind: "purchase", ref: g.id, productId: l.productId, product: pname(db, l.productId), at: g.at, qty: l.qty, value: sums[i] - vat[i], sd: 0, vat: vat[i], cost: Math.round(l.qty * l.landedCost), kept: keepsStock(db, l.productId),
+      party: seller(db, g.supplierId), doc: g.vatInvoice?.no ?? g.number, docAt: g.vatInvoice?.date ?? dhakaDay(g.at), remark: g.vatInvoice ? g.number : "",
+    }));
+  });
+  const sold = salesIn(db, p).flatMap(s => s.lines.map((l): BookLine => ({
+    kind: "sale", ref: s.id, productId: l.productId, product: pname(db, l.productId), at: s.createdAt, qty: l.qty, value: lineBase(l), sd: l.sdAmount, vat: l.vatAmount, cost: Math.round(l.qty * l.costSnapshot), kept: keepsStock(db, l.productId),
+    party: buyer(db, s.customerId), doc: s.invoiceNo, docAt: dhakaDay(s.createdAt), remark: "",
+  })));
+  return bookFact(opening, [...bought, ...sold], [...moves.values()]);
 }
+
+const sentCost = (db: ShopDb, t: ShopDb["transfers"][number], productId: string) => -sumBy(db.movements.filter(m => m.refId === t.id && m.reason === "transfer_out" && m.productId === productId), m => Math.round(m.qty * m.unitCost));
 
 // ── turnover monitor ─────────────────────────────────────────────────────────────
-const monthKey = (d: Date) => new Date(d.getTime() + 6 * 3600000).toISOString().slice(0, 7);
-/** The rolling 12 months ending this month: Σ sales − returns, plus the turnover brought from before DevEngine. */
-export function rollingTurnover(db: ShopDb, now: Date) {
-  const cur = monthKey(now);
-  const months: string[] = [];
-  for (let k = 11; k >= 0; k--) months.push(new Date(Date.UTC(Number(cur.slice(0, 4)), Number(cur.slice(5, 7)) - 1 - k, 15)).toISOString().slice(0, 7));
-  const byMonth = months.map(m => {
-    const sales = sumBy(db.sales.filter(s => s.status !== "void" && monthKey(new Date(s.createdAt)) === m), s => s.total);
-    const rets = sumBy(db.returns.filter(r => monthKey(new Date(r.at)) === m), r => r.total);
-    const before = db.turnoverBefore[m] ?? 0;
-    return { month: m, sales: sales - rets, before, total: sales - rets + before };
-  });
-  const total = sumBy(byMonth, m => m.total);
-  const next = VAT_THRESHOLDS.find(t => total < t) ?? null;
-  const crossed = VAT_THRESHOLDS.filter(t => total >= t);
-  const near = next != null && total >= next * 0.9;
-  return { months: byMonth, total, next, crossed, near, pctOfNext: next ? Math.round((total / next) * 1000) / 10 : 100 };
+export function rollingTurnover(db: ShopDb, now: Date): Turnover {
+  const sales: Record<string, number> = {};
+  const add = (at: string, n: number) => { const m = dhakaDay(at).slice(0, 7); sales[m] = (sales[m] ?? 0) + n; };
+  for (const s of db.sales) if (s.status !== "void") add(s.createdAt, s.total);
+  for (const r of db.returns) add(r.at, -r.total);
+  return turnoverOf(now, sales, db.turnoverBefore);
 }
-/** What Home shows: only for shops not yet VAT registered (§5.5). */
-export function turnoverAlert(db: ShopDb, now: Date): null | { level: "near" | "over"; total: number; threshold: number } {
-  if (db.settings.vat.status === "vat") return null;
-  const t = rollingTurnover(db, now);
-  if (t.near && t.next) return { level: "near", total: t.total, threshold: t.next };
-  if (db.settings.vat.status === "none" && t.crossed.length) return { level: "over", total: t.total, threshold: t.crossed[t.crossed.length - 1] };
-  return null;
-}
+export const turnoverAlert = (db: ShopDb, now: Date): TurnoverAlert | null => alertOf(rollingTurnover(db, now), db.settings.vat.status);
+
+export const VAT_FACTS: Pick<FactsOf, "vat-9.1" | "mushak-6.1" | "mushak-6.2" | "mushak-6.2.1" | "mushak-6.10" | "mushak-6.7" | "mushak-6.8" | "mushak-6.5" | "turnover"> = {
+  "vat-9.1": returnFacts,
+  "mushak-6.1": book, "mushak-6.2": book, "mushak-6.2.1": book,
+  "mushak-6.10": (db, p) => ({
+    rows: [
+      ...grnsIn(db, p).map(g => ({ side: "purchase" as const, doc: g.vatInvoice?.no ?? g.number, at: g.vatInvoice?.date ?? g.at, value: sumBy(gross(g), x => x), party: seller(db, g.supplierId) })),
+      ...salesIn(db, p).map(s => ({ side: "sale" as const, doc: s.invoiceNo, at: s.createdAt, value: s.total, party: buyer(db, s.customerId) })),
+    ].filter(r => r.value > VAT_RULES.bigInvoice),
+  }),
+  "mushak-6.7": (db, p) => ({
+    rows: returnsIn(db, p).sort((a, b) => b.at.localeCompare(a.at)).map(r => {
+      const s = saleOf(db, r.saleId), xs = returnedLines(db, r);
+      return { id: r.id, number: r.number, at: r.at, invoiceNo: s?.invoiceNo ?? "—", buyer: custName(db, s?.customerId), value: sumBy(xs, x => x.base), sd: sumBy(xs, x => x.sd), vat: sumBy(xs, x => x.vat), total: r.total, reason: r.reason };
+    }),
+  }),
+  "mushak-6.8": (db, p) => ({ rows: debitsIn(db, p).sort((a, b) => b.at.localeCompare(a.at)).map(n => { const s = saleOf(db, n.saleId); return { id: n.id, number: n.number, at: n.at, invoiceNo: s?.invoiceNo ?? "—", buyer: custName(db, s?.customerId), amount: n.amount, vat: n.vat, reason: n.reason }; }) }),
+  "mushak-6.5": (db, p) => ({
+    rows: db.transfers.filter(t => t.sentAt && inRange(t.sentAt, p) && (p.branchId === "all" || t.fromBranchId === p.branchId || t.toBranchId === p.branchId)).sort((a, b) => b.sentAt!.localeCompare(a.sentAt!)).map(t => ({
+      id: t.id, number: t.number, at: t.sentAt!, from: p.names.branch(t.fromBranchId), to: p.names.branch(t.toBranchId), items: t.lines.map(l => `${pname(db, l.productId)} ×${l.qty}`).join(", "),
+      value: sumBy([...new Set(t.lines.map(l => l.productId))], id => sentCost(db, t, id)), status: t.status,
+    })),
+  }),
+  turnover: (db, p) => ({ status: db.settings.vat.status, turnover: rollingTurnover(db, p.now) }),
+};
 
 // ── debit note (Mushak-6.8) ──────────────────────────────────────────────────────
 /** The price of a sale went up after the invoice: a debit note for the extra (VAT inclusive) amount. */
 export function debitNoteTx(db: ShopDb, n: { saleId: string; amount: number; reason: string }, ctx: Ctx): { db: ShopDb; note: DebitNote } {
-  const sale = db.sales.find(s => s.id === n.saleId) ?? fail("not_found", "Sale not found");
+  const sale = saleOf(db, n.saleId) ?? fail("not_found", "Sale not found");
   if (sale.status === "void") fail("state", "This sale was voided");
   const amount = Math.round(n.amount);
   if (!(amount > 0)) fail("invalid", "Enter the extra amount");
   if (n.reason.trim().length < 3) fail("invalid", "Give a reason");
   const d: ShopDb = { ...db, seq: { ...db.seq } };
-  const vat = sale.total ? Math.round((amount * sale.vatTotal) / sale.total) : 0;
-  const note: DebitNote = { id: uid("dn"), number: nextNo(d, sale.branchId, "debit", ctx.now, `DN${branchCode(d, sale.branchId, d.branchIds).slice(2)}`), saleId: sale.id, amount, vat, reason: n.reason.trim(), at: ctx.now.toISOString(), by: ctx.by };
+  const note: DebitNote = { id: uid("dn"), number: nextNo(d, sale.branchId, "debit", ctx.now, `DN${branchCode(d, sale.branchId, d.branchIds).slice(2)}`), saleId: sale.id, amount, vat: debitVat(amount, sale), reason: n.reason.trim(), at: ctx.now.toISOString(), by: ctx.by };
   d.debitNotes = [note, ...d.debitNotes];
   audit(d, ctx, "vat.debit_note", note.number, { detail: `${sale.invoiceNo} +৳${(amount / 100).toFixed(2)} · ${note.reason}`, customerId: sale.customerId ?? null });
   return { db: d, note };
 }
-
-// ── registers ────────────────────────────────────────────────────────────────────
-function m61(db: ShopDb, p: ReportParams): ReportOut {
-  const s = vatSummary(db, p);
-  const rows = s.grns.sort((a, b) => a.g.at.localeCompare(b.g.at)).map(({ g, value, vat, eligible, reason, bin, supplier }) =>
-    [g.at, g.number, supplier, bin || "—", value, vat, eligible, reason ?? "Creditable"] as RCell[]);
-  return {
-    kpis: [{ en: "Purchases (ex VAT)", bn: "ক্রয় (ভ্যাট ছাড়া)", value: sumBy(s.grns, g => g.value), kind: "money" }, { en: "Input VAT", bn: "উপকরণ কর", value: s.input, kind: "money" }, { en: "Creditable", bn: "রেয়াতযোগ্য", value: s.eligible, kind: "money", tone: "success" }],
-    cols: [{ en: "Date", bn: "তারিখ", kind: "date" }, { en: "GRN", bn: "জিআরএন" }, { en: "Supplier", bn: "সরবরাহকারী" }, { en: "Supplier BIN", bn: "বিআইএন" }, { en: "Value", bn: "মূল্য", kind: "money" }, { en: "Input VAT", bn: "উপকরণ কর", kind: "money" }, { en: "Creditable", bn: "রেয়াতযোগ্য", kind: "money" }, { en: "Status", bn: "অবস্থা" }],
-    rows, totals: ["Total", null, null, null, sumBy(s.grns, g => g.value), s.input, s.eligible, null],
-    note: { en: "Mushak-6.1 purchase register. Input VAT is estimated from product VAT rates; layout unverified.", bn: "মূসক-৬.১ ক্রয় হিসাব পুস্তক। উপকরণ কর পণ্যের হার থেকে আনুমানিক।" },
-  };
+/** The supplier's tax invoice for goods already received, or the correction of one. */
+export function vatInvoiceTx(db: ShopDb, grnId: string, vatInvoice: NonNullable<Grn["vatInvoice"]> | null, ctx: Ctx): ShopDb {
+  const g = db.grns.find(x => x.id === grnId) ?? fail("not_found", "Goods receipt not found");
+  if (vatInvoice && vatInvoice.vat >= sumBy(gross(g), x => x)) fail("invalid", "The VAT can't be more than the goods cost");
+  const d = { ...db, grns: db.grns.map(x => (x.id === grnId ? { ...x, vatInvoice } : x)) };
+  audit(d, ctx, "purchase.vat_invoice", g.number, {});
+  return d;
 }
-function m62(db: ShopDb, p: ReportParams): ReportOut {
-  const sales = salesIn(db, p).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const rows = sales.map(s => [s.createdAt, s.invoiceNo, custName(db, s.customerId), sumBy(s.lines, l => l.qty), sumBy(s.lines, lineBase), s.sdTotal, s.vatTotal, s.total] as RCell[]);
-  const base = sumBy(sales, s => sumBy(s.lines, lineBase));
-  return {
-    kpis: [{ en: "Taxable value", bn: "করযোগ্য মূল্য", value: base, kind: "money" }, { en: "Output VAT", bn: "উৎপাদ কর", value: sumBy(sales, s => s.vatTotal), kind: "money" }, { en: "Invoices", bn: "চালান", value: sales.length, kind: "num" }],
-    cols: [{ en: "Date & time", bn: "তারিখ ও সময়", kind: "datetime" }, { en: "Invoice", bn: "চালান" }, { en: "Buyer", bn: "ক্রেতা" }, { en: "Qty", bn: "পরিমাণ", kind: "num" }, { en: "Value ex VAT", bn: "মূল্য (ভ্যাট ছাড়া)", kind: "money" }, { en: "SD", bn: "সম্পূরক শুল্ক", kind: "money" }, { en: "VAT", bn: "ভ্যাট", kind: "money" }, { en: "Total", bn: "মোট", kind: "money" }],
-    rows, totals: ["Total", null, null, null, base, sumBy(sales, s => s.sdTotal), sumBy(sales, s => s.vatTotal), sumBy(sales, s => s.total)],
-    note: { en: "Mushak-6.2 sales register (layout unverified).", bn: "মূসক-৬.২ বিক্রয় হিসাব পুস্তক।" },
-  };
-}
-function m621(db: ShopDb, p: ReportParams): ReportOut {
-  const s = vatSummary(db, p);
-  const branch = (b: string) => inBranch(b, p);
-  let stock = sumBy(db.movements.filter(m => new Date(m.at) < p.from && branch(m.branchId)), m => Math.round(m.qty * m.unitCost));
-  const rows = daysOf(p).map(day => {
-    const g = s.grns.filter(x => dhakaDay(x.g.at) === day), sl = s.sales.filter(x => dhakaDay(x.createdAt) === day);
-    stock += sumBy(db.movements.filter(m => dhakaDay(m.at) === day && inRange(m.at, p) && branch(m.branchId)), m => Math.round(m.qty * m.unitCost));
-    return [day, sumBy(g, x => x.value), sumBy(g, x => x.vat), sumBy(sl, x => sumBy(x.lines, lineBase)), sumBy(sl, x => x.vatTotal), stock] as RCell[];
-  }).filter((r, i, all) => (r[1] as number) || (r[3] as number) || i === all.length - 1);
-  return {
-    kpis: [{ en: "Purchases", bn: "ক্রয়", value: sumBy(s.grns, g => g.value), kind: "money" }, { en: "Sales", bn: "বিক্রয়", value: s.salesValue, kind: "money" }, { en: "Closing stock (cost)", bn: "সমাপনী মজুদ", value: stock, kind: "money" }],
-    cols: [{ en: "Date", bn: "তারিখ", kind: "date" }, { en: "Purchase value", bn: "ক্রয় মূল্য", kind: "money" }, { en: "Input VAT", bn: "উপকরণ কর", kind: "money" }, { en: "Sales value", bn: "বিক্রয় মূল্য", kind: "money" }, { en: "Output VAT", bn: "উৎপাদ কর", kind: "money" }, { en: "Stock balance", bn: "মজুদ স্থিতি", kind: "money" }],
-    rows, totals: ["Total", sumBy(s.grns, g => g.value), s.input, s.salesValue, s.output, stock],
-    note: { en: "Mushak-6.2.1 combined purchase-sales register for traders; stock at cost (layout unverified).", bn: "মূসক-৬.২.১ ক্রয়-বিক্রয় হিসাব পুস্তক (ব্যবসায়ী)।" },
-  };
-}
-function m610(db: ShopDb, p: ReportParams): ReportOut {
-  const sales = salesIn(db, p).filter(s => s.total > BIG_INVOICE).map(s => [s.createdAt, "Sale", s.invoiceNo, custName(db, s.customerId), "", s.total, s.vatTotal] as RCell[]);
-  const buys = db.grns.filter(g => inRange(g.at, p) && inBranch(g.branchId, p) && g.total > BIG_INVOICE).map(g => { const v = grnVat(db, g); return [g.at, "Purchase", g.number, v.supplier, v.bin || "—", g.total, v.vat] as RCell[]; });
-  const rows = [...sales, ...buys].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-  return {
-    kpis: [{ en: "Sales over ৳2 lakh", bn: "২ লাখের বেশি বিক্রয়", value: sales.length, kind: "num" }, { en: "Purchases over ৳2 lakh", bn: "২ লাখের বেশি ক্রয়", value: buys.length, kind: "num" }],
-    cols: [{ en: "Date", bn: "তারিখ", kind: "datetime" }, { en: "Type", bn: "ধরন" }, { en: "Document", bn: "দলিল" }, { en: "Party", bn: "পক্ষ" }, { en: "BIN", bn: "বিআইএন" }, { en: "Amount", bn: "পরিমাণ", kind: "money" }, { en: "VAT", bn: "ভ্যাট", kind: "money" }],
-    rows, note: { en: "Mushak-6.10: every invoice above ৳2,00,000 in the period (layout unverified).", bn: "মূসক-৬.১০: ২,০০,০০০ টাকার বেশি চালান।" },
-  };
-}
-function m91(db: ShopDb, p: ReportParams): ReportOut {
-  const s = vatSummary(db, p);
-  const turnoverTax = db.settings.vat.status === "turnover" ? Math.round((sumBy(s.sales, x => x.total) - sumBy(s.rets, r => r.r.total)) * TURNOVER_TAX_PCT / 100) : 0;
-  const rows: RCell[][] = [
-    ["Sales value (ex VAT)", "বিক্রয় মূল্য", s.salesValue],
-    ["Output VAT", "উৎপাদ কর", s.output],
-    ["Supplementary duty", "সম্পূরক শুল্ক", s.sd],
-    ["− Credit notes (6.7)", "− ক্রেডিট নোট", -s.creditVat],
-    ["+ Debit notes (6.8)", "+ ডেবিট নোট", s.debitVat],
-    ["Input VAT on purchases", "উপকরণ কর", s.input],
-    ["− Not creditable", "− অযোগ্য", -s.ineligible],
-    ["Creditable input VAT", "রেয়াতযোগ্য উপকরণ কর", s.eligible],
-    ["Net VAT payable", "নিট প্রদেয় ভ্যাট", s.net],
-    ...(db.settings.vat.status === "turnover" ? [["Turnover tax (4%)", "টার্নওভার কর (৪%)", turnoverTax] as RCell[]] : []),
-  ];
-  return {
-    kpis: [
-      { en: "Output VAT", bn: "উৎপাদ কর", value: s.output - s.creditVat + s.debitVat, kind: "money" },
-      { en: "Creditable input", bn: "রেয়াতযোগ্য উপকরণ", value: s.eligible, kind: "money" },
-      { en: db.settings.vat.status === "turnover" ? "Turnover tax due" : "Net payable", bn: db.settings.vat.status === "turnover" ? "প্রদেয় টার্নওভার কর" : "নিট প্রদেয়", value: db.settings.vat.status === "turnover" ? turnoverTax : s.net, kind: "money", tone: "danger" },
-    ],
-    cols: [{ en: "Line", bn: "বিবরণ" }, { en: "Line (bn)", bn: "বিবরণ (বাংলা)" }, { en: "Amount", bn: "পরিমাণ", kind: "money" }],
-    rows,
-    note: { en: `Mushak-9.1 working summary. Return due by ${s.due} (15th of the next month). File on iVAS: this is a working, not the return.`, bn: `মূসক-৯.১ কার্যপত্র। দাখিলের শেষ তারিখ ${s.due}। iVAS-এ দাখিল করুন।` },
-  };
-}
-function m67(db: ShopDb, p: ReportParams): ReportOut {
-  const rets = returnsIn(db, p).map(r => ({ r, ...returnParts(db, r) }));
-  return {
-    kpis: [{ en: "Credit notes", bn: "ক্রেডিট নোট", value: rets.length, kind: "num" }, { en: "VAT reversed", bn: "ফেরত ভ্যাট", value: sumBy(rets, r => r.vat), kind: "money" }],
-    cols: [{ en: "Credit note", bn: "ক্রেডিট নোট" }, { en: "Date", bn: "তারিখ", kind: "datetime" }, { en: "Original invoice", bn: "মূল চালান" }, { en: "Buyer", bn: "ক্রেতা" }, { en: "Value ex VAT", bn: "মূল্য", kind: "money" }, { en: "VAT", bn: "ভ্যাট", kind: "money" }, { en: "Total", bn: "মোট", kind: "money" }, { en: "Reason", bn: "কারণ" }],
-    rows: rets.map(({ r, base, vat }) => { const s = db.sales.find(x => x.id === r.saleId); return [r.number, r.at, s?.invoiceNo ?? "—", custName(db, s?.customerId), base, vat, r.total, r.reason]; }),
-    totals: ["Total", null, null, null, sumBy(rets, r => r.base), sumBy(rets, r => r.vat), sumBy(rets, r => r.r.total), null],
-    note: { en: "Mushak-6.7: one credit note per return, linked to the original invoice (numbering unverified).", bn: "মূসক-৬.৭: প্রতিটি ফেরতের ক্রেডিট নোট।" },
-  };
-}
-function m68(db: ShopDb, p: ReportParams): ReportOut {
-  const notes = db.debitNotes.filter(n => inRange(n.at, p) && inBranch(db.sales.find(s => s.id === n.saleId)?.branchId, p));
-  return {
-    kpis: [{ en: "Debit notes", bn: "ডেবিট নোট", value: notes.length, kind: "num" }, { en: "Extra VAT", bn: "অতিরিক্ত ভ্যাট", value: sumBy(notes, n => n.vat), kind: "money" }],
-    cols: [{ en: "Debit note", bn: "ডেবিট নোট" }, { en: "Date", bn: "তারিখ", kind: "datetime" }, { en: "Original invoice", bn: "মূল চালান" }, { en: "Amount", bn: "পরিমাণ", kind: "money" }, { en: "VAT", bn: "ভ্যাট", kind: "money" }, { en: "Reason", bn: "কারণ" }],
-    rows: notes.map(n => [n.number, n.at, db.sales.find(s => s.id === n.saleId)?.invoiceNo ?? "—", n.amount, n.vat, n.reason]),
-    totals: ["Total", null, null, sumBy(notes, n => n.amount), sumBy(notes, n => n.vat), null],
-    note: { en: "Mushak-6.8: issued when a price goes up after the invoice (numbering unverified).", bn: "মূসক-৬.৮: চালানের পরে দাম বাড়লে।" },
-  };
-}
-function m65(db: ShopDb, p: ReportParams): ReportOut {
-  const list = db.transfers.filter(t => t.sentAt && inRange(t.sentAt, p) && (p.branchId === "all" || t.fromBranchId === p.branchId || t.toBranchId === p.branchId));
-  const value = (t: (typeof list)[number]) => sumBy(t.lines, l => Math.round(l.qty * (db.levels[`${l.productId}|${t.fromBranchId}`]?.avgCost ?? db.products.find(x => x.id === l.productId)?.cost ?? 0)));
-  return {
-    kpis: [{ en: "Transfer notes", bn: "স্থানান্তর পত্র", value: list.length, kind: "num" }, { en: "Value at cost", bn: "ক্রয়মূল্যে", value: sumBy(list, value), kind: "money" }],
-    cols: [{ en: "Transfer", bn: "স্থানান্তর" }, { en: "Sent", bn: "প্রেরণ", kind: "datetime" }, { en: "From", bn: "থেকে" }, { en: "To", bn: "প্রতি" }, { en: "Items", bn: "পণ্য" }, { en: "Value", bn: "মূল্য", kind: "money" }, { en: "Status", bn: "অবস্থা" }],
-    rows: list.map(t => [t.number, t.sentAt!, p.names.branch(t.fromBranchId), p.names.branch(t.toBranchId), t.lines.map(l => `${pname(db, l.productId)} ×${l.qty}`).join(", "), value(t), t.status.replace(/_/g, " ")]),
-    note: { en: "Mushak-6.5: transfer of goods between the shop's own branches (layout unverified).", bn: "মূসক-৬.৫: নিজস্ব শাখার মধ্যে পণ্য স্থানান্তর।" },
-  };
-}
-function turnover(db: ShopDb, p: ReportParams): ReportOut {
-  const t = rollingTurnover(db, p.now);
-  const status = db.settings.vat.status;
-  return {
-    kpis: [
-      { en: "Rolling 12-month turnover", bn: "১২ মাসের টার্নওভার", value: t.total, kind: "money", tone: t.near ? "warning" : t.crossed.length && status !== "vat" ? "danger" : undefined },
-      { en: t.next ? "Of the next threshold" : "Above ৳50 lakh", bn: t.next ? "পরবর্তী সীমার" : "৫০ লাখের ওপরে", value: t.pctOfNext, kind: "pct" },
-      ...(status === "turnover" ? [{ en: "Turnover tax (4%) on 12 months", bn: "১২ মাসের টার্নওভার কর (৪%)", value: Math.round(t.total * TURNOVER_TAX_PCT / 100), kind: "money" as const }] : []),
-    ],
-    chart: { kind: "bar", money: true, points: t.months.map(m => ({ label: m.month.slice(5) + "/" + m.month.slice(2, 4), value: m.total })) },
-    cols: [{ en: "Month", bn: "মাস" }, { en: "On DevEngine", bn: "ডেভইঞ্জিনে", kind: "money" }, { en: "Brought forward", bn: "আগের হিসাব", kind: "money" }, { en: "Turnover", bn: "টার্নওভার", kind: "money" }],
-    rows: [...t.months].reverse().map(m => [m.month, m.sales, m.before, m.total]),
-    totals: ["12 months", sumBy(t.months, m => m.sales), sumBy(t.months, m => m.before), t.total],
-    note: { en: "Markers at ৳30 lakh and ৳50 lakh. Home warns at 90% of a threshold. Thresholds unverified: check with an accountant.", bn: "৩০ লাখ ও ৫০ লাখে সীমা। ৯০%-এ সতর্কতা। সীমা যাচাই করা হয়নি।" },
-  };
+export function turnoverBeforeTx(db: ShopDb, before: Record<string, number>, ctx: Ctx): ShopDb {
+  const d = { ...db, turnoverBefore: before };
+  audit(d, ctx, "settings.update", "turnover", {});
+  return d;
 }
 
-export const VAT_REPORTS: ReportDef[] = [
-  R("vat-9.1", "vat", "Monthly VAT summary (9.1)", "মাসিক ভ্যাট সারাংশ (৯.১)", "Output VAT − creditable input VAT = net payable, with the due date.", "উৎপাদ কর − রেয়াত = নিট প্রদেয়।", "reports.vat_mushak", "receipt", m91),
-  R("mushak-6.1", "vat", "Purchase register (6.1)", "ক্রয় হিসাব পুস্তক (৬.১)", "Every goods receipt with supplier BIN and input VAT.", "প্রতিটি ক্রয়, বিআইএন ও উপকরণ করসহ।", "reports.vat_mushak", "purchases", m61),
-  R("mushak-6.2", "vat", "Sales register (6.2)", "বিক্রয় হিসাব পুস্তক (৬.২)", "Every invoice with value, SD and VAT.", "প্রতিটি চালান, মূল্য ও ভ্যাটসহ।", "reports.vat_mushak", "sales", m62),
-  R("mushak-6.2.1", "vat", "Purchase-sales register (6.2.1)", "ক্রয়-বিক্রয় পুস্তক (৬.২.১)", "Day by day for traders, with the stock balance.", "ব্যবসায়ীর দৈনিক হিসাব, মজুদসহ।", "reports.vat_mushak", "layers", m621),
-  R("mushak-6.10", "vat", "Invoices over ৳2 lakh (6.10)", "২ লাখের বেশি চালান (৬.১০)", "Sales and purchases above ৳2,00,000.", "২,০০,০০০ টাকার বেশি ক্রয়-বিক্রয়।", "reports.vat_mushak", "alertCircle", m610),
-  R("mushak-6.7", "vat", "Credit notes (6.7)", "ক্রেডিট নোট (৬.৭)", "Returns, with the VAT reversed.", "ফেরত ও ফেরত ভ্যাট।", "reports.vat_mushak", "undo", m67),
-  R("mushak-6.8", "vat", "Debit notes (6.8)", "ডেবিট নোট (৬.৮)", "Price increases after the invoice.", "চালানের পরে মূল্যবৃদ্ধি।", "reports.vat_mushak", "arrowUp", m68),
-  R("mushak-6.5", "vat", "Transfer notes (6.5)", "স্থানান্তর পত্র (৬.৫)", "Goods moved between your branches.", "শাখার মধ্যে পণ্য স্থানান্তর।", "reports.vat_mushak", "truck", m65),
-  R("turnover", "vat", "Turnover monitor", "টার্নওভার মনিটর", "Rolling 12-month turnover against ৳30 and ৳50 lakh.", "৩০ ও ৫০ লাখের বিপরীতে ১২ মাসের টার্নওভার।", "reports.basic", "trendUp", turnover, false),
-];
+// ── one document on its form ─────────────────────────────────────────────────────
+export const shopSide = (s: ShopSettings): MushakSide => ({ name: s.business?.legalName || s.nameEn, bin: s.vat.bin ?? "", address: [s.address.area, s.address.upazila, s.address.district].filter(Boolean).join(", ") });
+const side = (b: ReturnType<typeof buyer>): MushakSide => ({ name: b.name, bin: b.id, address: b.address });
+const saleSum = (s: Sale, ids?: number[]) => { const ls = ids ? ids.map(i => s.lines[i]) : s.lines; return { qty: round3(sumBy(ls, l => l.qty)), value: sumBy(ls, lineBase), vat: sumBy(ls, l => l.vatAmount), sd: sumBy(ls, l => l.sdAmount) }; };
+export function mushakDoc(db: ShopDb, kind: "transfer" | "credit" | "debit", id: string, branch: (id: string) => { name: string; address: string }): MushakDoc | null {
+  const own = shopSide(db.settings);
+  if (kind === "transfer") {
+    const t = db.transfers.find(x => x.id === id);
+    if (!t) return null;
+    return transferForm({
+      number: t.number, at: t.sentAt ?? t.createdAt, owner: own, from: branch(t.fromBranchId), to: branch(t.toBranchId),
+      lines: t.lines.map(l => { const value = sentCost(db, t, l.productId); return { name: pname(db, l.productId), qty: l.qty, value, tax: Math.round((value * rateOf(db, l.productId)) / 100), remark: "" }; }),
+    });
+  }
+  const doc = (n: { number: string; at: string; reason: string }, s: Sale, supply: NoteFact["supply"], change: NoteFact["change"]) => noteForm({ kind, number: n.number, at: n.at, seller: own, buyer: side(buyer(db, s.customerId)), invoice: { no: s.invoiceNo, at: s.createdAt }, reason: n.reason, supply, change });
+  if (kind === "debit") {
+    const n = db.debitNotes.find(x => x.id === id), s = n && saleOf(db, n.saleId);
+    return n && s ? doc(n, s, saleSum(s), { qty: null, value: n.amount - n.vat, vat: n.vat, sd: 0 }) : null;
+  }
+  const r = db.returns.find(x => x.id === id), s = r && saleOf(db, r.saleId);
+  if (!r || !s) return null;
+  const xs = returnedLines(db, r);
+  return doc(r, s, saleSum(s, [...new Set(xs.map(x => s.lines.indexOf(x.l!)).filter(i => i >= 0))]), { qty: round3(sumBy(xs, x => x.qty)), value: sumBy(xs, x => x.base), vat: sumBy(xs, x => x.vat), sd: sumBy(xs, x => x.sd) });
+}

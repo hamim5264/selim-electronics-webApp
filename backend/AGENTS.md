@@ -33,6 +33,7 @@ A session that leaves MEMORY.md stale has not finished.
 1. **Tenant isolation.** Every shop-owned table has `tenant_id uuid not null`, row-level security **enabled and forced**, and the `tenant_isolation` policy. Add it in the same migration that creates the table, with the helper in `prisma/sql/`.
 2. **Only `src/db/` touches Prisma.** Services call `TenantDb.run(fn)` (shop data), `TenantDb.runAs(tenantId, fn)` (jobs) or `PlatformDb.run(fn)` (Super Admin, audited). Never import `PrismaClient` elsewhere.
 3. **The app connects as `devengine_app`** (no superuser, no BYPASSRLS, no DDL, no `update`/`delete` on ledgers). Migrations run as `devengine_owner`. Never connect the app as the owner, even locally. Otherwise RLS silently stops applying.
+   `DataDb` (the database manager's scope, ADR-012) is for `modules/database` only.
 4. **Raw SQL** only with tagged templates (`$queryRaw\`…\``). `$queryRawUnsafe` and `$executeRawUnsafe` are banned.
 5. **Money** is `bigint` paisa in the database, `number` paisa at the API edge. Never floats for money. Quantities are `numeric(14,3)`.
 6. **The server decides prices.** Totals, tax and discounts are recalculated with `packages/core`. If the client's total differs: `409 price_changed`.

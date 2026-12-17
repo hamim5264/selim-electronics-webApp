@@ -7,7 +7,7 @@ import { mockNow } from "../../data/mock/store";
 import { DAY, expiring, lowStock } from "../../data/shop/stock";
 import { useShop } from "../../data/shop/store";
 import { khataTotals, overdueCustomers } from "../../data/shop/ledger";
-import { turnoverAlert } from "../../data/shop/vat";
+import { useTurnoverAlert } from "../../data/shop/useReports";
 import Avatar, { ProductThumb } from "../../ui/Avatar";
 import Button from "../../ui/Button";
 import Icon from "../../ui/Icon";
@@ -54,7 +54,6 @@ export default function Home() {
   }, [db, branchIds.join(), now.toDateString()]); // eslint-disable-line react-hooks/exhaustive-deps
   const dues = khataTotals(db);
   const overdue = useMemo(() => overdueCustomers(db, now).length, [db]); // eslint-disable-line react-hooks/exhaustive-deps
-  const vatAlert = useMemo(() => turnoverAlert(db, now), [db]); // eslint-disable-line react-hooks/exhaustive-deps
   const low = useMemo(() => lowStock(db, branchIds).sort((a, b) => a.qty - b.qty), [db, branchIds.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const exp = useMemo(() => expiring(db, now, 60).filter(x => branchIds.includes(x.batch.branchId)), [db, branchIds.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const max = Math.max(1, ...s.days.map(x => x.total));
@@ -67,6 +66,7 @@ export default function Home() {
   const roleCan = useRoleCan();
   const { can } = useEntitlement();
   const sees = (nav: string) => !NAV_PERMISSION[nav] || roleCan(NAV_PERMISSION[nav]);
+  const vatAlert = useTurnoverAlert(can("reports.basic") && sees("reports"));
   const firstName = (member?.name ?? tenant.ownerName ?? "").split(" ")[0];
   const shopName = bn ? db.settings.nameBn || tenant.nameBn : db.settings.nameEn || tenant.name;
   const longDate = new Intl.DateTimeFormat(bn ? "bn-BD" : "en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Dhaka" }).format(now);

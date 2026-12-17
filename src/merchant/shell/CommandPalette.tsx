@@ -7,9 +7,10 @@ import Avatar, { ProductThumb } from "../../ui/Avatar";
 import { useShop } from "../../data/shop/store";
 import { sellable } from "../../data/shop/stock";
 import { mockNow } from "../../data/mock/store";
+import { useSerialSearch } from "../inventory/useSerialSearch";
 import { MERCHANT_NAV, type NavItem } from "./nav";
 
-type Entry = { key: string; group: "actions" | "pages" | "products" | "customers" | "sales" | "orders"; hay?: string; label: string; sub?: string; icon?: string; img?: string; avatar?: string; locked?: boolean; run: () => void };
+type Entry = { key: string; group: "actions" | "pages" | "products" | "customers" | "sales" | "orders" | "serials"; hay?: string; label: string; sub?: string; icon?: string; img?: string; avatar?: string | null; locked?: boolean; run: () => void };
 
 /** Opens on ⌘K, Ctrl+K or "/" (when not typing in a field). */
 export function useCommandHotkey(open: () => void) {
@@ -79,7 +80,8 @@ export default function CommandPalette({ open, onClose, onNavigate, isLocked, is
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bn, t, money, num, isLocked, isHidden, db]);
 
-  const results = useMemo(() => {
+  const serials = useSerialSearch(q, open);
+  const found = useMemo(() => {
     const s = norm(q);
     if (!s) return entries.filter(e => e.group === "actions" || (e.group === "pages" && ["n-dashboard", "n-pos", "n-products", "n-customers", "n-khata", "n-reports"].includes(e.key)) || e.key === `p-${entries.find(x => x.group === "products")?.key.slice(2)}`);
     const words = s.split(" ");
@@ -89,6 +91,7 @@ export default function CommandPalette({ open, onClose, onNavigate, isLocked, is
       return words.every(w => hay.includes(w));
     }).slice(0, 30);
   }, [entries, q]);
+  const results: Entry[] = [...found, ...serials.map(x => ({ key: `i-${x.id}`, group: "serials" as const, label: x.serial, sub: x.productName, icon: "barcode", run: () => go(`inventory/serials/${x.id}`) }))];
 
   useEffect(() => setIndex(0), [q]);
   useEffect(() => {
@@ -104,6 +107,7 @@ export default function CommandPalette({ open, onClose, onNavigate, isLocked, is
     { id: "customers", label: t("cmd.customers") },
     { id: "sales", label: bn ? "বিক্রি" : "Invoices" },
     { id: "orders", label: bn ? "অর্ডার" : "Orders" },
+    { id: "serials", label: bn ? "সিরিয়াল / IMEI" : "Serials / IMEI" },
   ];
 
   const onKeyDown = (e: React.KeyboardEvent) => {

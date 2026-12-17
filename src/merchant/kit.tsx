@@ -1,7 +1,6 @@
 // Shared building blocks for the phase-C merchant modules: navigation context, page frame, manager PIN,
 // product picker, scanner hook, code lookup and printing. Generic layout pieces come from the workspace kit.
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useEntitlement } from "../entitlements";
 import { useLocale } from "../i18n";
 import { toAsciiDigits } from "../i18n/format";
@@ -10,6 +9,10 @@ import { parseScaleBarcode } from "../data/shop/posMath";
 import { sellable } from "../data/shop/stock";
 import { useShop } from "../data/shop/store";
 import { useShopRun } from "../data/shop/actions";
+import { shopConnected } from "../data/shop/connected";
+import type { Approved } from "../data/shop/outbox";
+import { useTillActions } from "../data/shop/tillActions";
+import { ApiError } from "../api/client";
 import { logOverrideTx, pinApprover } from "../data/shop/team";
 import type { Permission, Product, Serial, ShopDb } from "../data/shop/types";
 import type { Branch } from "../data/types";
@@ -18,6 +21,9 @@ import Icon from "../ui/Icon";
 import { ProductThumb } from "../ui/Avatar";
 import { Dialog } from "../ui/Sheet";
 import { WRITE_PERMISSION, useRoleAllows } from "./access";
+import { useDevice } from "../hardware/device";
+import { ScanReader, bareCode, beep, listen } from "../hardware/scanner";
+import ScanButton from "./devices/ScanButton";
 
 export { Card, FilterSelect, KV, SearchBox, Tabs, Textarea } from "../workspace/kit";
 import { ExportMenu as BaseExportMenu } from "../workspace/kit";
@@ -38,6 +44,8 @@ export type MerchantNavCtx = {
   branchId: string;
   setBranch: (id: string) => void;
   branches: Branch[];
+  /** any branch by its id, closed ones too: for names on past records */
+  branchOf: (id: string | null | undefined) => Branch | undefined;
   /** a concrete branch for actions that need one (the chosen branch, or the default) */
   activeBranch: Branch;
   /** the nav id on screen: decides which role permission allows writes */
@@ -114,32 +122,51 @@ export function PlanNote({ children }: { children: React.ReactNode }) {
  * Ask someone with a higher permission to approve one action (discount over the cap, below-floor price, void, late return).
  * Any active member whose role has `permission` can type their PIN. It grants this action only; both people are logged.
  */
-export function PinDialog({ open, onClose, reason, permission, onApprove }: { open: boolean; onClose: () => void; reason: string; permission: Permission; onApprove: (approver: string) => void }) {
+export function PinDialog({ open, onClose, reason, permission, onApprove }: { open: boolean; onClose: () => void; reason: string; permission: Permission; onApprove: (approver: string, approval: Approved) => void }) {
   const { tr } = useLocale();
+  const { approve } = useTillActions();
   const db = useShop(d => d);
   const run = useShopRun();
   const [v, setV] = useState("");
-  const [err, setErr] = useState(false);
-  useEffect(() => { if (open) { setV(""); setErr(false); } }, [open]);
-  const submit = () => {
-    const who = pinApprover(db, v, permission);
-    if (!who) { setErr(true); setV(""); return; }
-    run((d, c) => logOverrideTx(d, who, permission, reason, c));
-    onApprove(who.name); onClose();
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (open) { setV(""); setErr(""); setBusy(false); } }, [open]);
+  const wrong = tr("Wrong PIN, or this person can't approve this", "ভুল পিন, অথবা ইনি এটি অনুমোদন করতে পারেন না");
+  const submit = async () => {
+    if (busy) return;
+    let given: Approved;
+    if (shopConnected) {
+      setBusy(true);
+      try {
+        given = await approve(permission, v, reason);
+      } catch (e) {
+        setErr(e instanceof ApiError && e.unreachable ? tr("An approval needs the internet: the PIN is checked by the server.", "অনুমোদনের জন্য ইন্টারনেট লাগবে: পিন সার্ভারে যাচাই হয়।") : e instanceof ApiError && e.status !== 401 ? e.message : wrong);
+        setV("");
+        setBusy(false);
+        return;
+      }
+    } else {
+      const who = pinApprover(db, v, permission);
+      if (!who) { setErr(wrong); setV(""); return; }
+      run((d, c) => logOverrideTx(d, who, permission, reason, c));
+      given = { permission, by: who.name };
+    }
+    onApprove(given.by, given); onClose();
   };
   return (
     <Dialog open={open} onClose={onClose} title={tr("Manager approval", "ম্যানেজারের অনুমোদন")} size="sm"
-      footer={<div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button disabled={v.length < 4} onClick={submit}>{tr("Approve", "অনুমোদন")}</Button></div>}>
+      footer={<div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button disabled={v.length < 4} loading={busy} onClick={() => void submit()}>{tr("Approve", "অনুমোদন")}</Button></div>}>
       <div className="space-y-3">
         <p className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-[13px] text-neutral-800">{reason}</p>
         <label className="block">
           <span className="mb-1.5 block text-[12.5px] font-semibold text-neutral-800">{tr("Approver's PIN", "অনুমোদনকারীর পিন")}</span>
           <input data-autofocus type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={v} aria-label={tr("Manager PIN", "ম্যানেজার পিন")}
-            onChange={e => { setV(toAsciiDigits(e.target.value).replace(/\D/g, "")); setErr(false); }}
-            onKeyDown={e => { if (e.key === "Enter" && v.length >= 4) submit(); }}
+            onChange={e => { setV(toAsciiDigits(e.target.value).replace(/\D/g, "")); setErr(""); }}
+            onKeyDown={e => { if (e.key === "Enter" && v.length >= 4) { e.preventDefault(); e.stopPropagation(); void submit(); } }}
             className={`h-14 w-full rounded-xl border px-4 text-center font-mono text-[24px] tracking-[0.5em] focus:outline-none focus:ring-4 focus:ring-black/5 ${err ? "border-red-400" : "border-neutral-200 focus:border-black"}`} />
         </label>
-        {err ? <p role="alert" className="text-[12.5px] text-red-600">{tr("Wrong PIN, or this person can't approve this", "ভুল পিন, অথবা ইনি এটি অনুমোদন করতে পারেন না")}</p>
+        {err ? <p role="alert" className="text-[12.5px] text-red-600">{err}</p>
+          : shopConnected ? <p className="text-[12px] text-neutral-500">{tr("Each person sets their own PIN in their menu, top right.", "প্রত্যেকে উপরে ডানের মেনু থেকে নিজের পিন দেন।")}</p>
           : <p className="text-[12px] text-neutral-500">{tr("Demo PINs: owner 1234 · manager 1357", "ডেমো পিন: মালিক ১২৩৪ · ম্যানেজার ১৩৫৭")}</p>}
       </div>
     </Dialog>
@@ -147,7 +174,7 @@ export function PinDialog({ open, onClose, reason, permission, onApprove }: { op
 }
 
 // ── code lookup (barcode, SKU, IMEI, scale label) ────────────────────────────────
-export type LookupHit = { product: Product; serial?: Serial; qty?: number; price?: number };
+export type LookupHit = { product: Product; serial?: Serial; qty?: number; price?: number; /** the barcode of a carton: sold in this unit */ unitId?: string };
 export function lookupCode(db: ShopDb, raw: string): LookupHit | null {
   const code = toAsciiDigits(raw).trim();
   if (!code) return null;
@@ -155,6 +182,10 @@ export function lookupCode(db: ShopDb, raw: string): LookupHit | null {
   const lc = code.toLowerCase();
   const p = live.find(x => x.barcode === code) ?? live.find(x => x.sku.toLowerCase() === lc);
   if (p) return { product: p };
+  for (const x of live) {
+    const pack = x.packs?.find(k => k.barcode === code);
+    if (pack) return { product: x, unitId: pack.unitId };
+  }
   const s = db.serials.find(x => x.serial === code);
   if (s) { const sp = live.find(x => x.id === s.productId); if (sp) return { product: sp, serial: s }; }
   const scale = parseScaleBarcode(code, db.settings.scale);
@@ -166,42 +197,42 @@ export function lookupCode(db: ShopDb, raw: string): LookupHit | null {
 }
 
 /**
- * Scanner: a burst of characters within 50 ms ending with Enter counts as a scan (docs §3.2).
- * Works whether or not an input has focus; typed text from a person is slower and passes through.
+ * Scanner: letters that come faster than a person types, ending the way this device's scanner is set up to (docs §3.2,
+ * POS devices → Barcode scanner). Works whether or not an input has focus. A code from the camera arrives here too.
  */
 export function useScanner(onScan: (code: string) => void, enabled = true) {
+  const setup = useDevice().scanner;
   const cb = useRef(onScan);
   cb.current = onScan;
+  useEffect(() => (enabled ? listen(cb) : undefined), [enabled]);
   useEffect(() => {
     if (!enabled) return;
-    let buf = "";
-    let last = 0;
-    const onKey = (e: KeyboardEvent) => {
-      const now = performance.now();
-      if (e.key === "Enter") {
-        if (buf.length >= 4 && now - last < 80) {
-          e.preventDefault();
-          e.stopPropagation();
-          const target = e.target as HTMLInputElement | null;
-          if (target instanceof HTMLInputElement && target.value.endsWith(buf)) {
-            // the burst landed in a text field: take it back out
-            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-            setter?.call(target, target.value.slice(0, -buf.length));
-            target.dispatchEvent(new Event("input", { bubbles: true }));
-          }
-          cb.current(buf);
-        }
-        buf = "";
-        return;
+    const reader = new ScanReader(setup);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = (raw: string, target: EventTarget | null) => {
+      if (target instanceof HTMLInputElement && target.value.endsWith(raw)) {
+        // the burst landed in a text field: take it back out
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(target, target.value.slice(0, -raw.length));
+        target.dispatchEvent(new Event("input", { bubbles: true }));
       }
-      if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (now - last > 50) buf = ""; // a person typing: start over
-      buf += e.key;
-      last = now;
+      if (setup.beep) beep();
+      cb.current(bareCode(raw, setup));
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      clearTimeout(timer);
+      const raw = reader.key({ key: e.key, at: performance.now(), repeat: e.repeat });
+      if (raw) {
+        e.preventDefault();
+        e.stopPropagation();
+        done(raw, e.target);
+      } else if (setup.endKey === "none") {
+        timer = setTimeout(() => { const code = reader.idle(); if (code) done(code, e.target); }, setup.gapMs + 60);
+      }
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [enabled]);
+    return () => { clearTimeout(timer); window.removeEventListener("keydown", onKey, true); };
+  }, [enabled, setup]);
 }
 
 /** Simulate a scanner in the demo: types the code as a fast burst followed by Enter. */
@@ -224,7 +255,7 @@ export function ProductPicker({ open, onClose, onPick, filter, branchId, title, 
     const s = toAsciiDigits(q).toLowerCase().trim();
     return db.products
       .filter(p => !p.archivedAt && p.kind !== "variant_parent" && (!filter || filter(p)))
-      .filter(p => !s || `${productName(db, p)} ${p.nameBn ?? ""} ${p.sku} ${p.barcode ?? ""}`.toLowerCase().includes(s))
+      .filter(p => !s || `${productName(db, p)} ${p.nameBn ?? ""} ${p.sku} ${p.barcode ?? ""} ${p.medicine?.generic ?? ""} ${p.medicine?.manufacturer ?? ""}`.toLowerCase().includes(s))
       .slice(0, 60);
   }, [db, q, filter]);
   const now = mockNow();
@@ -236,6 +267,7 @@ export function ProductPicker({ open, onClose, onPick, filter, branchId, title, 
           <input data-autofocus value={q} onChange={e => setQ(e.target.value)} placeholder={tr("Name, SKU or scan a barcode", "নাম, SKU বা বারকোড")}
             onKeyDown={e => { if (e.key === "Enter") { const hit = lookupCode(db, q); const p = hit?.product ?? (list.length === 1 ? list[0] : null); if (p && (!filter || filter(p))) { onPick(p); onClose(); } } }}
             className="h-full min-w-0 flex-1 bg-transparent text-[14px] outline-none" />
+          <ScanButton small onCode={code => { const p = lookupCode(db, code)?.product; if (p && (!filter || filter(p))) { onPick(p); onClose(); } else setQ(code); }} />
         </label>
         <ul className="max-h-[52dvh] divide-y divide-neutral-100 overflow-y-auto rounded-xl border border-neutral-200">
           {list.length === 0 && <li className="p-6 text-center text-[13px] text-neutral-500">{tr("No matching products", "কোনো পণ্য নেই")}</li>}
@@ -280,30 +312,4 @@ export function QtyInput({ value, onChange, decimals = 0, min = 0, max, label = 
 }
 
 // ── printing ────────────────────────────────────────────────────────────────────
-type PrintJob = { node: React.ReactNode; page: string; margin: string };
-let setJob: ((j: PrintJob | null) => void) | null = null;
-/** Mount once (MerchantShell). Renders the print job into #print-root, which is the only thing printed. */
-export function PrintHost() {
-  const [job, set] = useState<PrintJob | null>(null);
-  useEffect(() => { setJob = set; return () => { setJob = null; }; }, []);
-  useEffect(() => {
-    if (!job) return;
-    const t = setTimeout(() => {
-      window.print();
-      setTimeout(() => set(null), 300);
-    }, 120);
-    return () => clearTimeout(t);
-  }, [job]);
-  if (!job) return null;
-  return createPortal(
-    <div id="print-root">
-      <style>{`@page { size: ${job.page}; margin: ${job.margin}; }`}</style>
-      {job.node}
-    </div>,
-    document.body,
-  );
-}
-/** Print a React node through the browser print dialog. page: "80mm auto", "A4", "50mm 25mm"… */
-export function printNode(node: React.ReactNode, page = "80mm auto", margin = "0") {
-  setJob?.({ node, page, margin });
-}
+export { PrintHost, printNode } from "./print";

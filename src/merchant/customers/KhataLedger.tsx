@@ -1,18 +1,21 @@
 // A customer's khata: running-balance ledger (date, note, gave, got, balance). Entries are never edited:
 // "delete" writes a reversal, shown struck through, with the reason in the audit log.
 import { useState } from "react";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { khataLedger, reverseKhataTx } from "../../data/shop/ledger";
+import { khataLedger } from "../../data/shop/ledger";
+import { useMoneyActions } from "../../data/shop/moneyActions";
+import { useSaving } from "../../data/shop/shopActions";
 import { useShop } from "../../data/shop/store";
-import type { KhataEntry, KhataRef } from "../../data/shop/types";
+import type { Customer, KhataEntry, KhataRef } from "../../data/shop/types";
+import { usePrivateImage } from "../../data/shop/useMoney";
 import { useLocale } from "../../i18n";
 import Button from "../../ui/Button";
 import Icon from "../../ui/Icon";
 import { Dialog } from "../../ui/Sheet";
-import { EmptyState } from "../../ui/States";
+import { EmptyState, Skeleton } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
 import { ReasonDialog } from "../../workspace/kit";
-import { printNode, useMerchantNav, useWritable } from "../kit";
+import { useCan } from "../access";
+import { printNode, useMerchantNav } from "../kit";
 import { PrintDoc, docShop, pm } from "../inventory/shared";
 import { methodLabel, useNames } from "../money/shared";
 
@@ -33,27 +36,27 @@ export function useEntryLabel() {
   };
 }
 
-export default function KhataLedger({ customerId }: { customerId: string }) {
+export default function KhataLedger({ customer }: { customer: Customer }) {
   const { tr, bn, money, date } = useLocale();
-  const run = useShopRun();
+  const actions = useMoneyActions();
+  const [, saving] = useSaving();
   const toast = useToast();
-  const writable = useWritable();
+  const mayReverse = useCan()("khata.reverse", { write: true });
   const names = useNames();
   const { go } = useMerchantNav();
   const khata = useShop(d => d.khata);
-  const customer = useShop(d => d.customers.find(c => c.id === customerId));
   const settings = useShop(d => d.settings);
   const label = useEntryLabel();
   const [rev, setRev] = useState<KhataEntry | null>(null);
-  const [photo, setPhoto] = useState<string | null>(null);
-  const rows = khataLedger({ khata }, customerId).reverse();
-  if (!customer) return null;
+  const [photo, setPhoto] = useState<KhataEntry | null>(null);
+  const stored = usePrivateImage(photo && !photo.photo ? `/khata/${photo.id}/photo` : null);
+  const picture = photo?.photo ?? stored.url;
+  const rows = khataLedger({ khata }, customer.id).reverse();
   if (!rows.length) return <EmptyState icon="book" title={tr("No khata entries yet", "এখনো কোনো খাতা এন্ট্রি নেই")} body={tr("Tap Gave when you sell on credit, Got when they pay.", "বাকিতে দিলে 'দিলাম', টাকা পেলে 'পেলাম' চাপুন।")} />;
 
   const reverse = (reason: string) => {
     if (!rev) return;
-    try { run((d, ctx) => reverseKhataTx(d, rev.id, reason, ctx)); toast(tr("Entry reversed", "এন্ট্রি বাতিল হয়েছে"), "success"); }
-    catch (e) { toast(errorText(e), "error"); }
+    void saving(async () => { await actions.reverseKhata(rev, reason); toast(tr("Entry reversed", "এন্ট্রি বাতিল হয়েছে"), "success"); });
   };
   const print = () => {
     const asc = [...rows].reverse();
@@ -79,14 +82,14 @@ export default function KhataLedger({ customerId }: { customerId: string }) {
         <ul>
           {rows.map(({ entry: e, balance }) => {
             const struck = !!e.reversedBy;
-            const canRev = writable && !e.reversedBy && !e.reverses && REVERSIBLE.includes(e.refType);
+            const canRev = mayReverse && !e.reversedBy && !e.reverses && REVERSIBLE.includes(e.refType);
             const amt = <span className={`font-semibold tabular-nums ${e.kind === "gave" ? "text-red-600" : "text-cyan-700"}`}>{money(e.amount)}</span>;
             return (
               <li key={e.id} className={`grid grid-cols-[1fr_auto_auto] items-center gap-x-3 border-b border-neutral-100 px-4 py-3 last:border-0 sm:grid-cols-[1fr_7rem_7rem_8rem] ${struck ? "bg-neutral-50/70" : ""}`}>
                 <div className={`min-w-0 ${struck ? "opacity-60" : ""}`}>
                   <div className={`flex flex-wrap items-center gap-x-2 text-[13.5px] font-semibold text-black ${struck ? "line-through" : ""}`}>
                     {label(e)}
-                    {e.photo && <button onClick={() => setPhoto(e.photo!)} aria-label={tr("Photo", "ছবি")} className="text-neutral-500 hover:text-black"><Icon name="eye" size={14} /></button>}
+                    {(e.photo || e.hasPhoto) && <button onClick={() => setPhoto(e)} aria-label={tr("Photo", "ছবি")} className="text-neutral-500 hover:text-black"><Icon name="eye" size={14} /></button>}
                   </div>
                   <div className="truncate text-[12px] text-neutral-500">
                     {date(e.at, true)}{e.note ? ` · ${e.note}` : ""}{e.reason ? ` · ${tr("reason", "কারণ")}: ${e.reason}` : ""}{e.by && e.by !== "customer" ? ` · ${names.staff(e.by)}` : ""}
@@ -107,7 +110,7 @@ export default function KhataLedger({ customerId }: { customerId: string }) {
       </div>
       <ReasonDialog open={!!rev} onClose={() => setRev(null)} minLength={3} danger title={tr("Delete this entry?", "এই এন্ট্রি মুছবেন?")} confirmLabel={tr("Reverse entry", "বাতিল এন্ট্রি")}
         body={rev ? tr(`A reversal of ${money(rev.amount)} is added and the original stays in the history, struck through.`, `${money(rev.amount)}-এর একটি বাতিল এন্ট্রি যোগ হবে; মূল এন্ট্রি কাটা দাগসহ ইতিহাসে থাকবে।`) : null} onConfirm={reverse} />
-      <Dialog open={!!photo} onClose={() => setPhoto(null)} title={tr("Photo", "ছবি")} size="lg">{photo && <img src={photo} alt="" className="w-full rounded-xl" />}</Dialog>
+      <Dialog open={!!photo} onClose={() => setPhoto(null)} title={tr("Photo", "ছবি")} size="lg">{picture ? <img src={picture} alt="" className="w-full rounded-xl" /> : stored.error ? <p role="alert" className="text-[13px] text-red-600">{stored.error}</p> : <Skeleton className="h-48 w-full" />}</Dialog>
     </div>
   );
 }

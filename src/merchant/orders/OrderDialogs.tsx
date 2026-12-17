@@ -1,8 +1,8 @@
 // Dialogs used on the order page: pick serials when packing, receive a returned parcel, open a courier dispute.
 import { useState } from "react";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { openDisputeTx } from "../../data/shop/delivery";
-import { packOrderTx, receiveRtoTx } from "../../data/shop/orders";
+import { useOrderActions } from "../../data/shop/orderActions";
+import { useSaving } from "../../data/shop/shopActions";
+import { shopConnected } from "../../data/shop/connected";
 import { holdsStock } from "../../data/shop/stock";
 import { useShop } from "../../data/shop/store";
 import type { Dispute, Order } from "../../data/shop/types";
@@ -11,21 +11,22 @@ import Button from "../../ui/Button";
 import { MoneyInput, Select } from "../../ui/Form";
 import { Dialog } from "../../ui/Sheet";
 import { useToast } from "../../ui/Toast";
-import { Textarea, useMerchantNav } from "../kit";
+import { QtyInput, Textarea, useMerchantNav } from "../kit";
 
 export function PackDialog({ order, onClose }: { order: Order; onClose: () => void }) {
   const { tr, num } = useLocale();
   const toast = useToast();
-  const run = useShopRun();
+  const actions = useOrderActions();
+  const [busy, saving] = useSaving();
   const db = useShop(d => d);
   const taken = new Set(db.orders.filter(o => o.id !== order.id && holdsStock(o)).flatMap(o => o.items.flatMap(l => l.serialIds ?? [])));
   const serialLines = order.items.map((l, i) => ({ l, i, p: db.products.find(x => x.id === l.productId) })).filter(x => x.p?.tracking === "serial");
   const [picked, setPicked] = useState<Record<number, string[]>>(() => Object.fromEntries(serialLines.map(x => [x.i, x.l.serialIds ?? []])));
   const ok = serialLines.every(x => (picked[x.i] ?? []).length === x.l.qty);
-  const pack = () => { try { run((d, c) => packOrderTx(d, order.id, picked, c)); toast(tr("Packed", "প্যাকড"), "success"); onClose(); } catch (e) { toast(errorText(e), "error"); } };
+  const pack = () => void saving(async () => { await actions.pack(order.id, picked); toast(tr("Packed", "প্যাকড"), "success"); onClose(); });
   return (
     <Dialog open onClose={onClose} title={tr(`Pack ${order.orderNo}`, `${order.orderNo} প্যাক`)}
-      footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button icon="package" disabled={!ok} onClick={pack}>{tr("Mark packed", "প্যাকড করুন")}</Button></div>}>
+      footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button icon="package" loading={busy} disabled={!ok} onClick={pack}>{tr("Mark packed", "প্যাকড করুন")}</Button></div>}>
       <div className="space-y-4">
         {serialLines.length === 0 && <p className="text-[13.5px] text-neutral-600">{tr("Check every item against the packing slip, then mark the order packed.", "প্যাকিং স্লিপ মিলিয়ে প্রতিটি পণ্য দেখে নিন, তারপর প্যাকড করুন।")}</p>}
         {serialLines.map(({ l, i, p }) => {
@@ -53,24 +54,30 @@ export function PackDialog({ order, onClose }: { order: Order; onClose: () => vo
 export function RtoDialog({ order, onClose }: { order: Order; onClose: () => void }) {
   const { tr, num } = useLocale();
   const toast = useToast();
-  const run = useShopRun();
-  const [rows, setRows] = useState(order.items.map(l => ({ good: l.qty, damaged: 0 })));
-  const receive = () => {
-    try { run((d, c) => receiveRtoTx(d, order.id, rows, c)); toast(tr("Return received: stock updated", "ফেরত গ্রহণ হয়েছে: স্টক আপডেট"), "success"); onClose(); } catch (e) { toast(errorText(e), "error"); }
-  };
+  const actions = useOrderActions();
+  const [busy, saving] = useSaving();
+  const [rows, setRows] = useState<{ good: number; damaged: number; damagedSerialIds?: string[] }[]>(order.items.map(l => ({ good: l.qty, damaged: 0 })));
+  const set = (i: number, damaged: number, damagedSerialIds?: string[]) => setRows(rows.map((r, k) => (k === i ? { good: order.items[i].qty - damaged, damaged, damagedSerialIds } : r)));
+  const receive = () => void saving(async () => { await actions.receiveReturn(order.id, rows); toast(tr("Return received: stock updated", "ফেরত গ্রহণ হয়েছে: স্টক আপডেট"), "success"); onClose(); });
   return (
     <Dialog open onClose={onClose} title={tr("Receive the returned parcel", "ফেরত পার্সেল গ্রহণ")}
-      footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button icon="checkCircle" onClick={receive}>{tr("Receive", "গ্রহণ")}</Button></div>}>
+      footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button icon="checkCircle" loading={busy} onClick={receive}>{tr("Receive", "গ্রহণ")}</Button></div>}>
       <p className="mb-3 text-[13px] text-neutral-600">{tr("Open the parcel and check each item. Good items go back on the shelf; damaged ones are written off.", "পার্সেল খুলে প্রতিটি পণ্য দেখুন। ভালো পণ্য স্টকে ফিরবে; ক্ষতিগ্রস্ত পণ্য বাদ যাবে।")}</p>
       <ul className="divide-y divide-neutral-100 rounded-xl border border-neutral-200">
         {order.items.map((l, i) => (
           <li key={i} className="flex flex-wrap items-center gap-3 p-3">
             <span className="min-w-0 flex-1 text-[13.5px] font-semibold text-black">{l.nameSnapshot} <span className="font-normal text-neutral-500">× {num(l.qty)}</span></span>
-            <label className="flex items-center gap-1.5 text-[12.5px] text-neutral-600">{tr("Damaged", "ক্ষতিগ্রস্ত")}
-              <select className="rounded-lg border border-neutral-200 px-2 py-1 text-[13px]" value={rows[i].damaged} onChange={e => { const dmg = Number(e.target.value); setRows(rows.map((r, k) => (k === i ? { good: l.qty - dmg, damaged: dmg } : r))); }}>
-                {Array.from({ length: l.qty + 1 }, (_, k) => <option key={k} value={k}>{k}</option>)}
-              </select>
-            </label>
+            {shopConnected && l.serialIds?.length ? (
+              <span className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-neutral-600">{tr("Damaged:", "ক্ষতিগ্রস্ত:")}
+                {l.serialIds.map((id, n) => { const bad = rows[i].damagedSerialIds ?? [], on = bad.includes(id), next = on ? bad.filter(x => x !== id) : [...bad, id]; return <button key={id} type="button" aria-pressed={on} onClick={() => set(i, next.length, next)} className={`rounded-lg border px-2 py-1 font-mono text-[12px] ${on ? "border-red-600 bg-red-600 text-white" : "border-neutral-200 text-neutral-700"}`}>{l.serialNos?.[n] ?? id.slice(-6)}</button>; })}
+              </span>
+            ) : Number.isInteger(l.qty) && l.qty <= 100 ? (
+              <label className="flex items-center gap-1.5 text-[12.5px] text-neutral-600">{tr("Damaged", "ক্ষতিগ্রস্ত")}
+                <select className="rounded-lg border border-neutral-200 px-2 py-1 text-[13px]" value={rows[i].damaged} onChange={e => set(i, Number(e.target.value))}>
+                  {Array.from({ length: l.qty + 1 }, (_, k) => <option key={k} value={k}>{k}</option>)}
+                </select>
+              </label>
+            ) : <QtyInput size="sm" value={rows[i].damaged} min={0} onChange={q => set(i, Math.round(Math.min(l.qty, q) * 1000) / 1000)} />}
             <span className="text-[12.5px] text-neutral-600">{tr("Good", "ভালো")}: <strong className="text-black">{num(rows[i].good)}</strong></span>
           </li>
         ))}
@@ -82,19 +89,18 @@ export function RtoDialog({ order, onClose }: { order: Order; onClose: () => voi
 export function DisputeDialog({ order, onClose }: { order: Order; onClose: () => void }) {
   const { tr, money } = useLocale();
   const toast = useToast();
-  const run = useShopRun();
+  const actions = useOrderActions();
+  const [busy, saving] = useSaving();
   const { activeBranch, go } = useMerchantNav();
   const sh = order.shipment!;
   const [kind, setKind] = useState<Dispute["kind"]>("weight");
   const [claimed, setClaimed] = useState(kind === "cod" ? sh.codAmount : sh.charge);
   const [charged, setCharged] = useState(kind === "cod" ? sh.collected ?? 0 : sh.charge);
   const [note, setNote] = useState("");
-  const open = () => {
-    try { run((d, c) => openDisputeTx(d, { orderId: order.id, kind, claimed, charged, note, branchId: activeBranch.id }, c)); toast(tr("Dispute opened", "বিরোধ খোলা হয়েছে"), "success"); onClose(); go("delivery/disputes"); } catch (e) { toast(errorText(e), "error"); }
-  };
+  const open = () => void saving(async () => { await actions.openDispute({ orderId: order.id, kind, claimed, charged, note: note.trim(), branchId: activeBranch.id }); toast(tr("Dispute opened", "বিরোধ খোলা হয়েছে"), "success"); onClose(); go("delivery/disputes"); });
   return (
     <Dialog open onClose={onClose} title={tr("Dispute with the courier", "কুরিয়ারের সাথে বিরোধ")}
-      footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button disabled={note.trim().length < 3} onClick={open}>{tr("Open dispute", "বিরোধ খুলুন")}</Button></div>}>
+      footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button loading={busy} disabled={note.trim().length < 3} onClick={open}>{tr("Open dispute", "বিরোধ খুলুন")}</Button></div>}>
       <div className="space-y-3">
         <Select label={tr("What's wrong", "সমস্যা কী")} value={kind} onChange={v => { const k = v as Dispute["kind"]; setKind(k); setClaimed(k === "cod" ? sh.codAmount : sh.charge); setCharged(k === "cod" ? sh.collected ?? 0 : sh.charge); }}
           options={[{ value: "weight", label: tr("Wrong weight charged", "ভুল ওজনের চার্জ") }, { value: "charge", label: tr("Wrong delivery charge", "ভুল ডেলিভারি চার্জ") }, { value: "cod", label: tr("COD paid short", "সিওডি কম দিয়েছে") }]} />

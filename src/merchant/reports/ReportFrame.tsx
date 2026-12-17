@@ -1,26 +1,39 @@
-// One frame for every report: range, branch, KPIs, the chart first on a phone, the table, then export and print.
+// One frame for every report: range, branch, KPIs, the chart first on a phone, the table, then export and print. The
+// server makes the files in connected mode; NBR's VAT registers print on their own form.
+import { useState } from "react";
 import { useEntitlement } from "../../entitlements";
 import { UpgradeCard } from "../../entitlements/ui";
 import type { ReportDef } from "../../data/shop/reports";
-import { useShop } from "../../data/shop/store";
+import { errorText } from "../../data/shop/actions";
+import { shopConnected } from "../../data/shop/connected";
+import { useShop, useShopTenant } from "../../data/shop/store";
+import { exportFromServer, fetchMushakDoc, formOf, useReport } from "../../data/shop/useReports";
+import { shopSide } from "../../data/shop/vat";
 import { useLocale } from "../../i18n";
 import Button from "../../ui/Button";
-import { EmptyState } from "../../ui/States";
+import { EmptyState, ErrorState, Skeleton } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
 import { Card, ExportMenu, Page, PlanNote, printNode, useMerchantNav } from "../kit";
+import { useCan } from "../access";
 import { docShop, PrintDoc } from "../inventory/shared";
 import { useNames } from "../money/shared";
-import { ChartView, exportReport, KpiRow, RangeBar, ReportTableView, useCell, useRange, useReport } from "./shared";
+import { ChartView, exportReport, KpiRow, RangeBar, ReportTableView, useCell, useAsked, useRange } from "./shared";
+import { printMushakDoc, printRegister } from "./Mushak";
 
 export default function ReportFrame({ def }: { def: ReportDef | undefined }) {
-  const { tr, bn, date } = useLocale();
+  const { tr, bn, date, num } = useLocale();
   const { can, plansWith } = useEntitlement();
   const { go, branchId } = useMerchantNav();
   const names = useNames();
   const settings = useShop(d => d.settings);
   const toast = useToast();
   const { range, setRange, pick } = useRange(def?.group === "vat" ? "last_month" : "month");
-  const built = useReport(def && can(def.feature) ? def : undefined, range);
+  const asked = useAsked(range);
+  const tooLong = !!def?.maxDays && (Date.parse(range.to) - Date.parse(range.from)) / 86_400_000 + 1 > def.maxDays;
+  const { data: out, loading, error, reload } = useReport(def && can(def.feature) && !tooLong ? def : undefined, asked);
+  const [busy, setBusy] = useState(false);
+  const t = useShopTenant();
+  const role = useCan(), mayExport = role("export.data");
   const cell = useCell();
   const back = { label: tr("Reports", "রিপোর্ট"), to: "reports" };
 
@@ -31,11 +44,23 @@ export default function ReportFrame({ def }: { def: ReportDef | undefined }) {
   const branchLabel = branchId === "all" ? tr("All branches", "সব শাখা") : names.branch(branchId);
   const period = def.ranged ? `${date(range.from)} – ${date(range.to)}` : tr("As of now", "এখন পর্যন্ত");
   const subtitle = `${period} · ${branchLabel}`;
-  const out = built?.out;
   const canExport = can("reports.export");
+  const kind = formOf(def.key), form = kind && role(kind === "transfer" ? "stock.view" : "sales.view") ? kind : null;
+  const failed = (e: unknown) => toast(errorText(e), "error");
+  const printForm = (id: string) => void fetchMushakDoc(t, form!, id).then(printMushakDoc, failed);
+  const exportAs = async (f: "csv" | "pdf" | "xlsx") => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (shopConnected) await exportFromServer(t, def.key, asked, f, bn ? "bn" : "en");
+      else if (out?.form && f === "pdf") print(); // the browser's "Save as PDF" draws the form's Bangla
+      else if (out) await exportReport(f, def, out, subtitle, settings.nameEn);
+    } catch (e) { failed(e); } finally { setBusy(false); }
+  };
 
   const print = () => {
     if (!out) return;
+    if (out.form) return printRegister(out, shopSide(settings), subtitle);
     printNode(
       <PrintDoc shop={docShop(settings, bn)} title={title} subtitle={subtitle}
         meta={out.kpis.map(k => [bn ? k.bn : k.en, cell(k.value, k.kind)] as [string, string])}
@@ -50,18 +75,19 @@ export default function ReportFrame({ def }: { def: ReportDef | undefined }) {
     <Page title={title} subtitle={bn ? def.descBn : def.descEn} back={back}
       actions={<>
         <Button variant="secondary" icon="printer" disabled={!out?.rows.length} onClick={print}>{tr("Print", "প্রিন্ট")}</Button>
-        {canExport ? <ExportMenu onExport={f => { if (out) exportReport(f, def, out, subtitle, settings.nameEn).catch(() => toast(tr("Export failed", "এক্সপোর্ট ব্যর্থ"), "error")); }} />
+        {canExport ? mayExport && <ExportMenu disabled={busy || (!out && !tooLong)} label={busy ? tr("Making the file…", "ফাইল তৈরি হচ্ছে…") : undefined} onExport={f => void exportAs(f)} />
           : <PlanNote>{tr("Export on ", "এক্সপোর্ট: ")}{plansWith("reports.export").join(", ")}</PlanNote>}
       </>}>
       <RangeBar range={range} setRange={setRange} pick={pick} disabled={!def.ranged} />
       <div className="text-[12.5px] font-medium text-neutral-500">{subtitle}</div>
-      {!out ? <EmptyState icon="alertCircle" title={tr("This report could not be built", "রিপোর্ট তৈরি করা যায়নি")} /> : (
-        <>
+      {tooLong ? <EmptyState icon="calendar" title={tr("Open at most {n} days of this register at once", "এই রেজিস্টার একবারে সর্বোচ্চ {n} দিনের দেখা যায়", { n: num(def.maxDays!) })} body={tr("For a longer time, export it.", "বেশি দিনের জন্য এক্সপোর্ট করুন।")} />
+        : !out ? (loading ? <Skeleton className="h-64 w-full" /> : <ErrorState message={error} onRetry={reload} />) : (
+        <div className={`space-y-4 ${loading ? "opacity-60 transition-opacity" : ""}`} aria-busy={loading}>
           <KpiRow out={out} />
           {out.chart && <Card pad><ChartView chart={out.chart} /></Card>}
-          <ReportTableView out={out} />
+          <ReportTableView key={def.key} out={out} onRow={form ? { label: tr("Print form", "ফরম প্রিন্ট"), open: printForm } : undefined} />
           {out.note && <p className="text-[12.5px] text-neutral-500">{bn ? out.note.bn : out.note.en}</p>}
-        </>
+        </div>
       )}
     </Page>
   );

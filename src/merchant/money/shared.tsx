@@ -7,10 +7,12 @@ import { toAsciiDigits } from "../../i18n/format";
 import { BASE_PATH } from "../../router/legacyRoute";
 import type { SaleFeatures } from "../../data/shop/core";
 import { DENOMINATIONS, denomTotal } from "../../data/shop/money";
+import type { Loading } from "../../data/shop/useMoney";
 import { useShop, useShopTenant } from "../../data/shop/store";
 import type { Denoms, PayMethod } from "../../data/shop/types";
 import { cashierName } from "../sales/Receipt";
 import Icon from "../../ui/Icon";
+import { ErrorState, Skeleton } from "../../ui/States";
 
 export const PAY_METHODS: { value: PayMethod; en: string; bn: string }[] = [
   { value: "cash", en: "Cash", bn: "নগদ" }, { value: "bkash", en: "bKash", bn: "বিকাশ" }, { value: "nagad", en: "Nagad", bn: "নগদ (মোবাইল)" },
@@ -26,7 +28,7 @@ export function useNames() {
   const { bn } = useLocale();
   const members = useShop(d => d.members);
   return useMemo(() => ({
-    branch: (id: string) => { const b = t.branches.find(x => x.id === id); return b ? (bn ? b.nameBn : b.nameEn) : id; },
+    branch: (id: string) => { const b = [...t.branches, ...(t.closedBranches ?? [])].find(x => x.id === id); return b ? (bn ? b.nameBn : b.nameEn) : id; },
     register: (id: string) => t.registers.find(r => r.id === id)?.name ?? id,
     staff: (id: string) => cashierName(id, { members }),
   }), [t, bn, members]);
@@ -50,6 +52,23 @@ export function statementUrl(slug: string, token: string) {
   return `${typeof window === "undefined" ? "" : window.location.origin}${BASE_PATH}/${slug}/s/${token}`;
 }
 export const waLink = (phone: string, text: string) => `https://wa.me/88${phone.replace(/\D/g, "").replace(/^88/, "")}?text=${encodeURIComponent(text)}`;
+
+/** Waits for what a money screen reads from the server (the demo is ready at once), and says so when it didn't come. */
+export function WhenLoaded({ of, children }: { of: Loading[]; children: React.ReactNode }) {
+  const { tr } = useLocale();
+  const failed = of.find(l => l.error && !l.loading);
+  const retry = () => of.forEach(l => { if (l.error) l.reload(); });
+  if (of.some(l => !l.ready)) {
+    if (failed) return <ErrorState message={failed.error} onRetry={retry} />;
+    return <div className="space-y-3" role="status" aria-label={tr("Loading", "লোড হচ্ছে")}><Skeleton className="h-24 w-full" /><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div>;
+  }
+  return (
+    <>
+      {failed && <p role="alert" className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 px-3.5 py-2.5 text-[13px] text-amber-800">{tr("These figures may be old: {e}", "এই হিসাব পুরোনো হতে পারে: {e}", { e: failed.error })}<button onClick={retry} className="font-semibold underline">{tr("Try again", "আবার চেষ্টা")}</button></p>}
+      {children}
+    </>
+  );
+}
 
 /** Big amount field for one-handed entry: autofocus, numeric keypad, quick amounts. */
 export function AmountField({ paisa, onChange, label, quick = [], autoFocus, tone = "neutral" }: {

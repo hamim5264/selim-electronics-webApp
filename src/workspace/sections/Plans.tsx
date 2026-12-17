@@ -1,4 +1,5 @@
 // /workspace/plans, /plans/:id (builder) and /plans/compare (doc §3.2, rules §5.1).
+import { say } from "../../brand";
 import { useEffect, useMemo, useState } from "react";
 import type { Plan, PlanVersion } from "../../data/types";
 import { FEATURES, FEATURE_GROUPS, FEATURE_KEYS, LIMITS, LIMIT_KEYS, UNLIMITED, type FeatureKey, type LimitKey } from "../../entitlements";
@@ -176,7 +177,7 @@ function PlanBuilder({ planId }: { planId: string }) {
                     </div>
                     {open && (
                       <div className="grid gap-x-6 bg-neutral-50/60 px-4 pb-2 sm:grid-cols-2 sm:px-5">
-                        {keys.map(k => <Toggle key={k} checked={draft.features.includes(k)} onChange={v => feat(k, v)} label={FEATURES[k].label} description={k} disabled={!editable} />)}
+                        {keys.map(k => <Toggle key={k} checked={draft.features.includes(k)} onChange={v => feat(k, v)} label={say(FEATURES[k].label)} description={k} disabled={!editable} />)}
                       </div>
                     )}
                   </li>
@@ -273,7 +274,7 @@ function PlanCompare() {
                 if (!keys.length) return null;
                 return [
                   <tr key={g.key} className="bg-neutral-50"><td colSpan={cols.length + 1} className="sticky left-0 px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-neutral-500">{g.label}</td></tr>,
-                  ...keys.map(k => <tr key={k} className="border-b border-neutral-100"><td className="sticky left-0 bg-white px-4 py-2">{FEATURES[k].label}</td>{cols.map(({ p, v }) => <td key={p.id} className="px-3 py-2 text-center">{v.features.includes(k) ? <Icon name="check" size={15} className="mx-auto text-cyan-700" stroke={2.4} /> : <span className="text-neutral-300">—</span>}</td>)}</tr>),
+                  ...keys.map(k => <tr key={k} className="border-b border-neutral-100"><td className="sticky left-0 bg-white px-4 py-2">{say(FEATURES[k].label)}</td>{cols.map(({ p, v }) => <td key={p.id} className="px-3 py-2 text-center">{v.features.includes(k) ? <Icon name="check" size={15} className="mx-auto text-cyan-700" stroke={2.4} /> : <span className="text-neutral-300">—</span>}</td>)}</tr>),
                 ];
               })}
             </tbody>

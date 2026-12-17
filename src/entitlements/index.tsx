@@ -23,8 +23,16 @@ export type EntitlementCtx = {
   can: (f: FeatureKey, opts?: { write?: boolean }) => boolean;
   limit: (k: LimitKey) => LimitInfo;
   canAdd: (k: LimitKey, n?: number) => boolean;
-  /** plans (public, by sort) that include a feature: for "Included in Growth" hints */
+  /** plans (public, by sort) that include a feature: for "Included in …" hints */
   plansWith: (f: FeatureKey) => Plan[];
+  /** the cheapest plan on sale that has a feature, in one language; a bigger plan when none names it */
+  planName: (f: FeatureKey, bn: boolean) => string;
+  /** every plan anybody can buy, by sort */
+  publicPlans: Plan[];
+  /** everything on sale, with the version each plan has now: what the billing page in API mode lists */
+  plans: Plan[];
+  versions: PlanVersion[];
+  addons: Addon[];
   /** add-ons that grant a feature */
   addonsWith: (f: FeatureKey) => Addon[];
   trialDaysLeft: number | null;
@@ -81,6 +89,7 @@ export function EntitlementProvider({ tenantSlug, remote, children }: { tenantSl
       return { used, max, state: usageState(used, max), unlimited: max === UNLIMITED };
     };
     const latest = (planId: string) => versions.filter(v => v.planId === planId).sort((a, b) => b.version - a.version)[0];
+    const plansWith = (f: FeatureKey) => plans.filter(p => p.visibility === "public" && !p.archivedAt && latest(p.id)?.features.includes(f)).sort((a, b) => a.sort - b.sort);
     return {
       tenant,
       plan,
@@ -89,7 +98,12 @@ export function EntitlementProvider({ tenantSlug, remote, children }: { tenantSl
       can: (f, opts) => canFn(effective, f, opts),
       limit,
       canAdd: (k, n = 1) => effective.mode === "full" && within(effective, k, tenant.usage[k] ?? 0, n),
-      plansWith: f => plans.filter(p => p.visibility === "public" && latest(p.id)?.features.includes(f)).sort((a, b) => a.sort - b.sort),
+      plansWith,
+      planName: (f, bn) => { const p = plansWith(f)[0]; return p ? (bn ? p.nameBn : p.nameEn) : bn ? "বড়" : "bigger"; },
+      publicPlans: plans.filter(p => p.visibility === "public").sort((a, b) => a.sort - b.sort),
+      plans,
+      versions,
+      addons,
       addonsWith: f => addons.filter(a => a.grantsFeatures.includes(f)),
       pausedInfo: f => catalogue[f]?.paused ?? null,
       trialDaysLeft:

@@ -1,30 +1,24 @@
 // API mode: Super Admin's plans, add-ons, catalogue, shops and audit come from GET /platform/state.
 // The snapshot has the same shape the prototype's screens read (MockDb), so a screen only swaps
-// its data source. Nothing here comes from the mock seed: lists the server doesn't serve yet
-// (billing, tickets, flags …) are empty, and those sections stay "not connected yet".
+// its data source. Nothing here comes from the mock seed.
+import { businessOf } from "@devengine/core/business";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { AuditView, PlatformState } from "@devengine/contracts/platform";
+import { DEFAULT_SETTINGS } from "@devengine/contracts/settings";
+import { auditGroup } from "@devengine/core/platform/audit";
+import { SETUP_STEPS } from "@devengine/core/platform/health";
 import { ApiError, api } from "../../api/client";
 import { shallowEqual } from "../../data/mock/store";
 import type {
-  Addon, AuditCategory, AuditEntry, CatalogueEdit, LifecycleStatus, MockDb, Plan, PlanVersion, Tenant, TenantOverride, Vertical,
+  Addon, Announcement, AuditCategory, AuditEntry, CatalogueEdit, LifecycleStatus, MockDb, Plan, PlanVersion, Tenant, TenantOverride, Vertical,
 } from "../../data/types";
 import type { FeatureKey, LimitKey } from "../../entitlements";
+import { say } from "../../brand";
 
 type Status = { loading: boolean; error: string | null; loadedAt: number | null };
 
-const EMPTY_SETTINGS: MockDb["platform"]["settings"] = {
-  general: { name: "DevEngine POS", supportWhatsapp: "", supportEmail: "", defaultLang: "en" },
-  lifecycle: { graceDays: 7, restrictionDays: 14, retentionDays: 90, trialDays: 14 },
-  tax: { vatPct: 5, bin: "", invoicePrefix: "" },
-  gateways: [],
-  sms: { providers: [], sender: "", resalePrice: 0 },
-  couriers: [],
-  templates: [],
-  security: { require2fa: true, sessionHours: 12, ipAllowlist: "" },
-  reservedSlugs: [],
-  dunning: { reminderDays: [], retryDays: [], autoCharge: false },
-};
+/** Gateways, SMS and couriers of the prototype have no place in the server's settings. */
+const EMPTY_SETTINGS: MockDb["platform"]["settings"] = { ...DEFAULT_SETTINGS, gateways: [], sms: { providers: [], sender: "", resalePrice: 0 }, couriers: [] };
 
 function emptyDb(): MockDb {
   return {
@@ -50,18 +44,12 @@ const subscribe = (l: () => void) => {
   return () => listeners.delete(l);
 };
 
-const VERTICALS: Vertical[] = ["electronics", "fashion", "pharmacy", "grocery", "wholesale", "general"];
-
-const CATEGORY: [string, AuditCategory][] = [
-  ["tenant.override", "override"], ["tenant.status", "lifecycle"], ["tenant.addon", "addon"], ["tenant.", "tenant"],
-  ["plan.", "plan"], ["addon.", "addon"], ["feature.", "catalogue"], ["application.", "application"], ["auth.", "auth"],
-  ["support.", "support"], ["settings.", "settings"], ["team.", "team"], ["platform.", "auth"], ["pin.", "auth"], ["device.", "settings"],
-];
 
 /** Readable text for audit lines written before details.summary existed (sign-up, applications). */
 const ACTION_TEXT: Record<string, string> = {
   "application.submit": "Submitted a shop application",
   "application.approve": "Approved a shop application",
+  "application.reply": "Answered DevEngine",
   "application.docs_requested": "Asked the applicant for documents",
   "application.rejected": "Rejected a shop application",
   "user.signup": "Created an account",
@@ -72,7 +60,12 @@ const ACTION_TEXT: Record<string, string> = {
   "support.session.end": "Ended the support session",
   "team.invite_accepted": "Accepted the team invite",
   "platform.login": "Signed in",
+  "platform.password_reset": "Chose a new password from a link",
+  "platform.password_forgot": "Asked for a new password link",
+  "platform.password_changed": "Changed their password",
   "platform.totp_enabled": "Turned on 2-step sign-in",
+  "ticket.open": "Opened a support ticket",
+  "ticket.close": "Closed their support ticket",
   "pin.set": "Set a staff PIN",
   "pin.reset": "Reset a staff PIN",
   "pin.switch": "Signed in on a till with a PIN",
@@ -80,7 +73,35 @@ const ACTION_TEXT: Record<string, string> = {
   "device.register": "Registered a till",
   "device.revoke": "Removed a till",
 };
-const TARGET_KIND: Record<string, string> = { application: "Application", user: "Account", support: "Support session", platform_user: "Team member", settings: "Settings", device: "Till", member: "Staff member" };
+const TARGET_KIND: Record<string, string> = { application: "Application", user: "Account", support: "Support session", platform_user: "Team member", settings: "Settings", device: "Till", member: "Staff member", ticket: "Support ticket", flag: "Feature flag", announcement: "Announcement" };
+
+/** "order.gateway_connect" → "Order: gateway connect", for shop actions without a sentence of their own */
+const plain = (key: string) => { const s = key.replace(".", ": ").replace(/[._]/g, " "); return s[0].toUpperCase() + s.slice(1); };
+
+/** Lines of the server's log as the screens show them: readable text, the group, and names instead of ids. */
+export function readAudit(list: AuditView[], d: Pick<MockDb, "tenants" | "plans" | "addons">): AuditEntry[] {
+  const names = new Map<string, string>([
+    ...d.tenants.map(t => [`tenant:${t.id}`, t.name] as [string, string]),
+    ...d.plans.map(p => [`plan:${p.id}`, p.nameEn] as [string, string]),
+    ...d.addons.map(a => [`addon:${a.id}`, a.nameEn] as [string, string]),
+  ]);
+  return list.map(a => {
+    const details = (a.details ?? {}) as { summary?: string; reason?: string };
+    const target = a.target ?? "", kind = TARGET_KIND[target.split(":")[0]];
+    return {
+      id: a.id,
+      at: a.at,
+      actor: a.actor,
+      actorKind: a.actorKind === "system" || a.actorKind === "support" || a.actorKind === "platform" ? a.actorKind : "member",
+      category: auditGroup(a.action, !!a.tenantId) as AuditCategory,
+      action: details.summary ?? (ACTION_TEXT[a.action] && say(ACTION_TEXT[a.action])) ?? plain(a.action),
+      tenantId: a.tenantId,
+      target: names.get(target) ?? a.about ?? (a.tenantId && kind ? names.get(`tenant:${a.tenantId}`) : undefined) ?? kind ?? target.replace(/^feature:/, "").replace(/^([a-z_]+):[0-9a-f-]{36}$/, (_, k: string) => plain(k)),
+      after: a.details,
+      reason: details.reason,
+    };
+  });
+}
 
 function toDb(s: PlatformState): MockDb {
   const plans: Plan[] = s.catalog.plans.map(p => ({ id: p.id, slug: p.slug, nameEn: p.nameEn, nameBn: p.nameBn, visibility: p.visibility, sort: p.sort, badge: p.badge ?? undefined, archivedAt: p.archivedAt }));
@@ -93,7 +114,9 @@ function toDb(s: PlatformState): MockDb {
     slug: t.slug,
     name: t.nameEn,
     nameBn: t.nameBn ?? "",
-    vertical: (VERTICALS as string[]).includes(t.vertical) ? (t.vertical as Vertical) : "general",
+    logo: t.logo,
+    favicon: t.favicon,
+    vertical: businessOf(t.vertical).key,
     status: t.status as LifecycleStatus,
     planVersionId: t.planVersionId ?? "",
     pendingPlanVersionId: t.pendingPlanVersionId,
@@ -109,12 +132,17 @@ function toDb(s: PlatformState): MockDb {
     trialEndsAt: t.trialEndsAt,
     currentPeriodEnd: t.currentPeriodEnd,
     createdAt: t.createdAt,
+    lastActiveAt: t.lastSeenAt ?? undefined,
+    erasedAt: t.erasedAt,
+    setup: t.activity?.setup,
+    health: t.activity ? { activeDays14: t.activity.activeDays, sales7d: t.activity.sales7, setupDone: SETUP_STEPS.filter(k => t.activity!.setup.includes(k)).length, setupTotal: SETUP_STEPS.length } : undefined,
+    billingCycle: t.subscription.cycle,
+    nextBillingCycle: t.subscription.nextCycle,
+    autoRenew: t.subscription.autoRenew,
+    couponCode: t.subscription.couponCode,
+    credit: t.subscription.credit,
+    cancelAt: t.subscription.cancelledAt ? t.currentPeriodEnd ?? t.trialEndsAt : null,
   }));
-  const names = new Map<string, string>([
-    ...tenants.map(t => [`tenant:${t.id}`, t.name] as [string, string]),
-    ...plans.map(p => [`plan:${p.id}`, p.nameEn] as [string, string]),
-    ...addons.map(a => [`addon:${a.id}`, a.nameEn] as [string, string]),
-  ]);
   const catalogue: Record<string, CatalogueEdit> = {};
   for (const f of s.catalog.features) {
     const e: CatalogueEdit = {};
@@ -123,25 +151,10 @@ function toDb(s: PlatformState): MockDb {
     if (f.description !== null) e.description = f.description;
     if (f.beta !== null) e.beta = f.beta;
     if (f.showOnPricing !== null) e.showOnPricing = f.showOnPricing;
-    e.paused = f.pausedAt ? { reason: f.pausedReason ?? "", at: f.pausedAt, by: f.pausedBy ?? "DevEngine staff" } : null;
+    e.paused = f.pausedAt ? { reason: f.pausedReason ?? "", at: f.pausedAt, by: f.pausedBy ?? say("DevEngine staff") } : null;
     catalogue[f.key] = e;
   }
-  const audit: AuditEntry[] = s.audit.map((a: AuditView) => {
-    const d = (a.details ?? {}) as { summary?: string; reason?: string };
-    const target = a.target ?? "";
-    return {
-      id: a.id,
-      at: a.at,
-      actor: a.actor,
-      actorKind: a.actorKind === "system" ? "system" : a.actorKind === "support" ? "support" : a.actorKind === "platform" ? "platform" : "member",
-      category: CATEGORY.find(([p]) => a.action.startsWith(p))?.[1] ?? "settings",
-      action: d.summary ?? ACTION_TEXT[a.action] ?? a.action,
-      tenantId: a.tenantId,
-      target: names.get(target) ?? (a.tenantId && TARGET_KIND[target.split(":")[0]] ? names.get(`tenant:${a.tenantId}`) : undefined) ?? TARGET_KIND[target.split(":")[0]] ?? target.replace(/^feature:/, ""),
-      after: a.details,
-      reason: d.reason,
-    };
-  });
+  const audit = readAudit(s.audit, { tenants, plans, addons });
   const base = emptyDb();
   return {
     ...base,
@@ -155,9 +168,21 @@ function toDb(s: PlatformState): MockDb {
       events: s.events.map(e => ({ id: e.id, tenantId: e.tenantId, from: (e.from ?? e.to) as LifecycleStatus, to: e.to as LifecycleStatus, reason: e.reason, actor: e.actor, at: e.at })),
       catalogue,
       upgradeRules: Object.fromEntries(s.catalog.plans.map(p => [p.id, p.upgradeTo])),
-      // gateways, SMS, couriers, templates and dunning aren't on the server yet (H5/H8)
+      storeDesigns: s.designs.rules,
+      storeUse: s.designs.use,
+      trouble: s.trouble,
+      waiting: s.waiting,
+      couriersOn: s.couriers,
       settings: { ...base.platform.settings, ...s.settings },
+      invoices: s.billing.invoices,
+      payments: s.billing.payments.map(p => ({ ...p, note: p.note ?? undefined, status: p.amount < 0 ? "refunded" as const : "succeeded" as const })),
+      coupons: s.billing.coupons,
+      desk: s.billing,
       members: s.team.map(m => ({ ...m })),
+      flags: s.flags,
+      announcements: s.announcements.map(a => ({ ...a, target: a.target as Announcement["target"], ctaLabel: a.ctaLabel ?? undefined, ctaUrl: a.ctaUrl ?? undefined })),
+      tickets: s.tickets,
+      cannedReplies: s.settings.support.replies,
       sessions: s.supportSessions.map(x => ({ id: x.id, tenantId: x.tenantId, staffId: x.staffName, reason: x.reason, emergency: x.emergency, status: x.status, requestedAt: x.requestedAt, startsAt: x.startsAt, endsAt: x.endsAt })),
     },
   };
@@ -201,9 +226,12 @@ export function usePlatformStatus(): Status {
   return useSyncExternalStore(subscribe, () => status, () => status);
 }
 
-/** Loads once when the workspace opens. */
+/** Loads once when the workspace opens (the counts in the menu and the bell need it on every page). */
 export function useLoadPlatformState() {
   useEffect(() => {
     if (!status.loadedAt && !status.loading) void loadPlatformState();
   }, []);
 }
+
+/** The newest snapshot, for code outside a component (exports). */
+export const platformSnapshot = () => db;

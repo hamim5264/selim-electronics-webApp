@@ -1,4 +1,6 @@
 // Shared bits for the inventory and purchases modules: labels, status tones, printable A4 documents.
+import { memberBranches } from "../../data/shop/team";
+import { useActor } from "../access";
 import { useEffect, useState } from "react";
 import { useEntitlement } from "../../entitlements";
 import { useLocale } from "../../i18n";
@@ -7,6 +9,7 @@ import type { CountStatus, MovementReason, PoStatus, SerialStatus, ShopSettings,
 import type { Tone } from "../../ui/Display";
 import { Select } from "../../ui/Form";
 import { Tabs, branchLabel, useMerchantNav } from "../kit";
+import { brand } from "../../brand";
 
 type Pair = [string, string];
 export const REASON: Record<MovementReason, Pair> = {
@@ -14,7 +17,7 @@ export const REASON: Record<MovementReason, Pair> = {
   transfer_out: ["Transfer out", "ট্রান্সফার পাঠানো"], transfer_in: ["Transfer in", "ট্রান্সফার গ্রহণ"], transfer_loss: ["Lost in transit", "পথে হারানো"],
   damaged: ["Damaged", "নষ্ট"], lost: ["Lost", "হারানো"], found: ["Found", "পাওয়া গেছে"], expired: ["Expired", "মেয়াদোত্তীর্ণ"],
   internal_use: ["Internal use", "নিজস্ব ব্যবহার"], correction: ["Correction", "সংশোধন"], count: ["Stock count", "স্টক গণনা"], void: ["Sale voided", "বিক্রি বাতিল"],
-  supplier_return: ["Returned to supplier", "সরবরাহকারীকে ফেরত"],
+  supplier_return: ["Returned to supplier", "সরবরাহকারীকে ফেরত"], service: ["Repair or claim", "মেরামত বা ক্লেইম"],
 };
 export const TRANSFER_STATUS: Record<TransferStatus, [string, string, Tone]> = {
   draft: ["Draft", "খসড়া", "neutral"], sent: ["In transit", "পথে আছে", "warning"], received: ["Received", "গৃহীত", "success"],
@@ -28,7 +31,7 @@ export const PO_STATUS: Record<PoStatus, [string, string, Tone]> = {
   received: ["Received", "গৃহীত", "success"], closed: ["Closed", "বন্ধ", "dark"], cancelled: ["Cancelled", "বাতিল", "neutral"],
 };
 export const SERIAL_STATUS: Record<SerialStatus, [string, string, Tone]> = {
-  in_stock: ["In stock", "স্টকে", "success"], sold: ["Sold", "বিক্রিত", "neutral"], returned: ["Returned", "ফেরত", "brand"], defective: ["Defective", "ত্রুটিপূর্ণ", "danger"], in_transfer: ["In transfer", "ট্রান্সফারে", "warning"],
+  in_stock: ["In stock", "স্টকে", "success"], sold: ["Sold", "বিক্রিত", "neutral"], returned: ["Returned", "ফেরত", "brand"], defective: ["Defective", "ত্রুটিপূর্ণ", "danger"], picked: ["Packed for an order", "অর্ডারে প্যাকড", "brand"], in_service: ["In a repair", "মেরামতে ব্যবহৃত", "warning"], in_transfer: ["In transfer", "ট্রান্সফারে", "warning"],
 };
 
 export const isStocked = (p: { kind: string; trackStock: boolean; archivedAt?: string | null }) => !p.archivedAt && p.trackStock && !["variant_parent", "bundle", "service"].includes(p.kind);
@@ -78,7 +81,7 @@ export function PrintDoc({ shop, title, subtitle, meta, columns, rows, totals, n
           {signatures.map(s => <div key={s} style={{ flex: 1, borderTop: "1px solid #000", paddingTop: "4px", textAlign: "center" }}>{s}</div>)}
         </div>
       )}
-      <div style={{ marginTop: "18px", fontSize: "9px", color: "#555" }}>Printed {formatDate(new Date(), { time: true })} · DevEngine POS</div>
+      <div style={{ marginTop: "18px", fontSize: "9px", color: "#555" }}>Printed {formatDate(new Date(), { time: true })} · {brand.name}</div>
     </div>
   );
 }
@@ -131,9 +134,11 @@ export function InventoryTabs({ value }: { value: InvSection }) {
   return <Tabs value={value} onChange={v => go(v === "stock" ? "inventory" : `inventory/${v}`)} tabs={tabs} />;
 }
 
-/** Branch picker used by forms when the top bar is on "All branches". */
-export function BranchSelect({ label, value, onChange, exclude }: { label: string; value: string; onChange: (v: string) => void; exclude?: string }) {
+/** Branch picker used by forms. It offers the branches the person works in; `anyBranch` offers all (both ends of a transfer). */
+export function BranchSelect({ label, value, onChange, exclude, anyBranch }: { label: string; value: string; onChange: (v: string) => void; exclude?: string; anyBranch?: boolean }) {
   const { bn } = useLocale();
   const { branches } = useMerchantNav();
-  return <Select label={label} value={value} onChange={onChange} options={branches.filter(b => b.id !== exclude).map(b => ({ value: b.id, label: branchLabel(b, bn) }))} />;
+  const { member } = useActor();
+  const mine = memberBranches(member, branches.map(b => b.id));
+  return <Select label={label} value={value} onChange={onChange} options={branches.filter(b => b.id !== exclude && (anyBranch || mine.includes(b.id))).map(b => ({ value: b.id, label: branchLabel(b, bn) }))} />;
 }

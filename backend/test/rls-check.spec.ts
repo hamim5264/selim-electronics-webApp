@@ -55,7 +55,7 @@ describe("RLS check", () => {
       select app.enable_tenant_rls('demo_sales');
       select app.enable_platform_access('demo_sales');
       select app.grant_app('demo_sales', 'record');`);
-    expect(p).toContainEqual({ table: "demo_sales", problem: "shop table open to Super Admin (platform_all policy) but not in PLATFORM_MANAGED_SHOP_TABLES" });
+    expect(p).toContainEqual({ table: "demo_sales", problem: "shop table open to Super Admin (platform_all or platform_read policy) but not in PLATFORM_MANAGED_SHOP_TABLES" });
   });
 
   it("catches a ledger the app role can change", async () => {
@@ -65,6 +65,12 @@ describe("RLS check", () => {
       select app.grant_app('demo_ledger', 'ledger');
       grant update on demo_ledger to devengine_app;`);
     expect(p).toContainEqual({ table: "demo_ledger", problem: "ledger table is updatable or deletable by the app role" });
+  });
+
+  it("catches a view that would show every shop's rows", async () => {
+    const p = await problemsAfter("create view all_sales as select * from sales");
+    expect(p.map((x) => x.table)).toEqual(["all_sales"]);
+    expect(await problemsAfter("create view my_sales with (security_invoker = true) as select * from sales")).toEqual([]);
   });
 
   it("catches a superuser or BYPASSRLS app role", async () => {

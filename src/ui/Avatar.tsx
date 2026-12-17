@@ -4,11 +4,11 @@ function initials(name: string) {
   return name.replace(/^(md|mo)\.?\s+/i, "").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
 }
 
-/** Round photo with an initials fallback when there is no image or it fails to load. */
-export default function Avatar({ src, name, size = 32, square = false, light = false, className = "" }: { src?: string; name: string; size?: number; square?: boolean; light?: boolean; className?: string }) {
-  const [broken, setBroken] = useState(false);
+/** Round photo with an initials fallback when there is no image or it fails to load. `whole`: a logo, never cut to fit. */
+export default function Avatar({ src, name, size = 32, square = false, light = false, whole = false, className = "" }: { src?: string | null; name: string; size?: number; square?: boolean; light?: boolean; whole?: boolean; className?: string }) {
+  const [bad, setBad] = useState<string | null>(null); // the address that failed: a new photo gets its chance
   const shape = square ? "rounded-[28%]" : "rounded-full";
-  if (src && !broken) {
+  if (src && bad !== src) {
     return (
       <img
         src={src}
@@ -16,8 +16,8 @@ export default function Avatar({ src, name, size = 32, square = false, light = f
         width={size}
         height={size}
         loading="lazy"
-        onError={() => setBroken(true)}
-        className={`shrink-0 object-cover ${shape} ${className}`}
+        onError={() => setBad(src)}
+        className={`shrink-0 ${whole ? "bg-white object-contain ring-1 ring-black/10" : "object-cover"} ${shape} ${className}`}
         style={{ width: size, height: size }}
       />
     );

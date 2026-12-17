@@ -1,8 +1,13 @@
 // Stock rules (docs/phase-C §5.4): on-hand is always Σ movements; levels are a maintained cache.
+// The rules the server also needs live in @devengine/core/stock.
+import { holdsStock } from "@devengine/core/orders";
+import { DAY_MS, allocateFefo as fefo, batchState, round3 } from "@devengine/core/stock";
 import type { Batch, Order, Product, ShopDb, StockMovement } from "./types";
 
 export const levelKey = (productId: string, branchId: string) => `${productId}|${branchId}`;
-export const DAY = 86400000;
+export const DAY = DAY_MS;
+export { holdsStock } from "@devengine/core/orders";
+export { batchState, round3, type BatchState } from "@devengine/core/stock";
 
 export function onHand(db: Pick<ShopDb, "levels">, productId: string, branchId: string | "all", branchIds?: string[]): number {
   if (branchId !== "all") return db.levels[levelKey(productId, branchId)]?.onHand ?? 0;
@@ -16,42 +21,28 @@ export function batchQty(movements: StockMovement[], batchId: string): number {
   for (const m of movements) if (m.batchId === batchId) q += m.qty;
   return round3(q);
 }
-export const round3 = (x: number) => Math.round(x * 1000) / 1000;
 
-export type BatchState = "expired" | "near" | "ok";
-export function batchState(b: Batch, now: Date, nearDays = 30): BatchState {
-  const ms = new Date(b.expiryDate).getTime() - now.getTime();
-  return ms < 0 ? "expired" : ms <= nearDays * DAY ? "near" : "ok";
-}
+/** Quantity left: the server's figure when there is one, otherwise from the movements. */
+export const batchLeft = (db: Pick<ShopDb, "movements">, b: Batch): number => b.qty ?? batchQty(db.movements, b.id);
 
 /** Batches of a product at a branch with their remaining qty, first expiry first. */
 export function batchesFor(db: Pick<ShopDb, "batches" | "movements">, productId: string, branchId: string) {
   return db.batches
     .filter(b => b.productId === productId && b.branchId === branchId)
-    .map(b => ({ batch: b, qty: batchQty(db.movements, b.id) }))
+    .map(b => ({ batch: b, qty: batchLeft(db, b) }))
     .filter(x => x.qty > 0)
     .sort((a, b) => a.batch.expiryDate.localeCompare(b.batch.expiryDate));
 }
 
 /** FEFO allocation. Expired batches are never sold; a shortfall means not enough sellable stock. */
 export function allocateFefo(db: Pick<ShopDb, "batches" | "movements">, productId: string, branchId: string, qty: number, now: Date) {
-  const allocations: { batchId: string; qty: number; near: boolean }[] = [];
-  let left = qty;
-  for (const { batch, qty: have } of batchesFor(db, productId, branchId)) {
-    if (left <= 0) break;
-    const st = batchState(batch, now);
-    if (st === "expired") continue;
-    const take = Math.min(have, left);
-    allocations.push({ batchId: batch.id, qty: round3(take), near: st === "near" });
-    left = round3(left - take);
-  }
-  return { allocations, shortfall: Math.max(0, left) };
+  return fefo(batchesFor(db, productId, branchId).map(x => ({ id: x.batch.id, expiryDate: x.batch.expiryDate, qty: x.qty })), qty, now);
 }
 
-/** Orders that hold stock (phase E §5.2): confirmed or packed, or on hold from one of those. */
-export const holdsStock = (o: Pick<Order, "status" | "holdFrom">) => o.status === "pending_payment" || o.status === "confirmed" || o.status === "packed" || (o.status === "on_hold" && (o.holdFrom === "confirmed" || o.holdFrom === "packed"));
 /** Quantity of a product reserved by online orders at a branch (bundles reserve their parts). */
-export function reservedQty(db: Pick<ShopDb, "orders" | "products">, productId: string, branchId: string, excludeOrderId?: string): number {
+export function reservedQty(db: Pick<ShopDb, "orders" | "products" | "levels">, productId: string, branchId: string, excludeOrderId?: string): number {
+  const known = db.levels[levelKey(productId, branchId)]?.reserved;
+  if (known !== undefined) return known; // the server counts them: not every order is loaded here
   let q = 0;
   for (const o of db.orders ?? []) {
     if (o.branchId !== branchId || o.id === excludeOrderId || !holdsStock(o)) continue;
@@ -77,6 +68,8 @@ export function sellable(db: ShopDb, p: Product, branchId: string, now: Date, ex
     return parts.length ? Math.min(...parts) : 0;
   }
   const reserved = reservedQty(db, p.id, branchId, excludeOrderId);
+  // numbers packed for an order have left the list already, so they can't be taken off a second time
+  if (p.tracking === "serial" && db.levels[levelKey(p.id, branchId)]?.reserved !== undefined) return Math.max(0, Math.min(db.serials.filter(s => s.productId === p.id && s.branchId === branchId && s.status === "in_stock").length, onHand(db, p.id, branchId) - reserved));
   if (p.tracking === "serial") return Math.max(0, db.serials.filter(s => s.productId === p.id && s.branchId === branchId && s.status === "in_stock").length - reserved);
   if (p.tracking === "batch") return Math.max(0, round3(batchesFor(db, p.id, branchId).filter(x => batchState(x.batch, now) !== "expired").reduce((s, x) => s + x.qty, 0) - reserved));
   return round3(onHand(db, p.id, branchId) - reserved);
@@ -114,7 +107,7 @@ export function lowStock(db: ShopDb, branchIds: string[]) {
 /** Batches expiring within `days` (or already expired) that still hold stock. */
 export function expiring(db: ShopDb, now: Date, days = 60) {
   return db.batches
-    .map(b => ({ batch: b, qty: batchQty(db.movements, b.id), state: batchState(b, now) }))
+    .map(b => ({ batch: b, qty: batchLeft(db, b), state: batchState(b, now) }))
     .filter(x => x.qty > 0 && new Date(x.batch.expiryDate).getTime() - now.getTime() <= days * DAY)
     .sort((a, b) => a.batch.expiryDate.localeCompare(b.batch.expiryDate));
 }

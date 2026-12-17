@@ -1,8 +1,11 @@
 // Register session dialogs (docs/phase-D §3.2): open with a counted float, cash in/out with a reason,
 // close with the count, expected vs counted and the variance reason.
 import { useState } from "react";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { CASH_REASONS, cashMoveTx, closeSessionTx, denomTotal, openSessionTx, sessionSummary } from "../../data/shop/money";
+import { errorText } from "../../data/shop/actions";
+import { shopConnected } from "../../data/shop/connected";
+import { CASH_REASONS, denomTotal } from "../../data/shop/money";
+import { useTillActions } from "../../data/shop/tillActions";
+import { figuresOf, useSession } from "../../data/shop/useSales";
 import { useShop } from "../../data/shop/store";
 import type { CashMoveReason, Denoms, RegisterSession } from "../../data/shop/types";
 import { useLocale } from "../../i18n";
@@ -22,7 +25,7 @@ export const MOVE_REASON: Record<CashMoveReason, [string, string]> = {
 
 export function OpenSessionDialog({ registerId, branchId, onClose, onOpened }: { registerId: string; branchId: string; onClose: () => void; onOpened?: (s: RegisterSession) => void }) {
   const { tr, money } = useLocale();
-  const run = useShopRun();
+  const actions = useTillActions();
   const toast = useToast();
   const names = useNames();
   const last = useShop(d => d.sessions.find(s => s.registerId === registerId && s.status === "closed"));
@@ -30,17 +33,20 @@ export function OpenSessionDialog({ registerId, branchId, onClose, onOpened }: {
   const [denoms, setDenoms] = useState<Denoms>({});
   const [amount, setAmount] = useState(0);
   const float = mode === "count" ? denomTotal(denoms) : amount;
-  const open = () => {
+  const [busy, setBusy] = useState(false);
+  const open = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
-      const { session } = run((d, ctx) => openSessionTx(d, { registerId, branchId, ...(mode === "count" ? { denoms } : { float: amount }) }, ctx));
+      const session = await actions.openSession({ registerId, branchId, ...(mode === "count" ? { denoms } : { float: amount }) });
       toast(tr(`${names.register(registerId)} is open with ${money(session.float)}`, `${names.register(registerId)} খোলা হয়েছে, ফ্লোট ${money(session.float)}`), "success");
-      onOpened?.(session);
       onClose();
-    } catch (e) { toast(errorText(e), "error"); }
+      onOpened?.(session);
+    } catch (e) { toast(errorText(e), "error"); } finally { setBusy(false); }
   };
   return (
     <Dialog open onClose={onClose} size="lg" title={tr(`Open ${names.register(registerId)}`, `${names.register(registerId)} খুলুন`)}
-      footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button onClick={open}>{tr("Open register", "রেজিস্টার খুলুন")} · {money(float)}</Button></>}>
+      footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button loading={busy} onClick={() => void open()}>{tr("Open register", "রেজিস্টার খুলুন")} · {money(float)}</Button></>}>
       <div className="space-y-3">
         <p className="text-[13px] text-neutral-600">{tr("Count the cash in the drawer before the first sale. This is the float.", "প্রথম বিক্রির আগে ড্রয়ারের টাকা গুনুন। এটাই ফ্লোট।")}{last?.counted != null ? ` ${tr(`Last close counted ${money(last.counted)}.`, `শেষ বন্ধে গণনা ছিল ${money(last.counted)}।`)}` : ""}</p>
         <SegmentedControl value={mode} onChange={setMode} options={[{ value: "count", label: tr("Count notes", "নোট গুনুন") }, { value: "amount", label: tr("Enter total", "মোট লিখুন") }]} />
@@ -52,21 +58,24 @@ export function OpenSessionDialog({ registerId, branchId, onClose, onOpened }: {
 
 export function CashMoveDialog({ session, kind, onClose }: { session: RegisterSession; kind: "cash_in" | "cash_out"; onClose: () => void }) {
   const { tr, bn, money } = useLocale();
-  const run = useShopRun();
+  const actions = useTillActions();
   const toast = useToast();
   const [amount, setAmount] = useState(0);
   const [reason, setReason] = useState<CashMoveReason>(kind === "cash_out" ? "bank_deposit" : "change_float");
   const [note, setNote] = useState("");
-  const save = () => {
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
-      run((d, ctx) => cashMoveTx(d, { sessionId: session.id, kind, reason, amount, note }, ctx));
+      await actions.moveCash({ sessionId: session.id, kind, reason, amount, note });
       toast(kind === "cash_in" ? tr(`${money(amount)} added to the drawer`, `ড্রয়ারে ${money(amount)} যোগ`) : tr(`${money(amount)} taken out`, `${money(amount)} বের করা হলো`), "success");
       onClose();
-    } catch (e) { toast(errorText(e), "error"); }
+    } catch (e) { toast(errorText(e), "error"); } finally { setBusy(false); }
   };
   return (
     <Dialog open onClose={onClose} title={kind === "cash_in" ? tr("Cash in", "নগদ জমা") : tr("Cash out", "নগদ উত্তোলন")}
-      footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button disabled={!(amount > 0)} onClick={save}>{tr("Save", "সংরক্ষণ")}</Button></>}>
+      footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button loading={busy} disabled={!(amount > 0)} onClick={() => void save()}>{tr("Save", "সংরক্ষণ")}</Button></>}>
       <div className="space-y-3">
         <AmountField autoFocus paisa={amount} onChange={setAmount} label={tr("Amount", "পরিমাণ")} />
         <div role="radiogroup" className="flex flex-wrap gap-1.5">
@@ -82,12 +91,14 @@ export function CashMoveDialog({ session, kind, onClose }: { session: RegisterSe
 
 export function CloseSessionDialog({ session, onClose, onClosed }: { session: RegisterSession; onClose: () => void; onClosed?: (s: RegisterSession) => void }) {
   const { tr, money, num } = useLocale();
-  const run = useShopRun();
+  const actions = useTillActions();
   const toast = useToast();
   const names = useNames();
   const db = useShop(d => d);
-  const sum = sessionSummary(db, session);
-  const held = db.held.filter(h => h.registerId === session.registerId);
+  useSession(session.id); // the latest figures, not those of when the page opened
+  const sum = figuresOf(db, db.sessions.find(s => s.id === session.id) ?? session);
+  // on the server held sales belong to the branch: they stay when a register closes
+  const held = shopConnected ? [] : db.held.filter(h => h.registerId === session.registerId);
   const limit = db.settings.cash.varianceReasonOver;
   const [mode, setMode] = useState<"count" | "amount">("count");
   const [denoms, setDenoms] = useState<Denoms>({});
@@ -95,21 +106,25 @@ export function CloseSessionDialog({ session, onClose, onClosed }: { session: Re
   const [note, setNote] = useState("");
   const [discard, setDiscard] = useState(false);
   const counted = mode === "count" ? denomTotal(denoms) : amount;
-  const variance = counted - sum.expected;
+  const variance = counted - (sum?.expected ?? 0);
   // blind close: a cashier without "see expected cash" counts without seeing what the drawer should hold
   const blind = !useCan()("cash.view_expected");
+  const waiting = shopConnected && !blind && !sum;
+  const [busy, setBusy] = useState(false);
   const needNote = !blind && Math.abs(variance) > limit;
-  const close = () => {
+  const close = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
-      const { session: s } = run((d, ctx) => closeSessionTx(d, { sessionId: session.id, ...(mode === "count" ? { denoms } : { counted: amount }), note, discardHeld: discard }, ctx));
+      const s = await actions.closeSession({ sessionId: session.id, ...(mode === "count" ? { denoms } : { counted: amount }), note: note.trim() || undefined, discardHeld: discard });
       toast(tr(`${s.number} closed`, `${s.number} বন্ধ হয়েছে`), "success");
-      onClosed?.(s);
       onClose();
-    } catch (e) { toast(errorText(e), "error"); }
+      onClosed?.(s);
+    } catch (e) { toast(errorText(e), "error"); } finally { setBusy(false); }
   };
   return (
     <Dialog open onClose={onClose} size="lg" title={tr(`Close ${names.register(session.registerId)}`, `${names.register(session.registerId)} বন্ধ করুন`)}
-      footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button disabled={(held.length > 0 && !discard) || (needNote && note.trim().length < 5)} onClick={close}>{tr("Close and print Z-report", "বন্ধ ও জেড-রিপোর্ট")}</Button></>}>
+      footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button loading={busy} disabled={waiting || (held.length > 0 && !discard) || (needNote && note.trim().length < 5)} onClick={() => void close()}>{tr("Close and print Z-report", "বন্ধ ও জেড-রিপোর্ট")}</Button></>}>
       <div className="space-y-3">
         {held.length > 0 && (
           <label className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2.5 text-[13px] text-amber-900">
@@ -126,7 +141,7 @@ export function CloseSessionDialog({ session, onClose, onClosed }: { session: Re
           </div>
         ) : (
         <div className="grid grid-cols-3 gap-2 rounded-2xl bg-neutral-50 p-3 text-center">
-          <div><div className="text-[11.5px] text-neutral-500">{tr("Expected", "প্রত্যাশিত")}</div><div className="text-[16px] font-bold tabular-nums">{money(sum.expected)}</div></div>
+          <div><div className="text-[11.5px] text-neutral-500">{tr("Expected", "প্রত্যাশিত")}</div><div className="text-[16px] font-bold tabular-nums">{sum ? money(sum.expected) : "…"}</div></div>
           <div><div className="text-[11.5px] text-neutral-500">{tr("Counted", "গণনা")}</div><div className="text-[16px] font-bold tabular-nums">{money(counted)}</div></div>
           <div><div className="text-[11.5px] text-neutral-500">{variance < 0 ? tr("Short", "কম") : variance > 0 ? tr("Over", "বেশি") : tr("Variance", "পার্থক্য")}</div><div className={`text-[16px] font-bold tabular-nums ${variance < 0 ? "text-red-600" : variance > 0 ? "text-amber-700" : "text-cyan-700"}`}>{money(Math.abs(variance))}</div></div>
         </div>

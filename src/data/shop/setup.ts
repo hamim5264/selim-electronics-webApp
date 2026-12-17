@@ -1,44 +1,12 @@
 // Phase D setup transactions: promotions and coupons, customer groups, loyalty programme and khata settings.
 // Every change is validated here (the phase-H API runs the same checks) and audited.
 import { audit, fail, uid, type Ctx } from "./base";
-import { normCode } from "./promotions";
+import { normCode, promotionProblem as problem, type PromotionDraft } from "./promotions";
 import type { CustomerGroup, LoyaltyConfig, Promotion, ShopDb, ShopSettings } from "./types";
 
-export type PromotionInput = Omit<Promotion, "id" | "createdAt" | "archivedAt"> & { id?: string };
-
+export type PromotionInput = PromotionDraft;
 /** What is wrong with a promotion, or null. */
-export function promotionProblem(db: Pick<ShopDb, "promotions">, p: PromotionInput, now: Date): string | null {
-  if (p.name.trim().length < 2) return "Give the offer a name";
-  if (!p.channels.length) return "Pick at least one channel";
-  const s = p.scope;
-  if (!s.all && !(s.productIds?.length || s.categoryIds?.length || s.brandIds?.length)) return "Pick what the offer applies to";
-  switch (p.type) {
-    case "percent_off": if (!(p.value > 0 && p.value <= 100)) return "The discount must be 1–100%"; break;
-    case "amount_off": if (!(p.value > 0)) return "Enter the amount off"; break;
-    case "bxgy":
-      if (!((p.buyQty ?? 0) >= 1 && (p.getQty ?? 0) >= 1)) return "Buy and get quantities must be at least 1";
-      if (!((p.getPercentOff ?? 100) > 0 && (p.getPercentOff ?? 100) <= 100)) return "The 'get' discount must be 1–100%";
-      break;
-    case "bundle_price": if (!((p.bundleQty ?? 0) >= 2) || !(p.value > 0)) return "A bundle needs 2+ items and a price"; break;
-    case "tiered": {
-      const t = p.tiers ?? [];
-      if (!t.length) return "Add at least one tier";
-      if (t.some(x => !(x.minAmount > 0) || !(x.pct > 0 && x.pct <= 100))) return "Each tier needs an amount and a 1–100% discount";
-      break;
-    }
-  }
-  if (p.endsAt && new Date(p.endsAt).getTime() <= new Date(p.startsAt).getTime()) return "The end must be after the start";
-  if (p.hours && !(p.hours[0] >= 0 && p.hours[1] <= 24 && p.hours[0] < p.hours[1])) return "Pick a valid time window";
-  if (p.couponCode != null && p.couponCode !== "") {
-    const code = normCode(p.couponCode);
-    if (!/^[A-Z0-9-]{3,20}$/.test(code)) return "Coupon codes are 3–20 letters or digits";
-    const clash = db.promotions.find(x => x.id !== p.id && !x.archivedAt && x.couponCode && normCode(x.couponCode) === code && (!x.endsAt || new Date(x.endsAt) > now));
-    if (clash) return `${code} is already used by "${clash.name}"`;
-  }
-  if (p.usageLimit != null && p.usageLimit < 1) return "The usage limit must be at least 1";
-  if (p.perCustomerLimit != null && p.perCustomerLimit < 1) return "The per-customer limit must be at least 1";
-  return null;
-}
+export const promotionProblem = (db: Pick<ShopDb, "promotions">, p: PromotionInput, now: Date) => problem(p, db.promotions, now);
 
 export function savePromotionTx(db: ShopDb, p: PromotionInput, ctx: Ctx): { db: ShopDb; promotion: Promotion } {
   const why = promotionProblem(db, p, ctx.now);

@@ -5,7 +5,9 @@ import { errorText, useShopRun } from "../../../data/shop/actions";
 import { exportCsv, requestClosureTx, saveSettingsTx } from "../../../data/shop/config";
 import { nextEvents } from "../../../data/shop/couriers";
 import { courierEventTx, paymentResultTx } from "../../../data/shop/orders";
+import { shopConnected } from "../../../data/shop/connected";
 import { shopStore, useShop } from "../../../data/shop/store";
+import { useWebsite } from "../../../data/shop/useWebsite";
 import type { ShopSettings } from "../../../data/shop/types";
 import { useEntitlement } from "../../../entitlements";
 import { useLocale } from "../../../i18n";
@@ -26,8 +28,8 @@ export function LanguageSection() {
   const { tr, setSettings, date } = useLocale();
   const f = useSectionForm<ShopSettings["language"]>("language", s => s.language);
   const { value: v, setValue: setV } = f;
-  const save = () => {
-    const ok = f.save((d, x, base, c) => saveSettingsTx(d, "language", { language: x, rounding: x.rounding !== "none", roundingStep: x.rounding === "5" ? 5 : 1 }, base, c));
+  const save = async () => {
+    const ok = await f.save((d, x, base, c) => saveSettingsTx(d, "language", { language: x, rounding: x.rounding !== "none", roundingStep: x.rounding === "5" ? 5 : 1 }, base, c), undefined, x => ({ language: x }));
     // the shop default also applies to this device right away (each person can still switch from the top bar)
     if (ok) setSettings({ lang: v.uiLang, uiDigits: v.uiDigits, receiptDigits: v.receiptDigits, calendar: v.bnCalendar ? "bangla" : "gregorian" });
   };
@@ -52,7 +54,7 @@ export function LanguageSection() {
           ))}
         </div>
       </Card>
-      <StickySaveBar dirty={f.dirty} onSave={save} onDiscard={f.discard} />
+      <StickySaveBar dirty={f.dirty} saving={f.saving} onSave={save} onDiscard={f.discard} />
     </fieldset>
   );
 }
@@ -62,15 +64,16 @@ export function IntegrationsSection() {
   const { tr } = useLocale();
   const { go } = useMerchantNav();
   const couriers = useShop(d => d.courierAccounts.filter(a => a.status === "connected").length);
-  const gateway = useShop(d => d.settings.pay.gateway);
-  const store = useShop(d => d.store.settings);
+  const store = useWebsite();
   const cards: { icon: string; name: string; body: string; status: React.ReactNode; to?: string }[] = [
     { icon: "truck", name: tr("Couriers", "কুরিয়ার"), body: tr("Steadfast, Pathao, RedX and more: book parcels and track COD.", "স্টেডফাস্ট, পাঠাও, রেডএক্স: পার্সেল বুক ও COD ট্র্যাক।"), status: couriers ? <StatusBadge tone="success">{tr(`${couriers} connected`, `${couriers}টি যুক্ত`)}</StatusBadge> : <StatusBadge>{tr("Not connected", "যুক্ত নয়")}</StatusBadge>, to: "delivery/couriers" },
-    { icon: "card", name: "SSLCommerz", body: tr("Online payments on your store: bKash, Nagad, cards.", "স্টোরে অনলাইন পেমেন্ট: বিকাশ, নগদ, কার্ড।"), status: gateway.secretSet && gateway.storeId ? <StatusBadge tone="success">{gateway.mode === "live" ? "Live" : "Sandbox"}</StatusBadge> : <StatusBadge>{tr("Not set up", "সেটআপ হয়নি")}</StatusBadge>, to: "settings/payments" },
+    { icon: "card", name: "SSLCommerz", body: tr("Online payments on your store: bKash, Nagad, cards.", "স্টোরে অনলাইন পেমেন্ট: বিকাশ, নগদ, কার্ড।"), status: store.gateway ? <StatusBadge tone={store.gateway === "live" ? "success" : "warning"}>{store.gateway === "live" ? "Live" : "Sandbox"}</StatusBadge> : <StatusBadge>{tr("Not set up", "সেটআপ হয়নি")}</StatusBadge>, to: shopConnected ? "online-store/settings" : "settings/payments" },
     { icon: "activity", name: "Facebook Pixel", body: tr("Measure ads that bring orders.", "যে বিজ্ঞাপনে অর্ডার আসে তা মাপুন।"), status: store.pixelId ? <StatusBadge tone="success">{store.pixelId}</StatusBadge> : <StatusBadge>{tr("Not set up", "সেটআপ হয়নি")}</StatusBadge>, to: "online-store/settings" },
     { icon: "trendUp", name: "Google Analytics 4", body: tr("Visitors and sales on your store.", "স্টোরের ভিজিটর ও বিক্রি।"), status: store.ga4Id ? <StatusBadge tone="success">{store.ga4Id}</StatusBadge> : <StatusBadge>{tr("Not set up", "সেটআপ হয়নি")}</StatusBadge>, to: "online-store/settings" },
-    { icon: "globe", name: tr("Google Merchant feed", "গুগল মার্চেন্ট ফিড"), body: tr("List your products on Google Shopping.", "গুগল শপিংয়ে পণ্য দেখান।"), status: <StatusBadge tone="neutral" dot={false}>{tr("Coming soon", "শীঘ্রই আসছে")}</StatusBadge> },
-    { icon: "book", name: tr("Accounting export", "হিসাবের এক্সপোর্ট"), body: tr("Send sales and expenses to Tally or your accountant.", "বিক্রি ও খরচ ট্যালি বা হিসাবরক্ষকের কাছে পাঠান।"), status: <StatusBadge tone="neutral" dot={false}>{tr("Coming soon", "শীঘ্রই আসছে")}</StatusBadge> },
+    ...(shopConnected ? [
+      { icon: "globe", name: tr("Google and Facebook product feeds", "গুগল ও ফেসবুক পণ্য ফিড"), body: tr("Show your products on Google Shopping and in your Facebook catalogue.", "গুগল শপিং ও ফেসবুক ক্যাটালগে পণ্য দেখান।"), status: store.live ? <StatusBadge tone="success">{tr("Ready", "তৈরি")}</StatusBadge> : <StatusBadge>{tr("Publish your website first", "আগে ওয়েবসাইট প্রকাশ করুন")}</StatusBadge>, to: "online-store/marketing" },
+      { icon: "send", name: "WhatsApp Business", body: tr("Send receipts and reminders from your own number.", "নিজের নম্বর থেকে রসিদ ও রিমাইন্ডার পাঠান।"), status: null, to: "settings/whatsapp" },
+    ] : []),
   ];
   return (
     <div className="grid gap-3 sm:grid-cols-2">

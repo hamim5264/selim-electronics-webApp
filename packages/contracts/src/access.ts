@@ -27,7 +27,7 @@ export const DeviceCreated = z.object({ device: DeviceView, deviceToken: z.strin
 export type DeviceCreated = z.infer<typeof DeviceCreated>;
 
 /** Who can sign in on a till: active members with a PIN. */
-export const PinMemberView = z.object({ id: z.string(), name: z.string(), roleId: z.string(), locked: z.boolean() });
+export const PinMemberView = z.object({ id: z.string(), name: z.string(), avatar: z.string().nullable(), roleId: z.string(), locked: z.boolean() });
 export type PinMemberView = z.infer<typeof PinMemberView>;
 
 export const PinSwitchInput = z.object({ memberId: z.uuid(), pin: z.string().regex(/^\d{4,6}$/) });

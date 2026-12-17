@@ -16,9 +16,13 @@ export const PERM_MODULES: PermModule[] = [
   ] },
   { key: "sales", en: "Sales and invoices", bn: "বিক্রি ও চালান", actions: ["view"], special: [
     { key: "sales.view_all", en: "See every cashier's sales", bn: "সব ক্যাশিয়ারের বিক্রি দেখা" },
+    { key: "sales.credit.above_limit", en: "Sell on credit over a customer's limit", bn: "সীমার বেশি বাকিতে বিক্রি" },
     { key: "sales.void", en: "Void a sale", bn: "বিক্রি বাতিল" },
     { key: "sales.return.after_window", en: "Return after the return window", bn: "সময়সীমার পরে ফেরত" },
   ] },
+  { key: "quotations", en: "Quotations", bn: "কোটেশন", actions: ["view", "create", "edit"] },
+  { key: "installments", en: "Kisti", bn: "কিস্তি", actions: ["view", "create", "edit"] },
+  { key: "service", en: "Repairs and claims", bn: "সার্ভিসিং ও ক্লেইম", actions: ["view", "create", "edit"] },
   { key: "products", en: "Products", bn: "পণ্য", actions: ["view", "create", "edit", "delete"] },
   { key: "stock", en: "Stock", bn: "স্টক", actions: ["view", "edit"], special: [
     { key: "stock.adjust", en: "Adjust stock", bn: "স্টক সমন্বয়" },
@@ -43,6 +47,7 @@ export const PERM_MODULES: PermModule[] = [
     { key: "cash.view_expected", en: "See expected cash (else a blind close)", bn: "প্রত্যাশিত ক্যাশ দেখা" },
   ] },
   { key: "expenses", en: "Expenses", bn: "খরচ", actions: ["view", "create", "edit"] },
+  { key: "accounts", en: "Bank and wallet accounts", bn: "ব্যাংক ও ওয়ালেট হিসাব", actions: ["view", "create", "edit"] },
   { key: "reports", en: "Reports", bn: "রিপোর্ট", actions: ["view"], special: [
     { key: "reports.profit.view", en: "See profit and cost", bn: "লাভ ও খরচ দেখা" },
     { key: "export.data", en: "Export data", bn: "ডেটা এক্সপোর্ট" },
@@ -70,6 +75,7 @@ export const PERMISSION_FEATURE: Partial<Record<string, FeatureKey>> = {
   pos: "pos.core", sales: "pos.core", khata: "khata.core", orders: "orders.inbox", "orders.ship": "delivery.manual", store: "storefront.basic",
   promotions: "promo.discount_rules", cash: "pos.register_sessions", expenses: "expenses.core", reports: "reports.basic",
   purchases: "purchases.orders", "sales.void": "pos.core", "export.data": "reports.basic",
+  quotations: "sales.quotations", installments: "sales.installments", service: "service.repairs", accounts: "money.accounts",
   hr: "hr.attendance", "hr.leave.approve": "hr.leave", "hr.payroll.manage": "hr.payroll",
 };
 export const featureFor = (key: Permission): FeatureKey | undefined => PERMISSION_FEATURE[key] ?? PERMISSION_FEATURE[key.split(".")[0]];
@@ -83,13 +89,13 @@ export function systemRoles(): Role[] {
     { id: "role_owner", name: "Owner", nameBn: "মালিক", system: true, permissions: everything, discountLimitPct: 100 },
     { id: "role_manager", name: "Manager", nameBn: "ম্যানেজার", system: true, permissions: everything.filter(p => p !== "billing.manage" && p !== "staff.manage" && p !== "hr.payroll.manage"), discountLimitPct: 30 },
     { id: "role_cashier", name: "Cashier", nameBn: "ক্যাশিয়ার", system: true, discountLimitPct: 5, permissions: [
-      ...all("pos"), "sales.view", "customers.view", "customers.create", "khata.view", "khata.write", "cash.view", "cash.open_close", "products.view", "stock.view", "orders.view",
+      ...all("pos"), "quotations.view", "quotations.create", "installments.view", "installments.create", "service.view", "service.create", "service.edit", "sales.view", "customers.view", "customers.create", "khata.view", "khata.write", "cash.view", "cash.open_close", "products.view", "stock.view", "orders.view",
     ] },
     { id: "role_inventory", name: "Inventory", nameBn: "ইনভেন্টরি", system: true, discountLimitPct: 0, permissions: [
       ...all("products"), ...all("stock"), "stock.adjust", "stock.count.approve", ...all("purchases"), "suppliers.view",
     ] },
     { id: "role_accountant", name: "Accountant", nameBn: "হিসাবরক্ষক", system: true, discountLimitPct: 0, permissions: [
-      "reports.view", "reports.profit.view", "export.data", ...all("expenses"), ...all("suppliers"), "khata.view", "customers.view", "sales.view", "sales.view_all", "cash.view", "cash.view_expected", "products.view", "stock.view", "purchases.view", "staff.view", "hr.view", "hr.payroll.manage",
+      "reports.view", "reports.profit.view", "export.data", ...all("accounts"), "installments.view", "quotations.view", ...all("expenses"), ...all("suppliers"), "khata.view", "customers.view", "sales.view", "sales.view_all", "cash.view", "cash.view_expected", "products.view", "stock.view", "purchases.view", "staff.view", "hr.view", "hr.payroll.manage",
     ] },
     { id: "role_delivery", name: "Delivery", nameBn: "ডেলিভারি", system: true, discountLimitPct: 0, permissions: [...all("orders"), "orders.ship", "customers.view", "products.view"] },
   ];

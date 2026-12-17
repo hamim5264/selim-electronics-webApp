@@ -7,17 +7,27 @@ import { countedProducts } from "./core";
 import { smsUsedThisMonth } from "./ledger";
 import { migrateShop } from "./migrate";
 import { ordersThisMonth } from "./orders";
-import { buildShopSeed } from "./seed";
-import type { ShopDb } from "./types";
+import { buildShopSeed, emptyShop } from "./seed";
+import type { ShopDb, ShopSettings } from "./types";
 
 const PREFIX = "devengine_shop_v1_";
+/** Connected shops keep only this device's own things (held sales, printers): apart from the demo's data. */
+const DEVICE_PREFIX = "devengine_device_v1_";
+const keyOf = (id: string) => (connected.has(id) ? DEVICE_PREFIX : PREFIX) + id;
 
-type Entry = { db: ShopDb; listeners: Set<() => void> };
+/**
+ * `server`: the slices that come from the API in connected mode (see ./connected.ts). Settings are shared out: the
+ * sections the server has (`serverSettings`) win, the ones about this device (printers, labels) stay here (`ownSettings`).
+ */
+type Entry = { db: ShopDb; listeners: Set<() => void>; server?: Partial<ShopDb>; serverSettings?: Partial<ShopSettings>; ownSettings?: ShopSettings };
 const entries = new Map<string, Entry>();
+
+/** Connected shops: what each server slice looks like before it has loaded. */
+const connected = new Map<string, Partial<ShopDb>>();
 
 function load(t: Tenant): ShopDb {
   try {
-    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(PREFIX + t.id);
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(keyOf(t.id));
     if (raw) {
       const parsed = migrateShop(JSON.parse(raw), { name: t.ownerName, phone: t.ownerPhone });
       if (parsed && parsed.tenantId === t.id) return { ...parsed, branchIds: t.branches.map(b => b.id) };
@@ -28,8 +38,14 @@ function load(t: Tenant): ShopDb {
   return freshShop(t);
 }
 
+/** What goes to localStorage: never the server's data. */
+const local = (e: Entry): ShopDb => (e.server ? { ...e.db, ...connected.get(e.db.tenantId), settings: e.ownSettings ?? e.db.settings } : e.db);
+const mergeSettings = (own: ShopSettings, server: Partial<ShopSettings> | undefined): ShopSettings =>
+  server ? { ...own, ...server, versions: { ...own.versions, ...server.versions } } : own;
+
 /** A new shop starts in the language Super Admin set under Settings → General. */
 function freshShop(t: Tenant): ShopDb {
+  if (connected.has(t.id)) return emptyShop(t);
   const db = buildShopSeed(t, mockNow());
   const lang = mockStore.get().platform.settings.general.defaultLang ?? "en";
   return { ...db, settings: { ...db.settings, language: { ...db.settings.language, uiLang: lang, uiDigits: lang } } };
@@ -37,7 +53,7 @@ function freshShop(t: Tenant): ShopDb {
 
 function persist(id: string, db: ShopDb) {
   try {
-    localStorage.setItem(PREFIX + id, JSON.stringify(db));
+    localStorage.setItem(keyOf(id), JSON.stringify(db));
   } catch {
     /* quota or private mode: keep in memory */
   }
@@ -59,26 +75,55 @@ function syncUsage(t: Tenant, db: ShopDb) {
 function entry(t: Tenant): Entry {
   let e = entries.get(t.id);
   if (!e) {
-    e = { db: load(t), listeners: new Set() };
+    const server = connected.get(t.id);
+    e = { db: { ...load(t), ...server }, listeners: new Set(), server };
     entries.set(t.id, e);
-    persist(t.id, e.db);
-    queueMicrotask(() => syncUsage(t, e!.db));
+    persist(t.id, local(e));
+    if (!server) queueMicrotask(() => syncUsage(t, e!.db));
   }
   return e;
 }
 
 export const shopStore = {
   get: (t: Tenant) => entry(t).db,
+  /** Connected mode: from now on these slices come from the server only. Call before the first read. */
+  connect(t: Tenant, empty: Partial<ShopDb>) {
+    if (connected.has(t.id)) return;
+    connected.set(t.id, empty);
+    try { localStorage.removeItem(PREFIX + t.id); } catch { /* storage off */ } // browser-only data from before this shop was connected
+    entries.delete(t.id);
+  },
+  /** Puts fresh server data in place. */
+  setServer(t: Tenant, slices: Partial<ShopDb>) {
+    const e = entry(t);
+    e.server = { ...e.server, ...slices };
+    e.db = { ...e.db, ...slices };
+    e.listeners.forEach(l => l());
+  },
+  /** The settings sections the server has, over this device's own ones. */
+  setServerSettings(t: Tenant, sections: Partial<ShopSettings>) {
+    const e = entry(t);
+    e.ownSettings ??= e.db.settings;
+    e.serverSettings = sections;
+    e.db = { ...e.db, settings: mergeSettings(e.ownSettings, sections) };
+    e.listeners.forEach(l => l());
+  },
   update(t: Tenant, fn: (db: ShopDb) => ShopDb) {
     const e = entry(t);
-    const next = fn(e.db);
-    if (next === e.db) return;
+    const out = fn(e.db);
+    if (out === e.db) return;
+    let next = e.server ? { ...out, ...e.server } : out; // a browser-only action can't change server data
+    if (e.ownSettings && out.settings !== e.db.settings) {
+      const mine = Object.fromEntries(Object.entries(out.settings).filter(([k]) => k === "versions" || !(k in (e.serverSettings ?? {})))) as Partial<ShopSettings>;
+      e.ownSettings = { ...e.ownSettings, ...mine };
+      next = { ...next, settings: mergeSettings(e.ownSettings, e.serverSettings) };
+    }
     const before = countedProducts(e.db);
     const prevMsgs = e.db.messages, prevOrders = e.db.orders, prevMembers = e.db.members;
     e.db = next;
-    persist(t.id, next);
+    persist(t.id, local(e));
     e.listeners.forEach(l => l());
-    if (countedProducts(next) !== before || next.messages !== prevMsgs || next.orders !== prevOrders || next.members !== prevMembers) syncUsage(t, next);
+    if (!e.server && (countedProducts(next) !== before || next.messages !== prevMsgs || next.orders !== prevOrders || next.members !== prevMembers)) syncUsage(t, next);
   },
   subscribe(t: Tenant, l: () => void) {
     const e = entry(t);
@@ -87,23 +132,27 @@ export const shopStore = {
   },
   reset(t: Tenant) {
     const e = entry(t);
-    e.db = freshShop(t);
-    persist(t.id, e.db);
+    const fresh = freshShop(t);
+    if (e.ownSettings) e.ownSettings = fresh.settings;
+    e.db = { ...fresh, ...e.server, settings: mergeSettings(fresh.settings, e.serverSettings) };
+    persist(t.id, local(e));
     e.listeners.forEach(l => l());
-    syncUsage(t, e.db);
+    if (!e.server) syncUsage(t, e.db);
   },
 };
 
 if (typeof window !== "undefined") {
   window.addEventListener("storage", ev => {
-    if (!ev.key?.startsWith(PREFIX)) return;
-    const id = ev.key.slice(PREFIX.length);
+    const prefix = [PREFIX, DEVICE_PREFIX].find(p => ev.key?.startsWith(p));
+    if (!prefix) return;
+    const id = ev.key!.slice(prefix.length);
     const e = entries.get(id);
-    if (!e || !ev.newValue) return;
+    if (!e || !ev.newValue || ev.key !== keyOf(id)) return;
     try {
       const parsed = migrateShop(JSON.parse(ev.newValue));
       if (!parsed) return;
-      e.db = parsed;
+      if (e.ownSettings) e.ownSettings = parsed.settings;
+      e.db = { ...parsed, ...e.server, settings: mergeSettings(parsed.settings, e.serverSettings) };
       e.listeners.forEach(l => l());
     } catch { /* ignore */ }
   });

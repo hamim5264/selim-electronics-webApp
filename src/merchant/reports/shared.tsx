@@ -1,13 +1,15 @@
 // Shared pieces for the report screens: the date range bar, cell formatting by column kind, the chart view and export.
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { mockNow } from "../../data/mock/store";
-import { dayStart, dhakaDay, presetRange, DAY, type Chart, type Preset, type RCell, type RCol, type ReportDef, type ReportOut, type ReportParams } from "../../data/shop/reports";
-import { useShop } from "../../data/shop/store";
+import { dhakaDay, presetRange, type Chart, type Preset, type RCell, type RCol, type ReportDef, type ReportOut } from "../../data/shop/reports";
+import type { Asked, Days } from "../../data/shop/useReports";
 import { useLocale } from "../../i18n";
 import { exportTables, type ExportFormat, type ReportTable } from "../../workspace/export";
 import { BarList, LineChart } from "../../workspace/kit";
+import { useRoleAllows, useSeesCost } from "../access";
 import { useMerchantNav } from "../kit";
 import { useNames } from "../money/shared";
+import Icon from "../../ui/Icon";
 
 export type Range = { preset: Preset; from: string; to: string };
 
@@ -23,18 +25,13 @@ export function useRange(initial: Exclude<Preset, "custom"> = "month") {
   return { range, setRange, pick };
 }
 
-/** Builds a report with the shop's names and the merchant's branch. */
-export function useReport(def: ReportDef | undefined, range: Range) {
-  const db = useShop(d => d);
+/** What every report on the screen is asked with: the days, the branch picked in the top bar, names, and what this person may see. */
+export function useAsked(range: Days): Asked {
   const { branchId } = useMerchantNav();
   const names = useNames();
-  return useMemo(() => {
-    if (!def) return null;
-    const p: ReportParams = { from: dayStart(range.from), to: new Date(dayStart(range.to).getTime() + DAY), branchId, now: mockNow(), names };
-    try { return { out: def.build(db, p), p }; } catch { return null; }
-    // names is rebuilt each render but only depends on the tenant
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [def, db, branchId, range.from, range.to]);
+  const allows = useRoleAllows();
+  const cost = useSeesCost();
+  return { from: range.from, to: range.to, branchId, names, sees: n => (n === "cost" ? cost : allows(n === "profit" ? "reports.profit.view" : "cash.view_expected")) };
 }
 
 export function RangeBar({ range, setRange, pick, disabled }: { range: Range; setRange: (r: Range) => void; pick: (p: Preset) => void; disabled?: boolean }) {
@@ -83,38 +80,45 @@ export function useCell() {
 
 const right = (k?: RCol["kind"]) => k === "money" || k === "num" || k === "pct";
 
-export function ReportTableView({ out }: { out: ReportOut }) {
-  const { bn, tr } = useLocale();
+/** `onRow`: opens what a row stands for; the row's id comes from the report. */
+export function ReportTableView({ out, onRow }: { out: ReportOut; onRow?: { label: string; open: (id: string) => void } }) {
+  const { bn, tr, num } = useLocale();
   const cell = useCell();
   const [limit, setLimit] = useState(100);
   const rows = out.rows.slice(0, limit);
   if (!out.rows.length) return <div className="rounded-2xl border border-dashed border-neutral-200 px-4 py-10 text-center text-[13px] text-neutral-500">{tr("Nothing in this period", "এই সময়ে কিছু নেই")}</div>;
+  const groups: { label: string; span: number }[] = [];
+  for (const c of out.cols) { const label = c.group?.[bn ? 1 : 0] ?? "", last = groups.at(-1); if (last && label && last.label === label) last.span++; else groups.push({ label, span: 1 }); }
+  const grouped = groups.some(g => g.label), open = onRow && out.ids ? onRow : undefined;
   return (
     <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[520px] text-[13px]">
+      <div className="relative overflow-x-auto">
+        <table className="w-full text-[13px]" style={{ minWidth: Math.max(520, out.cols.length * 112) }}>
           <thead className="bg-neutral-50 text-[11.5px] uppercase tracking-wide text-neutral-500">
-            <tr>{out.cols.map((c, i) => <th key={i} className={`whitespace-nowrap px-3 py-2.5 font-semibold ${right(c.kind) ? "text-right" : "text-left"}`}>{bn ? c.bn : c.en}</th>)}</tr>
+            {grouped && <tr>{groups.map((g, i) => <th key={i} colSpan={g.span} className={`whitespace-nowrap px-3 pt-2.5 text-left font-semibold text-neutral-700 ${g.label ? "border-l border-neutral-200" : ""}`}>{g.label}</th>)}{open && <th />}</tr>}
+            <tr>{out.cols.map((c, i) => <th key={i} className={`whitespace-nowrap px-3 py-2.5 font-semibold ${right(c.kind) ? "text-right" : "text-left"}`}>{bn ? c.bn : c.en}</th>)}{open && <th className="px-3"><span className="sr-only">{open.label}</span></th>}</tr>
           </thead>
           <tbody className="divide-y divide-neutral-100">
             {rows.map((r, i) => (
               <tr key={i} className="hover:bg-neutral-50">
-                {r.map((v, j) => <td key={j} className={`px-3 py-2 ${right(out.cols[j]?.kind) ? "text-right tabular-nums" : ""} ${j === 0 ? "font-medium text-black" : "text-neutral-700"}`}>{cell(v, out.cols[j]?.kind)}</td>)}
+                {r.map((v, j) => <td key={j} className={`px-3 py-2 ${right(out.cols[j]?.kind) ? "text-right tabular-nums" : ""} ${out.cols[j]?.kind === "date" || out.cols[j]?.kind === "datetime" ? "whitespace-nowrap" : ""} ${j === 0 ? "font-medium text-black" : "text-neutral-700"}`}>{v === null && out.form ? "" : cell(v, out.cols[j]?.kind)}</td>)}
+                {open && <td className="px-3 py-1.5 text-right"><button type="button" onClick={() => open.open(out.ids![i])} className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-neutral-200 px-2.5 text-[12px] font-semibold hover:border-black"><Icon name="printer" size={13} />{open.label}</button></td>}
               </tr>
             ))}
           </tbody>
           {out.totals && (
             <tfoot className="border-t-2 border-neutral-200 bg-neutral-50 font-bold">
-              <tr>{out.totals.map((v, j) => <td key={j} className={`px-3 py-2.5 ${right(out.cols[j]?.kind) ? "text-right tabular-nums" : ""}`}>{v == null ? "" : cell(v, out.cols[j]?.kind)}</td>)}</tr>
+              <tr>{out.totals.map((v, j) => <td key={j} className={`px-3 py-2.5 ${right(out.cols[j]?.kind) ? "text-right tabular-nums" : ""}`}>{v == null ? "" : cell(v, out.cols[j]?.kind)}</td>)}{open && <td />}</tr>
             </tfoot>
           )}
         </table>
       </div>
       {out.rows.length > limit && (
         <button type="button" onClick={() => setLimit(l => l + 200)} className="w-full border-t border-neutral-100 py-2.5 text-[12.5px] font-semibold text-neutral-600 hover:bg-neutral-50">
-          {tr(`Show more (${out.rows.length - limit} left)`, `আরও দেখুন (${out.rows.length - limit}টি বাকি)`)}
+          {tr("Show more ({n} left)", "আরও দেখুন ({n}টি বাকি)", { n: num(out.rows.length - limit) })}
         </button>
       )}
+      {!!out.more && out.rows.length <= limit && <p className="border-t border-neutral-100 px-3 py-2.5 text-center text-[12.5px] text-neutral-600">{tr("{n} more lines are not shown. Export the report to get all of them.", "আরও {n}টি লাইন দেখানো হয়নি। সব পেতে এক্সপোর্ট করুন।", { n: num(out.more) })}</p>}
     </div>
   );
 }

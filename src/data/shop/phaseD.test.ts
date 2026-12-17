@@ -1,6 +1,7 @@
 // Phase D acceptance rules (docs/phase-D §8) on the pure transactions and the demo seeds.
 import { describe, expect, it } from "vitest";
 import { buildSeed } from "../mock/seed";
+import { vatSummary } from "@devengine/core/reports/vat";
 import type { Tenant } from "../types";
 import { completeSaleTx, returnSaleTx, saveSupplierTx, supplierReturnTx, voidSaleTx, type SaleInput } from "./core";
 import {
@@ -16,7 +17,7 @@ import { REPORTS, presetRange, type ReportParams } from "./reports";
 import { buildShopSeed } from "./seed";
 import { sellable, verifyStock } from "./stock";
 import type { Promotion, ShopDb } from "./types";
-import { debitNoteTx, grnVat, rollingTurnover, turnoverAlert, vatSummary } from "./vat";
+import { debitNoteTx, grnVat, rollingTurnover, turnoverAlert, VAT_FACTS, vatInvoiceTx } from "./vat";
 
 const NOW = new Date("2026-12-10T10:00:00Z");
 const tenants = buildSeed().tenants;
@@ -300,15 +301,20 @@ describe("VAT and turnover", () => {
     const params: ReportParams = { ...range, branchId: "all", now: NOW, names: { branch: x => x, staff: x => x, register: x => x } };
     const dn = debitNoteTx(s.db, { saleId: s.sale.id, amount: 21000, reason: "Price revised" }, ctx);
     expect(dn.note.vat).toBe(1000); // 210 × 50/1050
-    const sum = vatSummary(dn.db, params);
+    const sum = vatSummary(VAT_FACTS["vat-9.1"](dn.db, params), params.to);
     expect(sum.output).toBe(5000);
-    expect(sum.debitVat).toBe(1000);
-    expect(sum.net).toBe(6000 - sum.eligible);
+    expect(sum.debit).toBe(1000);
+    expect(sum.net).toBe(6000 - sum.creditable);
     expect(sum.due).toBe("2027-01-15");
     const grn = { id: "g", number: "GRN-1", supplierId: base.suppliers[0].id, branchId: base.branchIds[0], lines: [{ productId: p.id, qty: 2, cost: 52500, landedCost: 52500 }], charges: [], total: 105000, at: NOW.toISOString(), by: "t" };
-    const v = grnVat({ ...dn.db, suppliers: dn.db.suppliers.map(x => ({ ...x, bin: "000111222-0101" })) }, grn);
-    expect(v).toMatchObject({ value: 100000, vat: 5000, eligible: 5000 });
-    expect(grnVat({ ...dn.db, suppliers: dn.db.suppliers.map(x => ({ ...x, bin: undefined })) }, grn).eligible).toBe(0);
+    const bin = (b: string | undefined, rate: number) => ({ ...dn.db, grns: [grn], suppliers: dn.db.suppliers.map(x => ({ ...x, bin: b })), products: dn.db.products.map(x => (x.id === p.id ? { ...x, vatRate: rate } : x)) });
+    const paper = (d: ShopDb) => vatInvoiceTx(d, "g", { no: "S-1", date: "2026-12-01", vat: 13696, paidByBank: true }, ctx);
+    const credit = (d: ShopDb) => grnVat(d, d.grns[0]);
+    expect(credit(paper(bin("000111222-0101", 15)))).toEqual({ value: 91304, vat: 13696, credit: 13696, reason: null });
+    expect(credit(paper(bin("000111222-0101", 5)))).toMatchObject({ credit: 0, reason: "reduced_rate" }); // goods sold below 15% give no credit
+    expect(credit(paper(bin(undefined, 15)))).toMatchObject({ credit: 0, reason: "no_bin" });
+    expect(credit(bin("000111222-0101", 15))).toMatchObject({ vat: 0, credit: 0, reason: "no_invoice" });
+    expect(() => voidSaleTx(dn.db, s.sale.id, "wrong price", "Owner", ctx)).toThrow(/debit note/i); // the note would be left without its sale
   });
   it("the turnover monitor warns at 90% of ৳50 lakh in the demo data", () => {
     const rang = shop("rang-fashion");

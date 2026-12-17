@@ -9,6 +9,9 @@ import Sheet from "../../ui/Sheet";
 import Avatar from "../../ui/Avatar";
 import { SHOP_LOGOS } from "../../data/mock/catalog";
 import { BOTTOM_TABS, MERCHANT_NAV, type NavItem } from "./nav";
+import { say } from "../../brand";
+import { useShopSwitch } from "../shops/switcher";
+import { shopConnected } from "../../data/shop/connected";
 
 type NavProps = { active: string; onNavigate: (id: string) => void; isLocked: (item: NavItem) => boolean; isHidden?: (item: NavItem) => boolean };
 /** The nav a member's role allows; groups left empty disappear. */
@@ -19,24 +22,26 @@ const GROUPS_KEY = "devengine_nav_groups_closed";
 
 export function ShopLogo({ size = 36 }: { size?: number }) {
   const { tenant } = useEntitlement();
-  return <Avatar src={SHOP_LOGOS[tenant.slug]} name={tenant.name} size={size} square light={!SHOP_LOGOS[tenant.slug]} className="ring-1 ring-white/20" />;
+  const src = shopConnected ? tenant.favicon ?? tenant.logo : SHOP_LOGOS[tenant.slug];
+  return <Avatar src={src} name={tenant.name} size={size} square light={!src} className={`ring-1 ring-white/20 ${shopConnected && src ? "!object-contain bg-white" : ""}`} />;
 }
 
 function ShopIdentity() {
   const { tenant, plan } = useEntitlement();
   const { settings } = useLocale();
-  const bn = settings.lang === "bn";
+  const bn = settings.lang === "bn", change = useShopSwitch();
+  const Box = change ? "button" : "div";
   return (
-    <div className="flex min-w-0 items-center gap-3">
+    <Box {...(change ? { onClick: change.ask, "aria-haspopup": "dialog" as const } : {})} className={`flex min-w-0 items-center gap-3 text-left ${change ? "rounded-xl hover:opacity-90" : ""}`}>
       <ShopLogo />
       <span className="min-w-0 leading-tight">
-        <span className="block truncate text-[14.5px] font-semibold text-white">{bn ? tenant.nameBn || tenant.name : tenant.name}</span>
+        <span className="flex items-center gap-1.5 text-[14.5px] font-semibold text-white"><span className="truncate">{bn ? tenant.nameBn || tenant.name : tenant.name}</span>{change && <Icon name="chevronDown" size={14} className="shrink-0 text-neutral-400" />}</span>
         <span className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2 py-[2px] text-[11px] font-semibold text-neutral-200">
           <span className="h-1.5 w-1.5 rounded-full bg-brand" />
-          {plan ? (bn ? plan.nameBn : plan.nameEn) : "DevEngine POS"}
+          {plan ? (bn ? plan.nameBn : plan.nameEn) : say("DevEngine POS")}
         </span>
       </span>
-    </div>
+    </Box>
   );
 }
 

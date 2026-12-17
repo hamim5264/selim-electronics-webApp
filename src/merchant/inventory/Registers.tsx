@@ -1,7 +1,7 @@
 // Serial / IMEI register (electronics pack) and batch & expiry register (pharmacy pack).
 import { useMemo, useState } from "react";
 import { mockNow } from "../../data/mock/store";
-import { batchQty, batchState, DAY } from "../../data/shop/stock";
+import { batchLeft, batchState, DAY } from "../../data/shop/stock";
 import { useShop } from "../../data/shop/store";
 import type { Batch, Serial } from "../../data/shop/types";
 import { useEntitlement } from "../../entitlements";
@@ -17,11 +17,13 @@ import { InventoryTabs, SERIAL_STATUS } from "./shared";
 // ── serials ─────────────────────────────────────────────────────────────────────
 export function Serials() {
   const { tr, bn, num, date } = useLocale();
-  const { go, branchId, branches } = useMerchantNav();
+  const { go, branchId, branchOf } = useMerchantNav();
   const { can } = useEntitlement();
   const db = useShop(d => d);
   const [q, setQ] = useState("");
-  const [status, setStatus] = useState("in_stock");
+  const [picked, setStatus] = useState<string | null>(null);
+  // somebody who types a number wants that piece, sold or not
+  const status = picked ?? (q.trim() ? "all" : "in_stock");
   if (!can("pack.electronics")) return <Page title={tr("Serials / IMEI", "সিরিয়াল / IMEI")} tabs={<InventoryTabs value="serials" />}><UpgradeCard feature="pack.electronics" onUpgrade={() => go("billing")} /></Page>;
 
   const s = toAsciiDigits(q).trim().toLowerCase();
@@ -35,7 +37,7 @@ export function Serials() {
     { key: "s", header: tr("Serial / IMEI", "সিরিয়াল / IMEI"), render: x => <span className="font-mono text-[13px] font-semibold text-black">{x.serial}</span> },
     { key: "p", header: tr("Product", "পণ্য"), render: x => name(x.productId) },
     { key: "st", header: tr("Status", "অবস্থা"), render: badge },
-    ...(branchId === "all" ? [{ key: "b", header: tr("Branch", "শাখা"), hideMd: true, render: (x: Serial) => branchLabel(branches.find(b => b.id === x.branchId), bn) }] : []),
+    ...(branchId === "all" ? [{ key: "b", header: tr("Branch", "শাখা"), hideMd: true, render: (x: Serial) => branchLabel(branchOf(x.branchId), bn) }] : []),
     { key: "g", header: tr("Received on", "ক্রয় রসিদ"), hideMd: true, render: x => link(grnNo(x.grnId), `purchases/grns/${x.grnId}`) },
     { key: "sa", header: tr("Sold on", "বিক্রি"), render: x => link(saleNo(x.saleId), `sales/${x.saleId}`) },
     { key: "w", header: tr("Warranty until", "ওয়ারেন্টি"), hideMd: true, render: x => <span className="text-neutral-600">{x.warrantyUntil ? date(x.warrantyUntil) : "—"}</span> },
@@ -65,13 +67,13 @@ type BRow = { b: Batch; qty: number; state: "expired" | "near" | "ok"; days: num
 
 export function Batches() {
   const { tr, bn, num, date } = useLocale();
-  const { go, branchId, branches } = useMerchantNav();
+  const { go, branchId, branchOf } = useMerchantNav();
   const { can } = useEntitlement();
   const db = useShop(d => d);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<"stock" | "near" | "expired" | "all">("stock");
   const now = mockNow();
-  const all = useMemo<BRow[]>(() => db.batches.map(b => ({ b, qty: batchQty(db.movements, b.id), state: batchState(b, now), days: Math.ceil((new Date(b.expiryDate).getTime() - now.getTime()) / DAY) }))
+  const all = useMemo<BRow[]>(() => db.batches.map(b => ({ b, qty: batchLeft(db, b), state: batchState(b, now), days: Math.ceil((new Date(b.expiryDate).getTime() - now.getTime()) / DAY) }))
     .sort((a, c) => a.b.expiryDate.localeCompare(c.b.expiryDate)), [db.batches, db.movements]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!can("pack.pharmacy")) return <Page title={tr("Batches & expiry", "ব্যাচ ও মেয়াদ")} tabs={<InventoryTabs value="batches" />}><UpgradeCard feature="pack.pharmacy" onUpgrade={() => go("billing")} /></Page>;
 
@@ -87,7 +89,7 @@ export function Batches() {
   const columns: Column<BRow>[] = [
     { key: "p", header: tr("Product", "পণ্য"), render: r => <span className="font-semibold text-black">{name(r.b.productId)}</span> },
     { key: "n", header: tr("Batch", "ব্যাচ"), render: r => <span className="font-mono text-[12.5px]">{r.b.batchNo}</span> },
-    ...(branchId === "all" ? [{ key: "br", header: tr("Branch", "শাখা"), hideMd: true, render: (r: BRow) => branchLabel(branches.find(b => b.id === r.b.branchId), bn) }] : []),
+    ...(branchId === "all" ? [{ key: "br", header: tr("Branch", "শাখা"), hideMd: true, render: (r: BRow) => branchLabel(branchOf(r.b.branchId), bn) }] : []),
     { key: "m", header: tr("Made", "উৎপাদন"), hideMd: true, render: r => <span className="text-neutral-600">{r.b.mfgDate ? date(r.b.mfgDate) : "—"}</span> },
     { key: "e", header: tr("Expiry", "মেয়াদ"), render: r => <span className="whitespace-nowrap">{date(r.b.expiryDate)}</span> },
     { key: "q", header: tr("Qty left", "বাকি"), align: "right", render: r => <span className="font-semibold tabular-nums">{num(r.qty)}</span> },

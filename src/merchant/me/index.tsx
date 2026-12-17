@@ -1,7 +1,9 @@
 // "My work": every member's own attendance, leave and payslips (staff self-service).
 import { useState } from "react";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { advanceLeft, clockTx, daysOfMonth, dayState, leaveBalance, monthSummary, profileOf } from "../../data/shop/hr";
+import { shopConnected } from "../../data/shop/connected";
+import { advanceLeft, daysOfMonth, dayState, leaveBalance, monthSummary, profileOf } from "../../data/shop/hr";
+import { useSaving } from "../../data/shop/shopActions";
+import { useStaffActions } from "../../data/shop/staffActions";
 import { useShop } from "../../data/shop/store";
 import type { PayLine } from "../../data/shop/types";
 import { useEntitlement } from "../../entitlements";
@@ -13,13 +15,15 @@ import { EmptyState } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
 import { useActor } from "../access";
 import { Card, Page } from "../kit";
+import { MyTargetCard } from "../staff/Targets";
 import { LeaveRequestDialog, LeaveStatus, PayslipBody, StateBadge, stateCell, today } from "../staff/hr";
 
 export default function MyWork() {
   const { tr, bn, num, money } = useLocale();
   const { can } = useEntitlement();
   const { member } = useActor();
-  const run = useShopRun();
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const db = useShop(d => d);
   const [asking, setAsking] = useState(false);
@@ -27,20 +31,18 @@ export default function MyWork() {
   const t = today();
   const month = t.slice(0, 7);
   if (!can("hr.attendance")) {
-    return <Page title={tr("My work", "আমার কাজ")} wide={false}><EmptyState icon="clock" title={tr("Attendance isn't on this shop's plan", "এই দোকানের প্ল্যানে হাজিরা নেই")} body={tr("Ask the shop owner.", "দোকান মালিককে বলুন।")} /></Page>;
+    return <Page title={tr("My work", "আমার কাজ")} wide={false}>{shopConnected && <MyTargetCard />}<EmptyState icon="clock" title={tr("Attendance isn't on this shop's plan", "এই দোকানের প্ল্যানে হাজিরা নেই")} body={tr("Ask the shop owner.", "দোকান মালিককে বলুন।")} /></Page>;
   }
   if (member.owner) {
-    return <Page title={tr("My work", "আমার কাজ")} wide={false}><EmptyState icon="employees" title={tr("Owners aren't on the attendance sheet", "মালিক হাজিরা শিটে থাকেন না")} body={tr("Use Staff → Attendance to see your team. Switch to a staff member in Demo controls to try this page.", "দলের হাজিরা দেখতে স্টাফ → হাজিরা খুলুন। ডেমো কন্ট্রোলে স্টাফ হিসেবে দেখে এই পেজ চেষ্টা করুন।")} /></Page>;
+    return <Page title={tr("My work", "আমার কাজ")} wide={false}>{shopConnected && <MyTargetCard />}<EmptyState icon="employees" title={tr("Owners aren't on the attendance sheet", "মালিক হাজিরা শিটে থাকেন না")} body={shopConnected ? tr("Use Staff → Attendance to see your team.", "দলের হাজিরা দেখতে স্টাফ → হাজিরা খুলুন।") : tr("Use Staff → Attendance to see your team. Switch to a staff member in Demo controls to try this page.", "দলের হাজিরা দেখতে স্টাফ → হাজিরা খুলুন। ডেমো কন্ট্রোলে স্টাফ হিসেবে দেখে এই পেজ চেষ্টা করুন।")} /></Page>;
   }
   const rec = db.hr.attendance.find(a => a.memberId === member.id && a.date === t);
   const sm = monthSummary(db, member.id, month, t);
   const state = dayState(db, member.id, t, t);
-  const clock = () => {
-    try {
-      const r = run((d, ctx) => clockTx(d, member.id, ctx));
+  const clock = () => void saving(async () => {
+      const r = await actions.clockMe(member.id);
       toast(r.action === "in" ? (r.record.status === "late" ? tr("Clocked in (late)", "প্রবেশ (দেরিতে)") : tr("Clocked in", "প্রবেশ হয়েছে")) : tr("Clocked out", "প্রস্থান হয়েছে"), "success");
-    } catch (e) { toast(errorText(e), "error"); }
-  };
+  });
   const slips = db.hr.payroll.filter(r => r.status !== "draft").flatMap(r => r.lines.filter(l => l.memberId === member.id).map(l => ({ run: r, line: l })));
   const advances = db.hr.advances.filter(a => a.memberId === member.id && advanceLeft(a) > 0);
   const p = profileOf(db, member.id);
@@ -49,9 +51,10 @@ export default function MyWork() {
       <Card title={tr("Today", "আজ")} actions={<StateBadge s={state} />}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-[13.5px] text-neutral-600">{rec?.in ? tr(`In at ${new Date(new Date(rec.in).getTime() + 216e5).toISOString().slice(11, 16)}${rec.out ? `, out at ${new Date(new Date(rec.out).getTime() + 216e5).toISOString().slice(11, 16)}` : ""}`, `প্রবেশ ${new Date(new Date(rec.in).getTime() + 216e5).toISOString().slice(11, 16)}`) : tr(`Shift ${db.hr.settings.shiftStart}–${db.hr.settings.shiftEnd}`, `শিফট ${db.hr.settings.shiftStart}–${db.hr.settings.shiftEnd}`)}</p>
-          {!rec?.out && state !== "leave" && <Button size="lg" icon="clock" onClick={clock}>{rec?.in ? tr("Clock out", "প্রস্থান") : tr("Clock in", "প্রবেশ")}</Button>}
+          {!rec?.out && state !== "leave" && <Button size="lg" icon="clock" loading={busy} onClick={clock}>{rec?.in ? tr("Clock out", "প্রস্থান") : tr("Clock in", "প্রবেশ")}</Button>}
         </div>
       </Card>
+      {shopConnected && <MyTargetCard />}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatCard label={tr("Days worked", "কাজের দিন")} value={`${num(sm.worked)} / ${num(sm.workDays)}`} icon="checkCircle" />
         <StatCard label={tr("Late", "দেরি")} value={num(sm.late)} icon="clock" />

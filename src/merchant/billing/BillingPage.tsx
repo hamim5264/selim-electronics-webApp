@@ -1,6 +1,7 @@
 // Plan and billing, honest by design (docs/phase-G §3.1): clear price and renewal, every limit's usage,
 // upgrade now with a proration preview, downgrade at renewal after a usage check, auto-renew off by default
 // with explicit consent, a visible cancel button with no dark patterns.
+import { say } from "../../brand";
 import { useMemo, useState } from "react";
 import { mockNow, mockStore, useMockDb } from "../../data/mock/store";
 import type { PlanVersion, PlatformInvoice } from "../../data/types";
@@ -19,6 +20,7 @@ import { couponDiscount, couponProblem, downgradeBlockers, prorate } from "../..
 import { useActor, useCan } from "../access";
 import { Card, Page, printNode } from "../kit";
 import { NoAccess } from "../settings";
+import { brand } from "../../brand";
 
 export const CONSENT_VERSION = "auto-renew-v1";
 const DAY = 86400000;
@@ -71,7 +73,7 @@ export default function BillingPage() {
   };
   const printInvoice = (i: PlatformInvoice) => printNode(
     <div className="bg-white p-10 text-[12px] text-black" style={{ width: "210mm" }}>
-      <div className="flex justify-between"><div><b className="text-[18px]">DevEngine POS</b><div>{db.platform.settings.general.supportEmail}</div><div>BIN {db.platform.settings.tax.bin}</div></div><div className="text-right"><b className="text-[16px]">Invoice {i.number}</b><div>{date(i.periodStart)} – {date(i.periodEnd)}</div><div>Status: {i.status}</div></div></div>
+      <div className="flex justify-between"><div><b className="text-[18px]">{brand.name}</b><div>{db.platform.settings.general.supportEmail}</div><div>BIN {db.platform.settings.tax.bin}</div></div><div className="text-right"><b className="text-[16px]">Invoice {i.number}</b><div>{date(i.periodStart)} – {date(i.periodEnd)}</div><div>Status: {i.status}</div></div></div>
       <div className="mt-6"><b>Billed to</b><div>{tenant.name}</div><div>{tenant.ownerName} · {tenant.ownerPhone}</div></div>
       <table className="mt-6 w-full border-collapse"><tbody>
         {i.lines.map((l, k) => <tr key={k} className="border-b border-neutral-300"><td className="py-1.5">{l.label}</td><td className="py-1.5 text-right">{money(l.amount)}</td></tr>)}
@@ -150,7 +152,7 @@ export default function BillingPage() {
               const mine = tenant.addons.find(x => x.addonId === a.id);
               return (
                 <li key={a.id} className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5">
-                  <div className="min-w-0 flex-1"><b className="text-[14px]">{bn ? a.nameBn : a.nameEn}</b><div className="text-[12.5px] text-neutral-500">{money(a.price)} / {a.billing === "once" ? tr("once", "একবার") : a.billing === "year" ? tr("year", "বছর") : tr("month", "মাস")}{a.description ? ` · ${a.description}` : ""}</div></div>
+                  <div className="min-w-0 flex-1"><b className="text-[14px]">{say(bn ? a.nameBn : a.nameEn)}</b><div className="text-[12.5px] text-neutral-500">{money(a.price)} / {a.billing === "once" ? tr("once", "একবার") : a.billing === "year" ? tr("year", "বছর") : tr("month", "মাস")}{a.description ? ` · ${a.description}` : ""}</div></div>
                   {mine ? <>
                     {a.maxQty > 1 && <span className="text-[13px]">× {num(mine.qty)}</span>}
                     {manage && a.maxQty > 1 && mine.qty < a.maxQty && <Button size="sm" variant="secondary" onClick={() => setTenantAddon(tenant.id, a.id, mine.qty + 1)}>+1</Button>}

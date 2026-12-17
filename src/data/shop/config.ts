@@ -3,19 +3,20 @@
 import { audit, fail, sum, uid, type Ctx } from "./base";
 import { overdueCustomers } from "./ledger";
 import { lowStock } from "./stock";
-import type { Notice, NoticeKind, NoticePrefs, ShopDb, ShopSettings, SmsTemplate, Tender, VatStatus } from "./types";
+import type { Notice, NoticeKind, ShopDb, ShopSettings, Tender, VatStatus } from "./types";
+import {
+  DEFAULT_NOTICE_PREFS, bigDiscount, discountNotice, khataDueNotice, leaveNotice, lowStockNotice, noticeOn, orderNotice, usageNotice, varianceNotice, voidNotice, type NoticeText, type UsageAlert,
+} from "@devengine/core/notices";
+
+import { DEFAULT_SMS_TEMPLATES } from "@devengine/core/khata";
+import { VAT_RATES } from "@devengine/core/vat";
+
+// Which events tell whom, and what a notice says, live in @devengine/core (shared with the backend).
+export { NOTICE_KINDS, noticeAudience, type UsageAlert } from "@devengine/core/notices";
 
 export type GSettings = Pick<ShopSettings,
   "roundingStep" | "business" | "tax" | "pay" | "receiptX" | "receiptVersions" | "printers" | "labels" | "barcode" | "notify" | "sms" | "language" | "data" | "developer" | "versions">;
 
-export const NOTICE_KINDS: NoticeKind[] = ["online_order", "low_stock", "large_discount", "void", "khata_due", "session_variance", "plan_usage", "leave_request"];
-
-export const DEFAULT_SMS_TEMPLATES: SmsTemplate[] = [
-  { id: "tpl_receipt", name: "Receipt", en: "Thanks for shopping at {shop}! Invoice {invoice}: {amount}. View: {link}", bn: "{shop}-এ কেনাকাটার জন্য ধন্যবাদ! চালান {invoice}: {amount}। দেখুন: {link}" },
-  { id: "tpl_due", name: "Due reminder", en: "Dear {customer}, {amount} is due at {shop}. Pay here: {pay_link}", bn: "প্রিয় {customer}, {shop}-এ আপনার {amount} বাকি। পরিশোধ করুন: {pay_link}" },
-  { id: "tpl_order", name: "Order confirmed", en: "{shop}: order {order} confirmed. Total {amount}. Track: {link}", bn: "{shop}: অর্ডার {order} নিশ্চিত। মোট {amount}। ট্র্যাক: {link}" },
-  { id: "tpl_offer", name: "Offer", en: "{shop}: {offer} Valid till {date}. Reply STOP to opt out.", bn: "{shop}: {offer} {date} পর্যন্ত। বন্ধ করতে STOP লিখুন।" },
-];
 
 export function phaseGSettings(s: Pick<ShopSettings, "nameEn" | "receipt" | "vat" | "payments" | "rounding">, owner: { name: string; phone: string }, now: string, branchRegisters: string[] = []): GSettings {
   const order: Tender[] = ["cash", "bkash", "nagad", "card", "rocket", "upay", "bangla_qr"];
@@ -38,19 +39,7 @@ export function phaseGSettings(s: Pick<ShopSettings, "nameEn" | "receipt" | "vat
     printers: [{ id: "prn_1", name: "Counter printer", registerId: branchRegisters[0] ?? null, connection: "dialog", paper: s.receipt.width, bangla: "raster", autoCut: true, drawerKick: true, copies: 1 }],
     labels: { size: "38x25", barcode: "code128", language: "browser", fields: { name: true, price: true, sku: false, barcode: true, shop: true, mrp: false } },
     barcode: { internalPrefix: "29", nextNumber: 1 },
-    notify: {
-      largeDiscountPct: 15,
-      rules: {
-        online_order: { to: ["owner", "manager"], channels: ["in_app", "push"] },
-        low_stock: { to: ["owner", "manager"], channels: ["in_app"] },
-        large_discount: { to: ["owner"], channels: ["in_app"] },
-        void: { to: ["owner", "manager"], channels: ["in_app"] },
-        khata_due: { to: ["owner"], channels: ["in_app"] },
-        session_variance: { to: ["owner"], channels: ["in_app", "sms"] },
-        leave_request: { to: ["owner", "manager"], channels: ["in_app"] },
-        plan_usage: { to: ["owner"], channels: ["in_app", "email"] },
-      },
-    },
+    notify: structuredClone(DEFAULT_NOTICE_PREFS),
     sms: { sender: "shared", maskingId: "", maskingStatus: "none", templates: DEFAULT_SMS_TEMPLATES.map(t => ({ ...t })) },
     language: { uiLang: "en", uiDigits: "en", receiptDigits: "en", dateFormat: "d_mon_y", bnCalendar: false, rounding: s.rounding ? "1" : "none" },
     data: { backupEmail: "", backupEvery: "off", closureRequestedAt: null },
@@ -77,7 +66,7 @@ export function saveSettingsTx(db: ShopDb, section: string, patch: Partial<ShopS
 }
 
 export const BIN_RE = /^\d{13}$/;
-export const VAT_RATES = [15, 10, 7.5, 5, 2.4, 2, 1.5, 0];
+export { VAT_RATES };
 
 /** Tax section: a VAT status change asks for the date it took effect; reports split there. */
 export function saveTaxTx(db: ShopDb, input: { vat: ShopSettings["vat"]; tax: Omit<ShopSettings["tax"], "history">; buyerInfoThreshold: number; effectiveFrom?: string }, base: number | undefined, ctx: Ctx): ShopDb {
@@ -155,9 +144,7 @@ export function requestMaskingTx(db: ShopDb, senderId: string, ctx: Ctx): ShopDb
 }
 
 // ── notifications ────────────────────────────────────────────────────────────────
-type Draft = Omit<Notice, "id" | "readAt">;
 const DAY = 86400000;
-export type UsageAlert = { key: string; label: string; labelBn: string; used: number; max: number };
 
 /**
  * Turn what happened since the last scan into notices (one per event, de-duplicated by key).
@@ -166,56 +153,36 @@ export type UsageAlert = { key: string; label: string; labelBn: string; used: nu
 export function scanNoticesTx(db: ShopDb, ctx: Ctx, usage: UsageAlert[] = []): { db: ShopDb; added: number } {
   const since = ctx.now.getTime() - 14 * DAY;
   const seen = new Set(db.notices.map(n => n.key));
-  const out: Draft[] = [];
-  const at = (iso: string) => new Date(iso).getTime() >= since;
-  const push = (n: Draft) => { if (!seen.has(n.key)) { seen.add(n.key); out.push(n); } };
-  const tk = (p: number) => `৳${Math.round(p / 100).toLocaleString("en-IN")}`;
-  const rules = db.settings.notify.rules;
-  const on = (k: NoticeKind) => !!rules[k] && rules[k].channels.includes("in_app") && rules[k].to.length > 0;
+  const out: (NoticeText & { at: string })[] = [];
+  const recent = (iso: string) => new Date(iso).getTime() >= since;
+  const now = ctx.now.toISOString();
+  const push = (at: string, n: NoticeText) => { if (!seen.has(n.key)) { seen.add(n.key); out.push({ ...n, at }); } };
+  const prefs = db.settings.notify;
+  const on = (k: NoticeKind) => noticeOn(prefs, k);
 
-  if (on("online_order")) for (const o of db.orders.filter(o => o.status === "new" && at(o.createdAt))) {
-    push({ kind: "online_order", key: `order:${o.id}`, at: o.createdAt, link: `orders/${o.id}`, title: `New online order ${o.orderNo}`, titleBn: `নতুন অনলাইন অর্ডার ${o.orderNo}`, body: `${o.shipTo.name} · ${tk(o.total)}`, bodyBn: `${o.shipTo.name} · ${tk(o.total)}` });
+  if (on("online_order")) for (const o of db.orders) if (o.status === "new" && recent(o.createdAt)) push(o.createdAt, orderNotice({ id: o.id, orderNo: o.orderNo, name: o.shipTo.name, total: o.total }));
+  if (on("void")) for (const s of db.sales) if (s.status === "void" && s.voidedAt && recent(s.voidedAt)) push(s.voidedAt, voidNotice({ id: s.id, invoiceNo: s.invoiceNo, total: s.total, reason: s.voidReason }));
+  if (on("large_discount")) for (const s of db.sales) {
+    const pct = s.status !== "void" && recent(s.createdAt) ? bigDiscount(prefs, { subtotal: s.subtotal, discount: s.discountTotal }) : 0;
+    if (pct) push(s.createdAt, discountNotice({ id: s.id, invoiceNo: s.invoiceNo, discount: s.discountTotal, pct, approvedBy: s.approvedBy }));
   }
-  if (on("void")) for (const s of db.sales.filter(s => s.status === "void" && s.voidedAt && at(s.voidedAt))) {
-    push({ kind: "void", key: `void:${s.id}`, at: s.voidedAt!, link: `sales/${s.id}`, title: `Invoice ${s.invoiceNo} voided`, titleBn: `চালান ${s.invoiceNo} বাতিল`, body: `${tk(s.total)} · ${s.voidReason ?? ""}`, bodyBn: `${tk(s.total)} · ${s.voidReason ?? ""}` });
-  }
-  if (on("large_discount")) for (const s of db.sales.filter(s => s.status !== "void" && at(s.createdAt) && s.subtotal > 0 && (s.discountTotal / s.subtotal) * 100 >= db.settings.notify.largeDiscountPct)) {
-    const pct = Math.round((s.discountTotal / s.subtotal) * 100);
-    push({ kind: "large_discount", key: `disc:${s.id}`, at: s.createdAt, link: `sales/${s.id}`, title: `${pct}% discount on ${s.invoiceNo}`, titleBn: `${s.invoiceNo}-এ ${pct}% ছাড়`, body: `${tk(s.discountTotal)} off${s.approvedBy ? ` · approved by ${s.approvedBy}` : ""}`, bodyBn: `${tk(s.discountTotal)} ছাড়` });
-  }
-  if (on("session_variance")) for (const x of db.sessions.filter(x => x.status === "closed" && x.closedAt && at(x.closedAt) && (x.variance ?? 0) !== 0)) {
-    const v = x.variance ?? 0;
-    push({ kind: "session_variance", key: `var:${x.id}`, at: x.closedAt!, link: `cash/sessions/${x.id}`, title: `Cash ${v > 0 ? "over" : "short"} by ${tk(Math.abs(v))}`, titleBn: `ক্যাশ ${tk(Math.abs(v))} ${v > 0 ? "বেশি" : "কম"}`, body: `Session ${x.number} · closed by ${x.closedBy ?? ""}`, bodyBn: `সেশন ${x.number}` });
-  }
+  if (on("session_variance")) for (const x of db.sessions) if (x.status === "closed" && x.closedAt && recent(x.closedAt) && x.variance) push(x.closedAt, varianceNotice({ id: x.id, number: x.number, variance: x.variance, closedBy: x.closedBy }));
   if (on("low_stock")) {
     const low = lowStock(db, db.branchIds);
-    const day = new Date(ctx.now.getTime() + 6 * 3600000).toISOString().slice(0, 10);
-    if (low.length) push({ kind: "low_stock", key: `low:${day}`, at: ctx.now.toISOString(), link: "inventory", title: `${low.length} products are low on stock`, titleBn: `${low.length}টি পণ্যের স্টক কম`, body: low.slice(0, 3).map(x => x.product.nameEn).join(", "), bodyBn: low.slice(0, 3).map(x => x.product.nameBn || x.product.nameEn).join(", ") });
+    if (low.length) push(now, lowStockNotice(low.length, low.map(x => ({ en: x.product.nameEn, bn: x.product.nameBn })), ctx.now));
   }
   if (on("khata_due")) {
     const due = overdueCustomers(db, ctx.now);
-    const week = Math.floor(ctx.now.getTime() / (7 * DAY));
-    if (due.length) push({ kind: "khata_due", key: `due:${week}`, at: ctx.now.toISOString(), link: "khata", title: `${due.length} customers are overdue`, titleBn: `${due.length} জন গ্রাহকের বাকি মেয়াদোত্তীর্ণ`, body: `${tk(sum(due, x => x.customer.due))} waiting over ${db.settings.khata.overdueDays} days`, bodyBn: `${tk(sum(due, x => x.customer.due))} বাকি` });
+    if (due.length) push(now, khataDueNotice(due.length, sum(due, x => x.customer.due), db.settings.khata.overdueDays, ctx.now));
   }
-  if (on("leave_request")) for (const l of (db.hr?.leaves ?? []).filter(l => l.status === "pending" && at(l.at))) {
-    const who = db.members.find(m => m.id === l.memberId)?.name ?? "";
-    push({ kind: "leave_request", key: `leave:${l.id}`, at: l.at, link: "staff/leave", title: `${who} asked for leave`, titleBn: `${who} ছুটির আবেদন করেছেন`, body: `${l.from}${l.to !== l.from ? ` to ${l.to}` : ""} · ${l.days} days · ${l.reason}`, bodyBn: `${l.from}${l.to !== l.from ? ` থেকে ${l.to}` : ""} · ${l.days} দিন` });
-  }
-  if (on("plan_usage")) for (const u of usage) {
-    const step = u.used >= u.max ? 100 : 80;
-    const month = new Date(ctx.now.getTime() + 6 * 3600000).toISOString().slice(0, 7);
-    push({ kind: "plan_usage", key: `use:${u.key}:${step}:${month}`, at: ctx.now.toISOString(), link: "billing", title: step === 100 ? `${u.label}: limit reached` : `${u.label}: 80% used`, titleBn: step === 100 ? `${u.labelBn}: সীমা শেষ` : `${u.labelBn}: ৮০% ব্যবহৃত`, body: `${u.used} of ${u.max}`, bodyBn: `${u.max}-এর মধ্যে ${u.used}` });
-  }
+  if (on("leave_request")) for (const l of db.hr?.leaves ?? []) if (l.status === "pending" && recent(l.at)) push(l.at, leaveNotice({ ...l, name: db.members.find(m => m.id === l.memberId)?.name ?? "" }));
+  if (on("plan_usage")) for (const u of usage) push(now, usageNotice(u, ctx.now));
   if (!out.length) return { db, added: 0 };
   const rows: Notice[] = out.map(n => ({ ...n, id: uid("ntc"), readAt: null }));
   const notices = [...rows, ...db.notices].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 300);
   return { db: { ...db, notices }, added: rows.length };
 }
 
-/** Which notices a member sees: owners get "owner" rules, everyone else with manager-level access gets "manager" rules. */
-export function noticeAudience(prefs: NoticePrefs, kind: NoticeKind, who: "owner" | "manager" | "none") {
-  return who !== "none" && !!prefs.rules[kind]?.to.includes(who);
-}
 export function markNoticesTx(db: ShopDb, ids: string[] | "all", ctx: Ctx): ShopDb {
   const now = ctx.now.toISOString();
   return { ...db, notices: db.notices.map(n => (!n.readAt && (ids === "all" || ids.includes(n.id)) ? { ...n, readAt: now } : n)) };

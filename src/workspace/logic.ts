@@ -2,8 +2,9 @@
 // phase H copies these into the Worker so the API and the UI agree.
 import { LIMIT_KEYS, UNLIMITED, type LimitKey } from "../entitlements/catalogue";
 import type { LifecycleStatus } from "../entitlements/resolver";
-import { allowedTransitions, downgradeBlockers, platformRoleCan, type Blocker, type PlatformPermission } from "@devengine/core/platform/rules";
+import { audienceMatches, allowedTransitions, downgradeBlockers, platformRoleCan, type Blocker, type PlatformPermission } from "@devengine/core/platform/rules";
 export { allowedTransitions, downgradeBlockers, type Blocker };
+export { couponDiscount, couponProblem, prorate, type Proration } from "@devengine/core/platform/billing";
 import type { Announcement, Coupon, MockDb, Paisa, PlanVersion, PlatformRole, Tenant } from "../data/types";
 
 // ── 5.4 lifecycle state machine (architecture §7.3) + manual moves ─────────────
@@ -23,30 +24,9 @@ export const TRANSITION_VERB: Partial<Record<LifecycleStatus, string>> = {
   suspended: "Suspend", closed: "Close shop", rejected: "Reject",
 };
 
-// ── 5.2 proration (day-based) ───────────────────────────────────────────────────
-export type Proration = { credit: Paisa; charge: Paisa; dueNow: Paisa; walletCredit: Paisa; daysLeft: number; daysInPeriod: number };
-export function prorate(oldPrice: Paisa, newPrice: Paisa, daysLeft: number, daysInPeriod = 30): Proration {
-  const d = Math.max(0, Math.min(daysLeft, daysInPeriod));
-  const credit = Math.round(oldPrice * (d / daysInPeriod));
-  const charge = Math.round(newPrice * (d / daysInPeriod));
-  const diff = charge - credit;
-  return { credit, charge, dueNow: Math.max(0, diff), walletCredit: Math.max(0, -diff), daysLeft: d, daysInPeriod };
-}
-
-// ── 5.1 downgrade check ─────────────────────────────────────────────────────────
 // ── 5.7 health score ────────────────────────────────────────────────────────────
-export function healthScore(input: { activeDays14: number; sales7d: number; setupDone: number; setupTotal: number; paymentOk: boolean; openTickets: number }): number {
-  const s =
-    30 * Math.min(1, input.activeDays14 / 14) +
-    25 * Math.min(1, input.sales7d / 50) +
-    15 * (input.setupTotal ? input.setupDone / input.setupTotal : 0) +
-    15 * (input.paymentOk ? 1 : 0) +
-    15 * (1 - Math.min(1, input.openTickets / 3));
-  return Math.round(s);
-}
-export function healthBand(score: number): "healthy" | "at_risk" | "critical" {
-  return score >= 70 ? "healthy" : score >= 40 ? "at_risk" : "critical";
-}
+export { healthBand, healthScore } from "@devengine/core/platform/health";
+import { healthScore } from "@devengine/core/platform/health";
 
 // ── 5.9 platform roles ──────────────────────────────────────────────────────────
 export type Permission = PlatformPermission;
@@ -54,19 +34,6 @@ export function roleCan(role: PlatformRole, perm: Permission): boolean {
   return platformRoleCan(role, perm);
 }
 export const ROLE_LABEL: Record<PlatformRole, string> = { owner: "Owner", finance: "Finance", support: "Support", reviewer: "Reviewer", viewer: "Viewer" };
-
-// ── 5.6 coupons ─────────────────────────────────────────────────────────────────
-export function couponProblem(c: Coupon, planId: string, now: Date): string | null {
-  if (!c.active) return "Coupon is turned off";
-  if (new Date(c.startsAt) > now) return "Coupon has not started yet";
-  if (c.endsAt && new Date(c.endsAt) < now) return "Coupon has expired";
-  if (c.redeemed >= c.maxRedemptions) return "Redemption limit reached";
-  if (c.planIds.length && !c.planIds.includes(planId)) return "Not valid for this plan";
-  return null;
-}
-export function couponDiscount(c: Coupon, amount: Paisa): Paisa {
-  return c.kind === "percent" ? Math.round((amount * c.value) / 100) : Math.min(amount, c.value);
-}
 
 // ── metrics ─────────────────────────────────────────────────────────────────────
 const PAYING: LifecycleStatus[] = ["active", "past_due"];
@@ -83,6 +50,7 @@ export function tenantMrr(t: Tenant, db: Pick<MockDb, "planVersions" | "addons">
   return base + addons;
 }
 
+/** Out of 100. In API mode a shop without `health` hasn't been counted yet: the screens show a dash for it. */
 export function tenantHealth(t: Tenant, db: Pick<MockDb, "platform">): number {
   const h = t.health ?? { activeDays14: 0, sales7d: 0, setupDone: 0, setupTotal: 8 };
   const openTickets = db.platform.tickets.filter(x => x.tenantId === t.id && x.status !== "solved").length;
@@ -102,9 +70,5 @@ export function overLimitShops(tenants: Tenant[], versionIds: string[], limits: 
 /** Whether an announcement is live for a shop. Specific shops win over filters; empty filters match everyone. */
 export function announcementMatches(a: Announcement, t: Tenant, db: Pick<MockDb, "planVersions">, now: Date): boolean {
   if (new Date(a.startsAt) > now || (a.endsAt && new Date(a.endsAt) < now)) return false;
-  const g = a.target;
-  if (g.tenantIds.length) return g.tenantIds.includes(t.id);
-  const planId = db.planVersions.find(v => v.id === t.planVersionId)?.planId ?? "";
-  return (!g.plans.length || g.plans.includes(planId)) && (!g.verticals.length || g.verticals.includes(t.vertical)) &&
-    (!g.statuses.length || g.statuses.includes(t.status)) && (!g.districts.length || g.districts.includes(t.district));
+  return audienceMatches(a.target, { id: t.id, planId: db.planVersions.find(v => v.id === t.planVersionId)?.planId ?? "", vertical: t.vertical, status: t.status, district: t.district });
 }

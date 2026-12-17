@@ -38,8 +38,19 @@ describe("billing reports", () => {
     const r = revenueReport(db(), periodRange("all", now), now);
     const billed = db().platform.invoices.filter(i => i.status !== "void" && i.status !== "draft" && new Date(i.periodStart) < now);
     expect(r.totals![5]).toBe(sum(billed.map(i => i.total)));
-    const ok = db().platform.payments.filter(p => p.status === "succeeded" && new Date(p.at) < now);
+    const ok = db().platform.payments.filter(p => p.status === "succeeded" && p.method !== "credit" && new Date(p.at) < now);
     expect(r.totals![6]).toBe(sum(ok.map(p => p.amount)));
+  });
+
+  it("refunds come off what was collected, and credit a shop used isn't counted twice", () => {
+    const now = mockNow(), at = new Date(now.getTime() - 86400000).toISOString(), t = db().tenants[0].id, all = periodRange("all", now);
+    const before = revenueReport(db(), all, now).totals!;
+    const pay = (id: string, method: "bkash" | "credit", amount: number, status: "succeeded" | "refunded") => ({ id, tenantId: t, invoiceId: null, method, ref: id, amount, status, at });
+    const more = { ...db(), platform: { ...db().platform, payments: [...db().platform.payments, pay("a", "bkash", 100000, "succeeded"), pay("b", "credit", 60000, "succeeded"), pay("c", "bkash", -40000, "refunded")] } };
+    const r = revenueReport(more, all, now);
+    expect((r.totals![6] as number) - (before[6] as number)).toBe(100000);
+    expect((r.totals![7] as number) - (before[7] as number)).toBe(40000);
+    expect(r.summary![1][1]).toBe(tk((r.totals![6] as number) - (r.totals![7] as number), 0));
   });
 
   it("aging buckets sum to the open balance", () => {

@@ -8,41 +8,27 @@ import { createOrderTx, fulfilmentBranch, priceOrder, type OrderLimit } from "./
 import { riskFor } from "./risk";
 import { normalizePhone } from "./smartPaste";
 import { sellable } from "./stock";
-import { defaultThemeDoc, themeForVertical } from "./themes";
+import { defaultThemeDoc, themeForVertical, withDemoQuotes } from "./themes";
+import {
+  cartWeight, checkCartLine, checkoutRule, defaultAboutPage, defaultMenus, defaultStoreSettings, pageSlug, payNowOf, publicSteps, readHost, ruleMet, stockState, storeSettingsProblem,
+  type CartIssue, type CartItem, type PayChoice, type StockState,
+} from "@devengine/core/storefront";
 import type {
-  AdvanceMethod, MenuItem, Order, PolicyKind, Product, RiskSnapshot, ShipTo, ShopDb, StoreCustomer, StorePage, StoreSettings, StoreState, ThemeDoc,
+  AdvanceMethod, MenuItem, Order, Product, ShipTo, ShopDb, StoreCustomer, StorePage, StoreSettings, StoreState, ThemeDoc,
 } from "./types";
+
+export { POLICY_KINDS, checkoutRule, defaultStoreSettings, ruleMet, type CartIssue, type CartItem, type CheckoutRule, type PayChoice, type StockState } from "@devengine/core/storefront";
 
 const iso = (d: Date) => d.toISOString();
 const dhakaDay = (d: Date) => new Date(d.getTime() + 6 * 3600000).toISOString().slice(0, 10);
 
 // ── defaults ─────────────────────────────────────────────────────────────────────
-export function defaultStoreSettings(shop: { nameEn: string; phone: string }): StoreSettings {
-  const wa = normalizePhone(shop.phone) ?? "";
-  return {
-    logoText: shop.nameEn, tagline: "Genuine products · Cash on delivery",
-    checkout: { cod: true, advanceDeliveryCharge: "risk_based", online: true, otpRequired: "cod_only", minOrder: null, guestCheckout: true },
-    accounts: true, whatsapp: wa, messengerUrl: "", phone: shop.phone,
-    social: { facebook: "", instagram: "", youtube: "" },
-    seo: { title: `${shop.nameEn} | Shop online`, description: `Order from ${shop.nameEn} with cash on delivery anywhere in Bangladesh.`, ogImage: "" },
-    pixelId: "", ga4Id: "", closed: { on: false, message: "We're taking a short break. Message us on WhatsApp to order." },
-    policies: {
-      privacy: "We use your name, phone and address only to deliver your order and contact you about it. We never sell your data.",
-      returns: "Unused items in their original packaging can be returned within 7 days. Call or WhatsApp us to arrange it.",
-      shipping: "Inside Dhaka 1–2 days, outside Dhaka 2–4 days. The delivery charge is shown at checkout before you order.",
-      terms: "Prices include VAT where it applies. Orders are confirmed by phone before they ship.",
-    },
-  };
-}
 export function defaultStore(shop: { nameEn: string; phone: string }, vertical: string): StoreState {
-  const doc = defaultThemeDoc(themeForVertical(vertical), shop.nameEn);
+  const doc = withDemoQuotes(defaultThemeDoc(themeForVertical(vertical), shop.nameEn));
   return {
     status: "draft", settings: defaultStoreSettings(shop), draft: doc, published: null, versions: [],
-    pages: [{ id: uid("pg"), slug: "about", title: "About us", titleBn: "আমাদের সম্পর্কে", body: `${shop.nameEn} sells genuine products with cash on delivery across Bangladesh.\n\nVisit our shop or order here: we confirm every order by phone before it ships.`, published: true, updatedAt: new Date(0).toISOString() }],
-    menus: {
-      header: [{ id: "m1", label: "Shop", labelBn: "পণ্য", href: "products" }, { id: "m2", label: "Track order", labelBn: "অর্ডার ট্র্যাক", href: "track" }, { id: "m3", label: "About", labelBn: "আমাদের সম্পর্কে", href: "pages/about" }],
-      footer: [{ id: "f1", label: "Shipping", labelBn: "ডেলিভারি", href: "policies/shipping" }, { id: "f2", label: "Returns", labelBn: "ফেরত", href: "policies/returns" }, { id: "f3", label: "Privacy", labelBn: "গোপনীয়তা", href: "policies/privacy" }, { id: "f4", label: "Terms", labelBn: "শর্তাবলি", href: "policies/terms" }],
-    },
+    pages: [{ id: uid("pg"), ...defaultAboutPage(shop.nameEn), updatedAt: new Date(0).toISOString() }],
+    menus: defaultMenus(),
     domain: null, customers: [], visits: {}, draftSavedAt: null,
   };
 }
@@ -57,13 +43,10 @@ export const variantsOf = (db: ShopDb, p: Product) => db.products.filter(c => c.
 export const visibleProducts = (db: ShopDb) => db.products.filter(p => p.online.published && !p.archivedAt && !p.parentId && (p.kind !== "variant_parent" || variantsOf(db, p).length > 0));
 export const productBySlug = (db: ShopDb, slug: string) => visibleProducts(db).find(p => p.online.slug === slug);
 
-export type StockState = "in" | "low" | "out";
 export function stockInfo(db: ShopDb, p: Product, now: Date): { qty: number; state: StockState } {
   const br = storeBranch(db);
   const qty = p.kind === "variant_parent" ? variantsOf(db, p).reduce((t, c) => t + Math.max(0, Math.min(999, sellable(db, c, br, now))), 0) : Math.max(0, sellable(db, p, br, now));
-  if (qty <= 0) return { qty: 0, state: "out" };
-  const low = p.reorderLevel ?? 0;
-  return { qty, state: qty !== Infinity && low > 0 && qty <= low ? "low" : "in" };
+  return { qty: Math.max(0, qty), state: stockState(qty, p.reorderLevel) };
 }
 export function priceRange(db: ShopDb, p: Product): { min: number; max: number; mrp?: number } {
   if (p.kind !== "variant_parent") return { min: storePrice(db, p), max: storePrice(db, p), mrp: p.mrp && p.mrp > storePrice(db, p) ? p.mrp : undefined };
@@ -104,8 +87,6 @@ export function searchCatalog(db: ShopDb, qy: CatalogQuery, now: Date): Product[
 }
 
 // ── cart ─────────────────────────────────────────────────────────────────────────
-export type CartItem = { productId: string; qty: number; /** price when it was added: to show "price changed" */ price: number };
-export type CartIssue = "price_changed" | "reduced" | "unavailable";
 export type CartLineView = { item: CartItem; product: Product | null; unitPrice: number; qty: number; max: number; issue: CartIssue | null };
 /** Re-check every line against today's price and stock (on load and at checkout). */
 export function validateCart(db: ShopDb, items: CartItem[], now: Date): CartLineView[] {
@@ -113,16 +94,11 @@ export function validateCart(db: ShopDb, items: CartItem[], now: Date): CartLine
     const p = db.products.find(x => x.id === item.productId);
     const parent = p?.parentId ? db.products.find(x => x.id === p.parentId) : p;
     if (!p || p.archivedAt || !parent?.online.published || p.kind === "variant_parent") return { item, product: p ?? null, unitPrice: 0, qty: 0, max: 0, issue: "unavailable" as const };
-    const max = Math.max(0, Math.min(99, sellable(db, p, storeBranch(db), now)));
-    const unitPrice = storePrice(db, p);
-    const qty = Math.min(item.qty, max);
-    const issue: CartIssue | null = max === 0 ? "unavailable" : qty < item.qty ? "reduced" : unitPrice !== item.price ? "price_changed" : null;
-    return { item, product: p, unitPrice, qty, max, issue };
+    return { item, product: p, ...checkCartLine(item, { price: storePrice(db, p), free: sellable(db, p, storeBranch(db), now) }) };
   });
 }
 
 // ── checkout ─────────────────────────────────────────────────────────────────────
-export type PayChoice = "cod" | "cod_advance" | "online";
 export type CheckoutQuote = {
   lines: { productId: string; name: string; qty: number; unitPrice: number; total: number }[];
   subtotal: number; discount: number; goods: number; vat: number; deliveryCharge: number; total: number;
@@ -134,36 +110,18 @@ export function quoteCheckout(db: ShopDb, a: { lines: CartLineView[]; district: 
   const items = ok.map(l => ({ productId: l.product!.id, qty: l.qty, unitPrice: l.unitPrice }));
   const promo: PromoCtx = { now: a.now, coupon: a.coupon?.trim() || null, features: a.features, channel: "online" };
   const pr = items.length ? priceOrder(db, items, 0, promo) : null;
-  const weight = Math.max(0.5, ok.reduce((t, l) => t + l.qty, 0) * 0.5);
+  const weight = cartWeight(ok.reduce((t, l) => t + l.qty, 0));
   const zone = zoneFor(db.zones, { district: a.district, upazila: a.upazila });
   const deliveryCharge = a.district ? chargeFor(db, { district: a.district, upazila: a.upazila }, weight, pr?.subtotal ?? 0).charge : 0;
   const goods = pr?.goods ?? 0;
   const total = goods + deliveryCharge;
-  const payNow = a.pay === "online" ? total : a.pay === "cod_advance" ? Math.min(total, deliveryCharge) : 0;
+  const payNow = payNowOf(a.pay, total, deliveryCharge);
   return {
     lines: (pr?.lines ?? []).map(l => ({ productId: l.productId, name: l.nameSnapshot, qty: l.qty, unitPrice: l.unitPrice, total: l.total })),
     subtotal: pr?.subtotal ?? 0, discount: pr?.discount ?? 0, goods, vat: pr?.priced.vatTotal ?? 0, deliveryCharge, total,
     zone: { name: zone.name, nameBn: zone.nameBn, eta: zone.etaText }, promos: (pr?.priced.promos ?? []).map(p => ({ id: p.id, name: p.name, amount: p.amount })),
     couponOk: a.coupon?.trim() ? !!pr?.priced.coupon : null, payNow, cod: total - payNow,
   };
-}
-
-export type CheckoutRule = { otp: boolean; advance: boolean; reason: "" | "always_otp" | "cod_otp" | "always_advance" | "risk" };
-/** What this buyer must do before the order is accepted: verify by OTP, pay the delivery charge first, or nothing. */
-export function checkoutRule(s: StoreSettings, risk: RiskSnapshot | null, pay: PayChoice): CheckoutRule {
-  const c = s.checkout;
-  if (pay === "online") return { otp: c.otpRequired === "always", advance: false, reason: c.otpRequired === "always" ? "always_otp" : "" };
-  if (pay === "cod" && c.advanceDeliveryCharge === "always") return { otp: false, advance: true, reason: "always_advance" };
-  const risky = risk?.level === "high" || risk?.level === "watch";
-  if (pay === "cod" && risky && c.advanceDeliveryCharge === "risk_based") return { otp: true, advance: true, reason: "risk" }; // OTP *or* advance
-  const otp = c.otpRequired === "always" || (c.otpRequired === "cod_only" && pay !== "cod_advance");
-  return { otp, advance: false, reason: otp ? (c.otpRequired === "always" ? "always_otp" : "cod_otp") : "" };
-}
-/** True when the rule is met: OTP verified, or (for risk) the advance is being paid. */
-export function ruleMet(rule: CheckoutRule, otpVerified: boolean, pay: PayChoice): boolean {
-  if (rule.reason === "risk") return otpVerified || pay === "cod_advance";
-  if (rule.advance && pay === "cod") return false;
-  return !rule.otp || otpVerified;
 }
 
 export type StoreOrderInput = {
@@ -185,7 +143,7 @@ export function placeStoreOrderTx(db: ShopDb, i: StoreOrderInput, ctx: Ctx, limi
   const r = createOrderTx(db, {
     idempotencyKey: i.idempotencyKey, source: "storefront", shipTo: { ...i.shipTo, name: i.name, phone }, notes: i.note,
     items: quote.lines.map(l => ({ productId: l.productId, qty: l.qty, unitPrice: l.unitPrice })),
-    weightKg: Math.max(0.5, quote.lines.reduce((t, l) => t + l.qty, 0) * 0.5), deliveryCharge: quote.deliveryCharge,
+    weightKg: cartWeight(quote.lines.reduce((t, l) => t + l.qty, 0)), deliveryCharge: quote.deliveryCharge,
     promo: { now: ctx.now, coupon: i.coupon?.trim() || null, features: i.features, channel: "online" },
     awaitingPayment: quote.payNow > 0 ? { amount: quote.payNow, method: i.method ?? (i.pay === "online" ? "card" : "bkash") } : undefined,
     trackToken: uid("tk").slice(3), verified: i.otpVerified, tags: i.otpVerified ? ["otp_verified"] : [], branchId: storeBranch(db),
@@ -205,24 +163,9 @@ export function trackOrder(db: ShopDb, phone: string, orderNo: string): Order | 
   const o = db.orders.find(x => x.orderNo.toLowerCase() === orderNo.trim().toLowerCase());
   return p && o && normalizePhone(o.shipTo.phone) === p ? o : null;
 }
-export const orderByToken = (db: ShopDb, orderNo: string, token: string) => db.orders.find(o => o.orderNo === orderNo && !!o.trackToken && o.trackToken === token) ?? null;
+export const orderByToken = (db: ShopDb, token: string) => db.orders.find(o => !!o.trackToken && o.trackToken === token) ?? null;
 /** The customer-facing steps (no internal notes, no other people). */
-export function publicTimeline(o: Order): { key: string; en: string; bn: string; at: string | null; done: boolean }[] {
-  const at = (s: string) => o.events.find(e => e.to === s)?.at ?? null;
-  const ship = o.shipment;
-  const steps = [
-    { key: "placed", en: "Order placed", bn: "অর্ডার করা হয়েছে", at: o.createdAt },
-    { key: "confirmed", en: "Confirmed", bn: "কনফার্ম হয়েছে", at: at("confirmed") },
-    { key: "packed", en: "Packed", bn: "প্যাক হয়েছে", at: at("packed") },
-    { key: "shipped", en: ship ? `With the courier (${ship.trackingCode})` : "With the courier", bn: ship ? `কুরিয়ারে (${ship.trackingCode})` : "কুরিয়ারে", at: at("shipped") },
-    { key: "out", en: "Out for delivery", bn: "ডেলিভারিতে বের হয়েছে", at: ship?.events.find(e => e.status === "out_for_delivery")?.at ?? null },
-    { key: "delivered", en: "Delivered", bn: "ডেলিভারি হয়েছে", at: at("delivered") },
-  ];
-  if (o.status === "cancelled") return [steps[0], { key: "cancelled", en: "Cancelled", bn: "বাতিল", at: at("cancelled") }].map(s => ({ ...s, done: !!s.at }));
-  if (o.status === "returned") return [...steps.slice(0, 4), { key: "returned", en: "Returned to the shop", bn: "দোকানে ফেরত", at: at("returned") }].map(s => ({ ...s, done: !!s.at }));
-  if (o.status === "pending_payment") return [{ ...steps[0], en: "Waiting for payment", bn: "পেমেন্টের অপেক্ষায়" }, ...steps.slice(1)].map((s, i) => ({ ...s, done: i === 0 }));
-  return steps.map(s => ({ ...s, done: !!s.at }));
-}
+export const publicTimeline = (o: Order) => publicSteps({ status: o.status, createdAt: o.createdAt, events: o.events, parcel: o.shipment ?? null });
 
 // ── customer accounts (per shop) ─────────────────────────────────────────────────
 export function storeLoginTx(db: ShopDb, phone: string, ctx: Ctx): ShopDb {
@@ -269,15 +212,14 @@ export function unpublishTx(db: ShopDb, ctx: Ctx): ShopDb {
   return d;
 }
 export function saveStoreSettingsTx(db: ShopDb, settings: StoreSettings, ctx: Ctx): ShopDb {
-  if (!settings.logoText.trim()) fail("invalid", "Enter the store name");
-  if (settings.whatsapp && !normalizePhone(settings.whatsapp)) fail("invalid", "Enter a valid WhatsApp number");
-  if (!settings.checkout.cod && !settings.checkout.online) fail("invalid", "Keep at least one way to pay");
+  const problem = storeSettingsProblem(settings);
+  if (problem) fail("invalid", problem);
   const d = setStore(db, s => ({ ...s, settings }));
   audit(d, ctx, "store.settings", "store");
   return d;
 }
 export function savePageTx(db: ShopDb, p: Omit<StorePage, "id" | "updatedAt"> & { id?: string }, ctx: Ctx): ShopDb {
-  const slug = p.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
+  const slug = pageSlug(p.slug);
   if (!p.title.trim() || !slug) fail("invalid", "Enter a title and a link name");
   if (db.store.pages.some(x => x.slug === slug && x.id !== p.id)) fail("duplicate", "Another page uses that link");
   const page: StorePage = { ...p, id: p.id ?? uid("pg"), slug, title: p.title.trim(), updatedAt: iso(ctx.now) };
@@ -288,13 +230,9 @@ export function saveMenusTx(db: ShopDb, menus: { header: MenuItem[]; footer: Men
   for (const m of [...menus.header, ...menus.footer]) if (!m.label.trim() || !m.href.trim()) fail("invalid", "Every menu item needs a label and a link");
   return setStore(db, s => ({ ...s, menus }));
 }
-export const POLICY_KINDS: PolicyKind[] = ["shipping", "returns", "privacy", "terms"];
-
-const HOST = /^(?!-)([a-z0-9-]{1,63}\.)+[a-z]{2,}$/;
 export function setDomainTx(db: ShopDb, hostname: string, ctx: Ctx): ShopDb {
-  const h = hostname.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-  if (!HOST.test(h)) fail("invalid", "Enter a domain like myshop.com.bd");
-  if (h.endsWith("devengine.app")) fail("invalid", "Use your own domain");
+  const r = readHost(hostname, "devengine.app");
+  const h = "host" in r ? r.host : fail("invalid", r.problem);
   return setStore(db, s => ({ ...s, domain: { hostname: h, status: "pending_dns", token: `devengine-verify=${uid("dv").slice(3)}`, addedAt: iso(ctx.now), checkedAt: null, checks: 0 } }));
 }
 /** Mock DNS check: each check moves one step (pending DNS → verifying → SSL issuing → live). */

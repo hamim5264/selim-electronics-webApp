@@ -257,7 +257,7 @@ export function setInvoiceStatus(invoiceId: string, status: "void" | "refunded" 
   commit(d => {
     const inv = d.platform.invoices.find(i => i.id === invoiceId)!;
     let payments = d.platform.payments;
-    if (status === "refunded") payments = [{ id: uid("pay"), tenantId: inv.tenantId, invoiceId, method: "credit", ref: "REFUND", amount: -inv.total, status: "refunded", at: nowIso(), note: reason }, ...payments];
+    if (status === "refunded") payments = [{ id: uid("pay"), tenantId: inv.tenantId, invoiceId, method: d.platform.payments.find(p => p.invoiceId === invoiceId)?.method ?? "bank", ref: "REFUND", amount: -inv.total, status: "refunded", at: nowIso(), note: reason }, ...payments];
     return withAudit({ ...d, platform: { ...d.platform, payments, invoices: d.platform.invoices.map(i => (i.id === invoiceId ? { ...i, status } : i)) } }, { category: "billing", action: `${status === "void" ? "Voided" : status === "refunded" ? "Refunded" : "Wrote off"} ${inv.number}`, tenantId: inv.tenantId, target: inv.number, before: { status: inv.status }, after: { status }, reason });
   });
 }

@@ -3,18 +3,20 @@ import { useLocale } from "../../i18n";
 import type { ShopDb } from "../../data/shop/types";
 import Avatar, { ProductThumb } from "../../ui/Avatar";
 import Icon from "../../ui/Icon";
-import { productName } from "../kit";
+import { productName, unitName } from "../kit";
+import { lineCount, packsOf, stepPieces } from "./cartLines";
 import type { PosCart } from "./usePosCart";
 import { PromoLines } from "./PosExtras";
 
 export type LineEdit = "qty" | "price" | "discount" | "serials";
 
-export default function CartPanel({ cart, db, header, readOnly, canHold, holdNote, onCustomer, onDiscount, onEdit, onHold, onPay, onClear, stockOf, onCoupon, onCollect, showPoints }: {
+export default function CartPanel({ cart, db, header, readOnly, canHold, holdNote, onCustomer, onDiscount, onEdit, onHold, onPay, onClear, stockOf, onCoupon, onCollect, showPoints, levelNotes = [] }: {
   cart: PosCart; db: ShopDb; header: React.ReactNode; readOnly: boolean; canHold: boolean; holdNote: string;
   onCustomer: () => void; onDiscount: () => void; onEdit: (key: string, what: LineEdit) => void; onHold: () => void; onPay: () => void; onClear: () => void;
   stockOf: (productId: string) => number;
   /** phase D: coupon entry (promo.coupons), collect a due into the drawer (khata), show loyalty points */
   onCoupon?: () => void; onCollect?: () => void; showPoints?: boolean;
+  /** what the customer's dealer level still asks for */ levelNotes?: string[];
 }) {
   const { tr, bn, money, num } = useLocale();
   const c = cart.customer;
@@ -66,7 +68,8 @@ export default function CartPanel({ cart, db, header, readOnly, canHold, holdNot
               const r = t.lines[i];
               const sel = cart.selected === l.key;
               const serial = p?.tracking === "serial";
-              const decimals = db.units.find(u => u.id === p?.unitId)?.decimals === 3;
+              const decimals = db.units.find(u => u.id === (l.pack?.unitId ?? p?.unitId))?.decimals === 3;
+              const packs = packsOf(p), count = lineCount(l);
               const max = stockOf(l.productId);
               const list = l.priceListId ? db.priceLists.find(x => x.id === l.priceListId) : undefined;
               const sns = (l.serialIds ?? []).map(id => db.serials.find(s => s.id === id)?.serial).filter(Boolean);
@@ -80,10 +83,19 @@ export default function CartPanel({ cart, db, header, readOnly, canHold, holdNot
                       {!readOnly && <button onClick={e => { e.stopPropagation(); cart.remove(l.key); }} aria-label={tr("Remove", "সরান")} className="-mr-1 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-neutral-500 hover:bg-red-500/15 hover:text-red-400"><Icon name="trash" size={14} /></button>}
                     </div>
                     <button disabled={readOnly} onClick={e => { e.stopPropagation(); onEdit(l.key, "price"); }} className="text-left text-[12px] text-neutral-400 hover:text-white">
-                      {money(l.unitPrice)}{decimals ? `/${(bn ? db.units.find(u => u.id === p?.unitId)?.nameBn : db.units.find(u => u.id === p?.unitId)?.name) ?? ""}` : ""}
+                      {l.pack ? `${money(l.pack.price)}/${(bn && l.pack.nameBn) || l.pack.name}` : money(l.unitPrice)}{decimals && !l.pack ? `/${(bn ? db.units.find(u => u.id === p?.unitId)?.nameBn : db.units.find(u => u.id === p?.unitId)?.name) ?? ""}` : ""}
                       {list && <span className="ml-1.5 font-medium text-brand">· {bn ? list.nameBn : list.name}</span>}
                       {l.priceOverride && <span className="ml-1.5 font-medium text-amber-300">· {tr("edited", "পরিবর্তিত")}</span>}
                     </button>
+                    {packs.length > 0 && (
+                      <div role="group" aria-label={tr("Unit", "একক")} className="mt-1.5 flex flex-wrap gap-1">
+                        {[{ id: null as string | null, name: unitName(db, p!.unitId, bn) }, ...packs.map(k => ({ id: k.unitId as string | null, name: `${unitName(db, k.unitId, bn)} (${num(k.factor)})` }))].map(u => {
+                          const on = (l.pack?.unitId ?? null) === u.id;
+                          return <button key={u.id ?? ""} disabled={readOnly || on} aria-pressed={on} onClick={e => { e.stopPropagation(); cart.setUnit(l.key, u.id); }} className={`min-h-8 rounded-lg px-2.5 text-[12px] font-semibold ${on ? "bg-brand text-black" : "bg-white/10 text-neutral-200 hover:bg-white/20"}`}>{u.name}</button>;
+                        })}
+                      </div>
+                    )}
+                    {l.pack && <div className="mt-1 text-[12px] text-neutral-400">= {num(l.qty, Number.isInteger(l.qty) ? undefined : 3)} {unitName(db, p?.unitId ?? "", bn)}</div>}
                     {r && r.lineDiscount > 0 && <div className="text-[12px] font-medium text-brand">− {money(r.lineDiscount)} {tr("off", "ছাড়")}</div>}
                     {floorKeys.has(l.key) && <div className="text-[12px] font-medium text-amber-300">{tr("Below the minimum price: manager PIN at payment", "সর্বনিম্ন দামের নিচে: পেমেন্টে ম্যানেজার পিন লাগবে")}</div>}
                     {serial && (
@@ -94,9 +106,9 @@ export default function CartPanel({ cart, db, header, readOnly, canHold, holdNot
                     <div className="mt-2 flex items-center justify-between gap-2">
                       {serial ? <span className="text-[12.5px] text-neutral-400">× {num(l.qty)}</span> : (
                         <div className="flex h-8 items-center rounded-full bg-white/10">
-                          <button disabled={readOnly} onClick={e => { e.stopPropagation(); if (l.qty <= 1) cart.remove(l.key); else cart.setQty(l.key, l.qty - 1); }} aria-label={tr("Less", "কমান")} className="flex h-8 w-8 items-center justify-center rounded-full text-neutral-200 hover:bg-white/10"><Icon name="minus" size={14} /></button>
-                          <button disabled={readOnly} onClick={e => { e.stopPropagation(); onEdit(l.key, "qty"); }} className="min-w-8 px-1 text-center text-[13.5px] font-semibold tabular-nums">{decimals ? num(l.qty, 3) : num(l.qty)}</button>
-                          <button disabled={readOnly || l.qty + 1 > max} onClick={e => { e.stopPropagation(); cart.setQty(l.key, l.qty + 1); }} aria-label={tr("More", "বাড়ান")} className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-black hover:bg-brand disabled:opacity-30"><Icon name="plus" size={14} stroke={2.2} /></button>
+                          <button disabled={readOnly} onClick={e => { e.stopPropagation(); if (count <= 1) cart.remove(l.key); else cart.setQty(l.key, count - 1); }} aria-label={tr("Less", "কমান")} className="flex h-8 w-8 items-center justify-center rounded-full text-neutral-200 hover:bg-white/10"><Icon name="minus" size={14} /></button>
+                          <button disabled={readOnly} onClick={e => { e.stopPropagation(); onEdit(l.key, "qty"); }} className="min-w-8 px-1 text-center text-[13.5px] font-semibold tabular-nums">{decimals ? num(count, 3) : num(count)}</button>
+                          <button disabled={readOnly || l.qty + stepPieces(l) > max} onClick={e => { e.stopPropagation(); cart.setQty(l.key, count + 1); }} aria-label={tr("More", "বাড়ান")} className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-black hover:bg-brand disabled:opacity-30"><Icon name="plus" size={14} stroke={2.2} /></button>
                         </div>
                       )}
                       <button disabled={readOnly} onClick={e => { e.stopPropagation(); onEdit(l.key, "discount"); }} className="ml-auto rounded-lg px-1.5 py-1 text-[11.5px] font-semibold text-neutral-400 hover:bg-white/10 hover:text-white">{tr("Discount", "ছাড়")}</button>
@@ -109,6 +121,13 @@ export default function CartPanel({ cart, db, header, readOnly, canHold, holdNot
           </ul>
         )}
       </div>
+
+      {levelNotes.length > 0 && (
+        <div role="status" className="max-h-28 shrink-0 space-y-1 overflow-y-auto border-t border-white/10 bg-amber-400/10 px-4 py-2.5 text-[12.5px] font-medium text-amber-200">
+          {levelNotes.map(x => <p key={x}>{x}</p>)}
+          <p className="text-amber-200/80">{tr("A manager's PIN can allow it at payment.", "পেমেন্টে ম্যানেজারের পিন দিয়ে অনুমতি দেওয়া যাবে।")}</p>
+        </div>
+      )}
 
       {/* totals */}
       <div className="shrink-0 border-t border-white/10 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">

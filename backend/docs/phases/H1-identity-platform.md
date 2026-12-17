@@ -36,7 +36,7 @@ Platform tables have no `tenant_id` RLS policy; they are reached only through `P
 - [~] Schema + migrations: done for `users`, `auth_sessions`, `otp_codes`, `platform_users`, `platform_sessions`, `tenant_members`, `shop_applications`, `plans`, `plan_versions`, `addons`, `feature_settings` (labels/beta/visibility/pause), `tenant_addons`, `tenant_overrides`, `subscription_events`, `tenant_usage`, `audit_log`. Part 3 added `idempotency_keys`, `devices`, `support_sessions`, `platform_settings`, `platform_invites`. Still to do: `user_prefs`, `roles` (custom roles, H7), `tenant_settings`, `subscriptions` (H8), `feature_flags`, `announcements`, `support_tickets`, `doc_sequences`; `registers` moves to H3 (cash registers). Original task: RLS on every tenant table; `audit_log` and `idempotency_keys` append-only grants.
 - [x] Seed: plans, plan versions and add-ons from `@devengine/core` (`npm run db:seed`, inserts only missing rows). Super Admin users via `npm run admin:create`. **No demo shops** (owner's rule: no dummy data once a feature is on the API; shops come from real sign-ups).
 - [x] Auth module: argon2id hashing; JWT access tokens (15 min) and rotated refresh tokens (30 days, hashed, reuse detection revokes the family); httpOnly `Secure` `SameSite=Lax` refresh cookie; OTP rules (6 digits, 5 min, 1/60 s and 5/h per phone, per-IP cap); SMS sender behind an interface (console sender in dev until the aggregator is chosen).
-- [x] Platform auth (IP allowlist not built yet): email + password + TOTP required; 12 h refresh; optional IP allowlist.
+- [x] Platform auth: email + password + TOTP required; 12 h refresh; optional IP allowlist.
 - [x] Guards: Throttle (global, per IP, Redis) → Auth (shop, platform and support tokens) → Tenant (`@TenantRoute`: slug → membership or support session, entitlement incl. pause, lifecycle, permission, `money`, `limit`) → `@Idempotent()` interceptor. Audit stays explicit in services (same transaction) instead of an interceptor. Original task: Guards in pipeline order: Throttler (Redis) → Auth (`@Public()` opt-out) → Tenant (slug → tenant, membership, branch scope; platform routes → platform user) → Entitlement (`@Requires({ feature, limit })` via `@devengine/core` resolver, incl. global pause) → Lifecycle (writes blocked when read-only/locked) → Permission (role keys) → Idempotency interceptor → Zod pipe → Audit interceptor.
 - [x] `@TenantRoute({...})` (the `@Requires` of the plan) and the error codes `feature_locked`, `feature_paused`, `limit_reached`, `tenant_read_only`, `tenant_locked`, `forbidden`.
 - [x] Idempotency: key + request hash stored in the same transaction as the action; replay returns the stored response; different body → `422 idempotency_mismatch`; in-flight → `409 idempotency_in_progress`; kept 7 days (cleanup job).
@@ -58,8 +58,8 @@ Platform tables have no `tenant_id` RLS policy; they are reached only through `P
 
 - [x] Sign-up → OTP → application → Super Admin approves → owner signs in → `/t/:slug/context` returns entitlements identical to the prototype's for that plan. (`test/onboarding.spec.ts` + browser run, 11 Dec 2026)
 - [x] Super Admin: plans, add-ons, overrides, feature pause/resume, shops, audit work on real data (web in API mode). (`test/platform-admin.spec.ts` + browser run, 11 Dec 2026)
-- [ ] Isolation suite and RLS check pass in CI.
-- [ ] Deployed to staging and demoed.
+- [x] Isolation suite and RLS check pass in CI. (GitHub Actions, branches `backend-frontend` and `backend-only`, 11 Dec 2026)
+- [ ] Deployed to staging and demoed. *(Moved to H10: no server yet, owner's decision.)*
 
 ## Notes
 
@@ -85,3 +85,22 @@ Not built yet: billing for a plan change (proration invoice, H8); SMS to the own
 - Web: Settings (5 server tabs), Team (invite shows the setup link once), `/workspace/invite` page, Shop 360 Support tab (request, emergency, withdraw, end; polls while waiting), owner's consent bar in the connected shop (allow / decline / end).
 How it was checked: `test/access.spec.ts` (22 tests incl. a 6-way parallel idempotency race, PIN lockout + reset, revoked till, support consent/emergency/end/never-other-shop, settings validation + defaultLang + reserved slugs, invite → accept → TOTP setup, disable revokes refresh, OpenAPI, throttle 429) and new guard unit tests; backend 164/164; web 242/242; RLS check; browser run on a throwaway database (settings save + reload, reserved slug refused, invite link → accept on a phone → 2FA setup, support request → owner allows on a phone → active → owner ends → gone, audit lines, 390 px for Team and Settings), no console errors. The browser run found one bug (invite page showed "invalid" after a successful accept), fixed.
 Deferred: the web "view the shop as support" screen (the API token works; opening the shop UI with it comes with H2's shop modules); till PIN-pad screen in the web (with the POS in H3); feature flags, announcements and support tickets; SMS to the owner about support requests (H7).
+
+**15 Dec 2026, leftovers done.** Migration `20261215100000_engage`.
+- Feature flags (off / listed shops / % of shops / all) reach the shop in `/context`; announcements (audience, schedule, English + Bangla, banner with a close button that follows the person across devices); support tickets (shop Help page ↔ Super Admin Support desk, internal notes hidden by the database itself, reply deadline by priority); `PATCH /me/prefs` syncs language and closed announcements; Super Admin IP allowlist (can't lock yourself out) and session length.
+- "View the shop as support": Super Admin → Shop 360 → Support access → Open the shop (new tab, black bar on top, short support tokens). Ending the session closes the shop in that tab.
+How it was checked: `test/engage.spec.ts`; browser run on a throwaway database: flag, announcement shown in the shop, ticket and reply both ways, support request → owner allows → shop opens → ended, language follows to another browser.
+Still for later steps: till PIN pad (H3), SMS to the owner about support requests (H7).
+
+**16 Dec 2026, Super Admin completed.** Migration `20261222090000_super_admin`.
+- Applications: papers (photo or PDF, 10 MB) kept in `FILES_DIR`, opened through the API with an audit line; "Request documents" → the applicant answers on their page; licence no. and BIN shown; what was sent by SMS and email is listed, with "not sent" while no provider is set up.
+- Accounts: `/workspace/account`, forgot password (by email once set up), an owner makes a password link or resets 2FA for a teammate.
+- Shop 360: Staff (reset sign-in), Notes (pin), Activity, Data (copy, planned deletion). Health and last active from `shop_activity`.
+- Audit: `GET /platform/audit` pages the whole log with filters; export up to 20,000 lines.
+- Settings: Sign-ups, Getting paid, SMS & email, Support replies, System (server, queues, test messages).
+How it was checked: `test/applications.spec.ts` (11), `test/super-admin.spec.ts` (15), and a browser walk at 1280 and 390 px.
+Waiting for accounts: SMS and email delivery, online payment of bills.
+
+**16 Dec 2026, Settings → Problems.** `GET /platform/problems`, `POST /platform/problems/fixed` (settings.edit), public `POST /problems/screen` (30 an hour per address). Rows are removed after 90 days without happening again. Tests: `test/problems.spec.ts`.
+
+**16 Dec 2026, Database (ADR-012).** `GET /platform/database`, `GET …/tables/:name`, `POST …/unlock` (password and reason, 30 minutes), then with `x-database-key`: `POST …/tables/:name/rows|row|save|delete|export` and `POST …/export` (everything, ZIP). Owner only. What may be changed in each table: `modules/database/table-rules.ts`.

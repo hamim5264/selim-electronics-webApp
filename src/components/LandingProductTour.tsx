@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { G, Glyph, SceneDashboard, SceneInventory, SceneLive, ScenePOS, SceneRegister, SceneReports } from "./LandingTourScenes";
+import { say, siteHost } from "../brand";
 
 /*
  * Landing-page product tour.
@@ -17,11 +18,11 @@ const H = 760;
 
 type Chapter = { id: string; label: string; title: string; caption: string; url: string; duration: number };
 
-const TENANT_URL = "devenginepos.com/selim-electronics/admin";
+const TENANT_URL = `${siteHost}/selim-electronics/admin`;
 
 const CHAPTERS: readonly Chapter[] = [
-  { id: "register", label: "Register", title: "Register your business", caption: "Pick a plan, name your business and reserve your own workspace URL in a couple of minutes.", url: "devenginepos.com/signup", duration: 8000 },
-  { id: "live", label: "Go live", title: "Get verified and go live", caption: "DevEngine reviews your documents, provisions a private workspace and starts your 14-day trial.", url: "devenginepos.com/signup/review", duration: 6200 },
+  { id: "register", label: "Register", title: "Register your business", caption: "Pick a plan, name your business and reserve your own workspace URL in a couple of minutes.", url: `${siteHost}/signup`, duration: 8000 },
+  { id: "live", label: "Go live", title: "Get verified and go live", caption: "DevEngine reviews your documents, provisions a private workspace and starts your 30-day trial.", url: `${siteHost}/signup/review`, duration: 6200 },
   { id: "dashboard", label: "Dashboard", title: "See the whole business at once", caption: "Sales, stock, orders and customer dues update together on one live dashboard.", url: `${TENANT_URL}/dashboard`, duration: 6500 },
   { id: "pos", label: "Sell", title: "Ring up a sale in seconds", caption: "Tap or scan products, take cash, bKash, Nagad or card, and send the receipt.", url: `${TENANT_URL}/pos`, duration: 9000 },
   { id: "inventory", label: "Stock", title: "Stock that updates itself", caption: "Every sale moves stock automatically, and low-stock alerts turn into purchase orders in one click.", url: `${TENANT_URL}/inventory`, duration: 7000 },
@@ -174,7 +175,7 @@ export default function LandingProductTour({ onStartTrial }: { onStartTrial: () 
   const Scene = SCENES[chapter.id];
 
   return (
-    <section id="tour" ref={rootRef} aria-label="DevEngine POS product walkthrough" className="relative pb-20 sm:pb-24">
+    <section id="tour" ref={rootRef} aria-label={say("DevEngine POS product walkthrough")} className="relative pb-20 sm:pb-24">
       <div className="pointer-events-none absolute inset-x-[6%] top-[8%] h-[70%] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(0,212,240,0.20),rgba(0,169,204,0.10)_45%,transparent_70%)] blur-3xl" />
 
       {/* Desktop monitor */}
@@ -230,7 +231,7 @@ export default function LandingProductTour({ onStartTrial }: { onStartTrial: () 
             <div key={chapter.id} className="tour-caption min-w-0" aria-live="polite">
               <div className="text-[12px] font-bold uppercase tracking-[0.16em] text-cyan-700">Step {clock.chapter + 1} of {CHAPTERS.length}</div>
               <div className="mt-1 text-[clamp(1.25rem,2.2vw,1.6rem)] font-black tracking-tight text-slate-950">{chapter.title}</div>
-              <p className="mt-1 max-w-xl text-[15px] leading-relaxed text-slate-600">{chapter.caption}</p>
+              <p className="mt-1 max-w-xl text-[15px] leading-relaxed text-slate-600">{say(chapter.caption)}</p>
             </div>
           </div>
           <button type="button" onClick={onStartTrial} className="hidden shrink-0 items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-[14px] font-bold text-slate-900 shadow-sm transition hover:border-slate-950 sm:inline-flex">

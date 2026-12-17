@@ -9,12 +9,21 @@ import { buildOpenApi } from "./openapi.js";
 @Controller("docs")
 export class DocsController {
   private doc?: Record<string, unknown>;
+  private openDoc?: Record<string, unknown>;
 
   constructor(
     @Inject(DiscoveryService) private readonly discovery: DiscoveryService,
     @Inject(MetadataScanner) private readonly scanner: MetadataScanner,
     @Inject(ENV) private readonly env: Env,
   ) {}
+
+  /** The open API alone, for whoever writes software with a shop's key: always there. */
+  @Public()
+  @Get("open")
+  open() {
+    this.openDoc ??= buildOpenApi(this.discovery, this.scanner, this.env.APP_VERSION, "open");
+    return this.openDoc;
+  }
 
   @Public()
   @Get()

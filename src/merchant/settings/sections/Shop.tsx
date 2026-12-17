@@ -5,6 +5,7 @@ import { mockStore } from "../../../data/mock/store";
 import { useShopRun } from "../../../data/shop/actions";
 import { BIN_RE, VAT_RATES, saveSettingsTx, savePaymentsTx, saveTaxTx } from "../../../data/shop/config";
 import { fail } from "../../../data/shop/base";
+import { shopConnected } from "../../../data/shop/connected";
 import { useShop } from "../../../data/shop/store";
 import type { ShopSettings, Tender, VatStatus, WalletKey } from "../../../data/shop/types";
 import type { Branch, Register, Vertical } from "../../../data/types";
@@ -19,8 +20,10 @@ import { Dialog } from "../../../ui/Sheet";
 import { useConfirm } from "../../../ui/Confirm";
 import { useToast } from "../../../ui/Toast";
 import { VERTICAL_LABEL } from "../../../workspace/kit";
-import { Card, PlanNote } from "../../kit";
+import { Card, PlanNote, useMerchantNav } from "../../kit";
 import { useSectionForm } from "..";
+import { shrink, toDataUrl } from "../../../ui/picture";
+import PicturePicker from "../../../ui/PicturePicker";
 
 const DAYS: [string, string][] = [["Sunday", "রবিবার"], ["Monday", "সোমবার"], ["Tuesday", "মঙ্গলবার"], ["Wednesday", "বুধবার"], ["Thursday", "বৃহস্পতিবার"], ["Friday", "শুক্রবার"], ["Saturday", "শনিবার"]];
 const PHONE_RE = /^(?:\+?880|0)1[3-9]\d{8}$/;
@@ -28,12 +31,11 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 export const Err = ({ children }: { children?: string | null }) => (children ? <p role="alert" className="text-[12.5px] font-medium text-red-600">{children}</p> : null);
 
 // ── business ─────────────────────────────────────────────────────────────────────
-type Biz = Pick<ShopSettings, "nameEn" | "nameBn" | "logo" | "phone" | "address" | "business">;
+type Biz = Pick<ShopSettings, "nameEn" | "nameBn" | "logo" | "favicon" | "phone" | "address" | "business">;
 export function BusinessSection() {
   const { tr, bn } = useLocale();
   const { tenant } = useEntitlement();
-  const run = useShopRun();
-  const f = useSectionForm<Biz & { vertical: string }>("business", s => ({ nameEn: s.nameEn, nameBn: s.nameBn, logo: s.logo, phone: s.phone, address: s.address, business: s.business, vertical: "" }));
+  const f = useSectionForm<Biz & { vertical: string }>("business", s => ({ nameEn: s.nameEn, nameBn: s.nameBn, logo: s.logo, favicon: s.favicon, phone: s.phone, address: s.address, business: s.business, vertical: "" }));
   const vertical = useShop(d => d.vertical);
   const [v, setV] = [f.value, f.setValue];
   const vert = v.vertical || vertical;
@@ -46,46 +48,46 @@ export function BusinessSection() {
     hours: b.hours.some(h => !h.closed && h.open >= h.close) ? tr("Closing time must be after opening time", "বন্ধের সময় খোলার পরে হতে হবে") : null,
   };
   const bad = Object.values(errors).some(Boolean);
-  const save = () => {
+  const save = async () => {
     if (bad) return;
-    const ok = f.save((d, x, base, c) => {
+    const ok = await f.save((d, x, base, c) => {
       const { vertical: nv, ...rest } = x;
       const next = saveSettingsTx(d, "business", rest, base, c);
       return nv && nv !== d.vertical ? { ...next, vertical: nv } : next;
-    });
-    if (ok) mockStore.updateTenant(tenant.slug, t => ({ ...t, name: v.nameEn.trim(), nameBn: v.nameBn.trim() || t.nameBn, vertical: (vert as Vertical) ?? t.vertical, ownerName: b.ownerName.trim() || t.ownerName }));
-    void run;
+    }, undefined, ({ vertical: _, ...rest }) => rest);
+    if (ok && !shopConnected) mockStore.updateTenant(tenant.slug, t => ({ ...t, name: v.nameEn.trim(), nameBn: v.nameBn.trim() || t.nameBn, vertical: (vert as Vertical) ?? t.vertical, ownerName: b.ownerName.trim() || t.ownerName }));
   };
-  const onLogo = (file: File | undefined) => {
-    if (!file) return;
-    if (file.size > 300_000) return;
-    const r = new FileReader();
-    r.onload = () => setV({ ...v, logo: String(r.result) });
-    r.readAsDataURL(file);
+  // kept in the settings themselves, so receipts print without a connection: small enough for that
+  const pick = (k: "logo" | "favicon") => async (file: File) => {
+    const size = k === "logo" ? { w: 600, h: 300 } : { w: 192, h: 192 };
+    let url = await toDataUrl(await shrink(file, { ...size, type: "image/png" }));
+    if (url.length > 400_000) url = await toDataUrl(await shrink(file, { ...size, type: "image/jpeg" })); // a photo, not a drawing
+    setV(x => ({ ...x, [k]: url }));
   };
+  const words = { upload: tr("Upload", "আপলোড"), change: tr("Change", "বদলান"), remove: tr("Remove", "সরান"), unreadable: tr("This file isn't a picture we can read. Use a JPG, PNG or WebP.", "এই ফাইলটি পড়া যায় না। JPG, PNG বা WebP দিন।") };
+  const tile = (src: string | undefined, small = false) => (
+    <span className={`flex items-center justify-center overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50 ${small ? "h-16 w-16 p-2.5" : "h-16 w-24 p-1.5"}`}>
+      {src ? <img src={src} alt="" className="h-full w-full object-contain" /> : <span className="text-[20px] font-bold text-neutral-400">{v.nameEn.slice(0, 1)}</span>}
+    </span>
+  );
   return (
     <fieldset disabled={!f.writable} className="space-y-4">
       <Card title={tr("Shop", "দোকান")}>
         <div className="space-y-3">
-          <div className="flex items-center gap-4">
-            <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50">
-              {v.logo ? <img src={v.logo} alt="" className="h-full w-full object-contain" /> : <span className="text-[20px] font-bold text-neutral-400">{v.nameEn.slice(0, 1)}</span>}
-            </span>
-            <div className="flex flex-wrap gap-2">
-              <label className="inline-flex h-10 cursor-pointer items-center rounded-xl border border-neutral-200 px-3.5 text-[13px] font-semibold hover:border-black">
-                {tr("Upload logo", "লোগো আপলোড")}<input type="file" accept="image/png,image/jpeg,image/svg+xml" className="sr-only" onChange={e => onLogo(e.target.files?.[0])} />
-              </label>
-              {v.logo && <Button variant="ghost" onClick={() => setV({ ...v, logo: undefined })}>{tr("Remove", "সরান")}</Button>}
-            </div>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <PicturePicker label={tr("Logo", "লোগো")} has={!!v.logo} preview={tile(v.logo)} text={words} onPick={pick("logo")} onRemove={() => setV({ ...v, logo: undefined })}
+              hint={tr("On your website, receipts and invoices, and when somebody shares your link.", "আপনার ওয়েবসাইট, রসিদ ও চালানে, আর কেউ লিংক শেয়ার করলে দেখাবে।")} />
+            <PicturePicker label={tr("Tab icon (favicon)", "ট্যাব আইকন (ফেভিকন)")} has={!!v.favicon} preview={tile(v.favicon, true)} text={words} onPick={pick("favicon")} onRemove={() => setV({ ...v, favicon: undefined })}
+              hint={tr("The small square picture in the browser tab of your website. Without one, your logo is used.", "ওয়েবসাইটের ব্রাউজার ট্যাবে ছোট চারকোনা ছবি। না দিলে লোগো দেখাবে।")} />
           </div>
-          <p className="text-[12px] text-neutral-500">{tr("PNG, JPG or SVG under 300 KB. Shown on receipts and invoices.", "৩০০ KB-এর কম PNG, JPG বা SVG। রসিদ ও চালানে দেখাবে।")}</p>
+          <p className="text-[12px] text-neutral-500">{tr("Press Save to show them to everybody.", "সবাইকে দেখাতে সেভ চাপুন।")}</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <TextInput label={tr("Shop name (English)", "দোকানের নাম (ইংরেজি)")} value={v.nameEn} onChange={e => setV({ ...v, nameEn: e.target.value })} error={errors.nameEn ?? undefined} />
             <TextInput label={tr("Shop name (Bangla)", "দোকানের নাম (বাংলা)")} value={v.nameBn} onChange={e => setV({ ...v, nameBn: e.target.value })} />
             <TextInput label={tr("Legal name", "আইনি নাম")} value={b.legalName} onChange={e => setB({ legalName: e.target.value })} />
             <TextInput label={tr("Trade licence number", "ট্রেড লাইসেন্স নম্বর")} value={b.tradeLicence} onChange={e => setB({ tradeLicence: toAsciiDigits(e.target.value) })} />
             <TextInput label={tr("Owner", "মালিক")} value={b.ownerName} onChange={e => setB({ ownerName: e.target.value })} />
-            <Select label={tr("Business type", "ব্যবসার ধরন")} value={vert} onChange={x => setV({ ...v, vertical: x })} options={Object.entries(VERTICAL_LABEL).map(([value, label]) => ({ value, label }))} />
+            {!shopConnected && <Select label={tr("Business type", "ব্যবসার ধরন")} value={vert} onChange={x => setV({ ...v, vertical: x })} options={Object.entries(VERTICAL_LABEL).map(([value, label]) => ({ value, label }))} />}
             <TextInput label={tr("Phone", "ফোন")} inputMode="tel" value={v.phone} onChange={e => setV({ ...v, phone: toAsciiDigits(e.target.value) })} error={errors.phone ?? undefined} />
             <TextInput label={tr("Email", "ইমেইল")} type="email" value={b.email} onChange={e => setB({ email: e.target.value.trim() })} error={errors.email ?? undefined} />
           </div>
@@ -119,7 +121,7 @@ export function BusinessSection() {
         </ul>
         <Err>{errors.hours}</Err>
       </Card>
-      <StickySaveBar dirty={f.dirty} onSave={save} onDiscard={f.discard} />
+      <StickySaveBar dirty={f.dirty} saving={f.saving} onSave={save} onDiscard={f.discard} />
     </fieldset>
   );
 }
@@ -254,7 +256,8 @@ export function TaxSection() {
   const changed = v.vat.status !== savedStatus;
   const binErr = v.vat.status === "vat" && !BIN_RE.test(v.vat.bin ?? "") ? tr("A BIN is 13 digits", "BIN ১৩ অঙ্কের") : null;
   const dateErr = changed && !v.effectiveFrom ? tr("Pick the date the new status takes effect", "নতুন অবস্থা কবে থেকে কার্যকর, তারিখ দিন") : null;
-  const save = () => { if (binErr || dateErr) return; f.save((d, x, base, c) => saveTaxTx(d, { vat: x.vat, tax: { circle: x.tax.circle, division: x.tax.division, sdRate: x.tax.sdRate, efdMode: x.tax.efdMode }, buyerInfoThreshold: x.buyerInfoThreshold, effectiveFrom: x.effectiveFrom ? new Date(x.effectiveFrom).toISOString() : undefined }, base, c)); };
+  const input = (x: TaxForm) => ({ vat: x.vat, tax: { circle: x.tax.circle, division: x.tax.division, sdRate: x.tax.sdRate, efdMode: x.tax.efdMode }, buyerInfoThreshold: x.buyerInfoThreshold, effectiveFrom: x.effectiveFrom ? new Date(x.effectiveFrom).toISOString() : undefined });
+  const save = () => { if (binErr || dateErr) return; void f.save((d, x, base, c) => saveTaxTx(d, input(x), base, c), undefined, input); };
   const STATUS: Record<VatStatus, string> = { none: tr("Not registered", "নিবন্ধিত নয়"), turnover: tr("Turnover tax", "টার্নওভার কর"), vat: tr("VAT registered", "ভ্যাট নিবন্ধিত") };
   return (
     <fieldset disabled={!f.writable} className="space-y-4">
@@ -304,7 +307,7 @@ export function TaxSection() {
           </ul>
         </Card>
       )}
-      <StickySaveBar dirty={f.dirty} onSave={save} onDiscard={f.discard} />
+      <StickySaveBar dirty={f.dirty} saving={f.saving} onSave={save} onDiscard={f.discard} />
     </fieldset>
   );
 }
@@ -317,13 +320,15 @@ const METHODS: { key: keyof Omit<ShopSettings["payments"], "walletNumber" | "qrI
 type PayForm = { payments: ShopSettings["payments"]; pay: ShopSettings["pay"]; mdr: ShopSettings["mdr"]; newSecret: string };
 export function PaymentsSection() {
   const { tr, bn } = useLocale();
+  const { go } = useMerchantNav();
   const ent = useEntitlement();
   const f = useSectionForm<PayForm>("payments", s => ({ payments: s.payments, pay: s.pay, mdr: s.mdr, newSecret: "" }));
   const { value: v, setValue: setV } = f;
   const order = [...v.pay.order.filter(m => METHODS.some(x => x.key === m)), ...METHODS.map(m => m.key).filter(k => !v.pay.order.includes(k as Tender))] as Tender[];
   const move = (i: number, by: number) => { const o = [...order]; const j = i + by; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; setV({ ...v, pay: { ...v.pay, order: o } }); };
   const walletErr = (k: WalletKey) => v.payments[k] && v.pay.wallets[k].number && !/^01[3-9]\d{8}$/.test(v.pay.wallets[k].number) ? tr("01XXXXXXXXX", "০১XXXXXXXXX") : undefined;
-  const save = () => f.save((d, x, base, c) => { if (!METHODS.some(m => x.payments[m.key])) fail("invalid", "Keep at least one payment method on"); return savePaymentsTx(d, { payments: x.payments, pay: x.pay, mdr: x.mdr, newSecret: x.newSecret }, base, c); });
+  const save = () => void f.save((d, x, base, c) => { if (!METHODS.some(m => x.payments[m.key])) fail("invalid", "Keep at least one payment method on"); return savePaymentsTx(d, { payments: x.payments, pay: x.pay, mdr: x.mdr, newSecret: x.newSecret }, base, c); },
+    undefined, x => ({ payments: x.payments, pay: { order, wallets: x.pay.wallets, cardBank: x.pay.cardBank, requireTrx: x.pay.requireTrx }, mdr: x.mdr }));
   const onQr = (file?: File) => { if (!file || file.size > 300_000) return; const r = new FileReader(); r.onload = () => setV({ ...v, payments: { ...v.payments, qrImage: String(r.result) } }); r.readAsDataURL(file); };
   const gateway = ent.can("storefront.online_payment");
   return (
@@ -344,7 +349,7 @@ export function PaymentsSection() {
                   <div className="min-w-0 flex-1"><Toggle checked={on} onChange={x => setV({ ...v, payments: { ...v.payments, [m.key]: x } })} label={bn ? m.bn : m.en} /></div>
                 </div>
                 {on && (
-                  <div className="grid gap-3 pl-10 sm:grid-cols-3">
+                  <div className="grid gap-3 pl-10 xl:grid-cols-3">
                     {wallet && <>
                       <TextInput label={tr("Merchant number", "মার্চেন্ট নম্বর")} inputMode="tel" value={v.pay.wallets[wallet].number} error={walletErr(wallet)} onChange={e => setV({ ...v, pay: { ...v.pay, wallets: { ...v.pay.wallets, [wallet]: { ...v.pay.wallets[wallet], number: toAsciiDigits(e.target.value).replace(/\D/g, "") } } } })} />
                       <Select label={tr("Account type", "অ্যাকাউন্টের ধরন")} value={v.pay.wallets[wallet].type} onChange={x => setV({ ...v, pay: { ...v.pay, wallets: { ...v.pay.wallets, [wallet]: { ...v.pay.wallets[wallet], type: x as "personal" | "merchant" } } } })} options={[{ value: "merchant", label: tr("Merchant", "মার্চেন্ট") }, { value: "personal", label: tr("Personal", "পার্সোনাল") }]} />
@@ -359,7 +364,7 @@ export function PaymentsSection() {
                     {k !== "cash" && (
                       <TextInput label={tr("Fee (MDR) %", "ফি (MDR) %")} inputMode="decimal" value={String(v.mdr[k] ?? 0)} hint={tr("For net revenue reports", "নিট আয়ের রিপোর্টে")} onChange={e => setV({ ...v, mdr: { ...v.mdr, [k]: Number(toAsciiDigits(e.target.value).replace(/[^\d.]/g, "")) || 0 } })} />
                     )}
-                    {k !== "cash" && k !== "bangla_qr" && (
+                    {k !== "cash" && k !== "bangla_qr" && !shopConnected /* always asked for */ && (
                       <label className="flex items-center gap-2 self-end pb-2 text-[13px]"><input type="checkbox" className="h-5 w-5 accent-black" checked={!!v.pay.requireTrx[k]} onChange={e => setV({ ...v, pay: { ...v.pay, requireTrx: { ...v.pay.requireTrx, [k]: e.target.checked } } })} />{tr("Require transaction ID", "ট্রানজেকশন আইডি লাগবে")}</label>
                     )}
                   </div>
@@ -369,7 +374,10 @@ export function PaymentsSection() {
           })}
         </ul>
       </Card>
-      <Card title={tr("Online payment gateway (SSLCommerz)", "অনলাইন পেমেন্ট গেটওয়ে (SSLCommerz)")} subtitle={tr("Demo: no real payments are taken.", "ডেমো: আসল পেমেন্ট নেওয়া হয় না।")}>
+      {shopConnected && <Card title={tr("Online payment (SSLCommerz)", "অনলাইন পেমেন্ট (SSLCommerz)")} subtitle={tr("For orders on your website. Its keys are with the online store's settings.", "ওয়েবসাইটের অর্ডারের জন্য। এর কী অনলাইন স্টোরের সেটিংসে আছে।")}>
+        <Button size="sm" variant="secondary" onClick={() => go("online-store/settings")}>{tr("Open online store settings", "অনলাইন স্টোরের সেটিংস খুলুন")}</Button>
+      </Card>}
+      {!shopConnected && <Card title={tr("Online payment gateway (SSLCommerz)", "অনলাইন পেমেন্ট গেটওয়ে (SSLCommerz)")} subtitle={tr("Demo: no real payments are taken.", "ডেমো: আসল পেমেন্ট নেওয়া হয় না।")}>
         {!gateway ? <PlanNote>{tr("Online payment needs a higher plan", "অনলাইন পেমেন্টের জন্য বড় প্ল্যান লাগবে")}</PlanNote> : (
           <div className="grid gap-3 sm:grid-cols-2">
             <TextInput label={tr("Store ID", "স্টোর আইডি")} value={v.pay.gateway.storeId} onChange={e => setV({ ...v, pay: { ...v.pay, gateway: { ...v.pay.gateway, storeId: e.target.value.trim() } } })} />
@@ -381,8 +389,8 @@ export function PaymentsSection() {
             </div>
           </div>
         )}
-      </Card>
-      <StickySaveBar dirty={f.dirty} onSave={save} onDiscard={f.discard} />
+      </Card>}
+      <StickySaveBar dirty={f.dirty} saving={f.saving} onSave={save} onDiscard={f.discard} />
     </fieldset>
   );
 }

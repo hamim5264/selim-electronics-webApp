@@ -74,7 +74,7 @@
 - [x] `npm run db:up && npm run db:migrate && npm run dev:api` → `curl localhost:3000/api/v1/health` returns 200 with Postgres and Redis up.
 - [x] `npm run test:api` passes, including the isolation suite, the roles test and the no-leak test.
 - [x] Turning off RLS on `branches` (in a scratch database) makes both the RLS check and the isolation suite fail. (Proves the guard rails bite.)
-- [ ] CI is green on a pushed branch. *(Not run yet: nothing has been pushed; the owner decides when.)*
+- [x] CI is green on a pushed branch. (GitHub Actions on `backend-frontend` and `backend-only`, 11 Dec 2026)
 
 ---
 

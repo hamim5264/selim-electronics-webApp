@@ -4,6 +4,7 @@ import { useEntitlement } from "../../entitlements";
 import { useLocale } from "../../i18n";
 import { toAsciiDigits } from "../../i18n/format";
 import { useShopRun } from "../../data/shop/actions";
+import { useRoleAllows, useSeesCost } from "../access";
 import { useShop } from "../../data/shop/store";
 import type { Product } from "../../data/shop/types";
 import { exportTables } from "../../workspace/export";
@@ -21,7 +22,8 @@ export default function ProductList() {
   const { tr, bn, money, num } = useLocale();
   const { go, branchId, branches } = useMerchantNav();
   const { can } = useEntitlement();
-  const writable = useWritable();
+  const writable = useWritable() && useRoleAllows()("products.create");
+  const seesCost = useSeesCost();
   const toast = useToast();
   const run = useShopRun();
   const db = useShop(d => d);
@@ -45,7 +47,7 @@ export default function ProductList() {
       .filter(p => {
         if (!s) return true;
         const kids = db.products.filter(c => c.parentId === p.id);
-        return [p, ...kids].some(x => `${x.nameEn} ${x.nameBn ?? ""} ${x.sku} ${x.barcode ?? ""}`.toLowerCase().includes(s));
+        return [p, ...kids].some(x => `${x.nameEn} ${x.nameBn ?? ""} ${x.sku} ${x.barcode ?? ""} ${x.medicine?.generic ?? ""} ${x.medicine?.manufacturer ?? ""}`.toLowerCase().includes(s));
       })
       .sort((a, b) => a.nameEn.localeCompare(b.nameEn));
   }, [db, q, cat, brand, kind, stock, archived, branchId]);
@@ -79,12 +81,12 @@ export default function ProductList() {
     setSel([]);
   };
 
-  const doExport = (f: "csv" | "pdf") => exportTables(f, `products-${new Date().toISOString().slice(0, 10)}`, [{
+  const doExport = (f: "csv" | "pdf" | "xlsx") => exportTables(f, `products-${new Date().toISOString().slice(0, 10)}`, [{
     title: tr("Products", "পণ্য"),
     subtitle: `${db.settings.nameEn} · ${branchText}`,
-    summary: [["Products", String(rows.length)], ["Stock value (cost)", `Tk ${num(Math.round(rows.reduce((s, p) => s + (tracksStock(p) ? stockOf(db, p, branchId) * p.cost : 0), 0) / 100))}`]],
-    columns: [{ header: "Name" }, { header: "SKU" }, { header: "Barcode" }, { header: "Category" }, { header: "Brand" }, { header: "Price", money: true }, { header: "Cost", money: true }, { header: "Stock", align: "right" }],
-    rows: rows.map(p => [p.nameEn, p.sku, p.barcode ?? "", catName(p.categoryId), brandName(p.brandId), p.price, p.cost, tracksStock(p) ? stockOf(db, p, branchId) : ""]),
+    summary: [["Products", String(rows.length)], ...(seesCost ? [["Stock value (cost)", `Tk ${num(Math.round(rows.reduce((s, p) => s + (tracksStock(p) ? stockOf(db, p, branchId) * p.cost : 0), 0) / 100))}`] as [string, string]] : [])],
+    columns: [{ header: "Name" }, { header: "SKU" }, { header: "Barcode" }, { header: "Category" }, { header: "Brand" }, { header: "Price", money: true }, ...(seesCost ? [{ header: "Cost", money: true }] : []), { header: "Stock", align: "right" }],
+    rows: rows.map(p => [p.nameEn, p.sku, p.barcode ?? "", catName(p.categoryId), brandName(p.brandId), p.price, ...(seesCost ? [p.cost] : []), tracksStock(p) ? stockOf(db, p, branchId) : ""]),
   }], { kicker: "Products", landscape: true });
 
   return (

@@ -1,16 +1,17 @@
 // Staff management screens: attendance, leave, payroll (salaries, advances, payslips) and work rules.
 // Plan features: hr.attendance, hr.leave, hr.payroll (Super Admin decides which plans include them).
-import { useMemo, useState } from "react";
-import { errorText, useShopRun } from "../../data/shop/actions";
+import { useEffect, useMemo, useState } from "react";
+import { errorText } from "../../data/shop/actions";
+import { loadHr, shopConnected } from "../../data/shop/connected";
 import { mockNow } from "../../data/mock/store";
 import { toCsv } from "../../data/shop/config";
-import {
-  adjustLineTx, advanceLeft, clockByPinTx, createPayrollTx, daysOfMonth, dayKey, dayState, decideLeaveTx, deletePayrollTx, finalizePayrollTx,
-  giveAdvanceTx, hrMembers, isWorkDay, leaveBalance, monthSummary, payPayrollTx, profileOf, refreshPayrollTx, requestLeaveTx, saveHrSettingsTx,
-  saveProfileTx, setAttendanceTx, type DayState,
-} from "../../data/shop/hr";
+import { advanceLeft, daysOfMonth, dayKey, dayState, hrMembers, hrName, isWorkDay, leaveBalance, monthSummary, profileOf, type DayState } from "../../data/shop/hr";
+import { drawerSession } from "../../data/shop/money";
+import { sectionVersion } from "../../data/shop/config";
+import { useSaving } from "../../data/shop/shopActions";
+import { useStaffActions, type PaidFrom } from "../../data/shop/staffActions";
 import { useShop, useShopTenant } from "../../data/shop/store";
-import type { Allowance, AttendanceStatus, HrSettings, LeaveRequest, PayLine, PayProfile, PayrollRun } from "../../data/shop/types";
+import type { Allowance, AttendanceStatus, HrSettings, LeaveRequest, PayLine, PayProfile, PayrollRun, SalaryAdvance } from "../../data/shop/types";
 import { useEntitlement } from "../../entitlements";
 import { UpgradeCard } from "../../entitlements/ui";
 import { useLocale } from "../../i18n";
@@ -20,10 +21,10 @@ import DataView from "../../ui/DataView";
 import { StatCard, StatusBadge, type Tone } from "../../ui/Display";
 import { MoneyInput, Select, TextInput, Toggle } from "../../ui/Form";
 import Sheet, { Dialog } from "../../ui/Sheet";
-import { EmptyState } from "../../ui/States";
+import { EmptyState, Skeleton } from "../../ui/States";
 import { useConfirm } from "../../ui/Confirm";
 import { useToast } from "../../ui/Toast";
-import { useCan } from "../access";
+import { useActor, useCan } from "../access";
 import { Card, FilterSelect, KV, Textarea, printNode, useMerchantNav, useWritable } from "../kit";
 import { download } from "../settings/sections/General";
 
@@ -70,9 +71,19 @@ export function AttendanceTab() {
   const [kiosk, setKiosk] = useState(false);
   const [cell, setCell] = useState<{ memberId: string; date: string } | null>(null);
   const t = today();
-  const people = hrMembers(db);
+  const tenant = useShopTenant();
+  const toast = useToast();
+  const { member: me } = useActor();
+  // connected mode: a month's days come when it is opened
+  const loaded = !shopConnected || !!db.hrServer?.months[month];
+  useEffect(() => {
+    if (shopConnected && month !== thisMonth()) loadHr(tenant, month).catch(e => toast(errorText(e), "error"));
+  }, [month, tenant.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const locked = !!db.hrServer?.months[month]?.locked; // its payroll is final
+  const team = hrMembers(db);
+  const people = hrMembers(db, month);
   const days = daysOfMonth(month);
-  const todayRows = people.map(m => ({ m, s: dayState(db, m.id, t, t, profileOf(db, m.id)?.joinDate), rec: db.hr.attendance.find(a => a.memberId === m.id && a.date === t) }));
+  const todayRows = team.map(m => ({ m, s: dayState(db, m.id, t, t, profileOf(db, m.id)?.joinDate), rec: db.hr.attendance.find(a => a.memberId === m.id && a.date === t) }));
   const count = (f: (s: DayState) => boolean) => todayRows.filter(r => f(r.s)).length;
   const exportCsv = () => download(`attendance-${month}.csv`, toCsv(
     ["name", ...days, "present", "late", "half_days", "absent", "paid_leave", "unpaid_leave", "overtime_hours"],
@@ -81,27 +92,29 @@ export function AttendanceTab() {
   return (
     <HrGate feature="hr.attendance">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label={tr("In today", "আজ উপস্থিত")} value={`${num(count(s => s === "present" || s === "late" || s === "half_day"))} / ${num(people.length)}`} icon="employees" />
+        <StatCard label={tr("In today", "আজ উপস্থিত")} value={`${num(count(s => s === "present" || s === "late" || s === "half_day"))} / ${num(team.length)}`} icon="employees" />
         <StatCard label={tr("Late today", "আজ দেরি")} value={num(count(s => s === "late"))} icon="clock" />
         <StatCard label={tr("On leave", "ছুটিতে")} value={num(count(s => s === "leave"))} icon="calendar" />
         <StatCard label={tr("Not in yet", "এখনো আসেনি")} value={num(count(s => s === "unmarked"))} icon="alertCircle" />
       </div>
       <Card title={tr("Today", "আজ")} subtitle={isWorkDay(db.hr.settings, t) ? tr(`Shift ${db.hr.settings.shiftStart}–${db.hr.settings.shiftEnd}`, `শিফট ${db.hr.settings.shiftStart}–${db.hr.settings.shiftEnd}`) : tr("Day off", "ছুটির দিন")}
         actions={<Button size="sm" icon="clock" onClick={() => setKiosk(true)}>{tr("Clock in with PIN", "পিন দিয়ে হাজিরা")}</Button>}>
-        {people.length ? (
+        {team.length ? (
           <ul className="divide-y divide-neutral-100">
             {todayRows.map(({ m, s, rec }) => (
               <li key={m.id} className="flex items-center gap-3 py-2.5">
-                <Avatar name={m.name} size={32} />
+                <Avatar src={m.avatar} name={m.name} size={32} />
                 <span className="min-w-0 flex-1"><b className="block truncate text-[13.5px]">{m.name}</b><span className="text-[12px] text-neutral-500">{tr("In", "প্রবেশ")} {time(rec?.in)} · {tr("Out", "প্রস্থান")} {time(rec?.out)}</span></span>
                 <StateBadge s={s} />
-                {edit && <Button size="sm" variant="ghost" onClick={() => setCell({ memberId: m.id, date: t })}>{tr("Edit", "বদলান")}</Button>}
+                {edit && !(shopConnected && m.id === me.id) && <Button size="sm" variant="ghost" onClick={() => setCell({ memberId: m.id, date: t })}>{tr("Edit", "বদলান")}</Button>}
               </li>
             ))}
           </ul>
         ) : <EmptyState icon="employees" title={tr("No staff on the sheet yet", "এখনো কোনো স্টাফ নেই")} body={tr("Invite staff first. The owner isn't on the attendance sheet.", "আগে স্টাফ আমন্ত্রণ করুন। মালিক হাজিরা শিটে থাকেন না।")} />}
       </Card>
-      <Card title={tr("Monthly sheet", "মাসিক শিট")} actions={<div className="flex gap-2"><FilterSelect label={tr("Month", "মাস")} value={month} onChange={setMonth} options={lastMonths(12).map(m => ({ value: m, label: monthLabel(m, bn) }))} /><Button size="sm" variant="secondary" icon="arrowDown" onClick={exportCsv}>CSV</Button></div>}>
+      <Card title={tr("Monthly sheet", "মাসিক শিট")} actions={<div className="flex gap-2"><FilterSelect label={tr("Month", "মাস")} value={month} onChange={setMonth} options={lastMonths(12).map(m => ({ value: m, label: monthLabel(m, bn) }))} /><Button size="sm" variant="secondary" icon="arrowDown" disabled={!loaded} onClick={exportCsv}>CSV</Button></div>}>
+        {locked && <p className="mb-3 rounded-xl bg-neutral-100 px-3 py-2 text-[12.5px] text-neutral-700">{tr("The payroll of this month is final, so its days can't change any more.", "এই মাসের পেরোল চূড়ান্ত, তাই দিনগুলো আর বদলানো যাবে না।")}</p>}
+        {!loaded ? <Skeleton className="h-40 w-full" /> : <>
         <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
           <table className="w-max min-w-full border-separate border-spacing-0.5 text-[11.5px]">
             <thead>
@@ -121,7 +134,7 @@ export function AttendanceTab() {
                       const s = dayState(db, m.id, d, t, profileOf(db, m.id)?.joinDate);
                       return (
                         <td key={d}>
-                          <button type="button" disabled={!edit || d > t || s === "leave"} onClick={() => setCell({ memberId: m.id, date: d })} title={`${d} · ${bn ? STATE[s].bn : STATE[s].en}`}
+                          <button type="button" disabled={!edit || locked || d > t || s === "leave" || (shopConnected && m.id === me.id)} onClick={() => setCell({ memberId: m.id, date: d })} title={`${d} · ${bn ? STATE[s].bn : STATE[s].en}`}
                             className={`tap-dense flex h-8 w-8 items-center justify-center rounded-md text-[11px] font-bold ${STATE[s].cell} disabled:cursor-default`}>{STATE[s].short}</button>
                         </td>
                       );
@@ -136,6 +149,7 @@ export function AttendanceTab() {
         <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-neutral-500">
           {(["present", "late", "half_day", "absent", "leave", "off", "holiday"] as DayState[]).map(s => <span key={s} className="flex items-center gap-1.5"><span className={`flex h-5 w-5 items-center justify-center rounded text-[10px] font-bold ${STATE[s].cell}`}>{STATE[s].short}</span>{bn ? STATE[s].bn : STATE[s].en}</span>)}
         </p>
+        </>}
       </Card>
       {kiosk && <KioskDialog onClose={() => setKiosk(false)} />}
       {cell && <DayDialog {...cell} onClose={() => setCell(null)} />}
@@ -143,25 +157,34 @@ export function AttendanceTab() {
   );
 }
 
-/** A shared tablet at the counter: staff type their own PIN to clock in or out. */
+/** A shared tablet at the counter: staff type their own PIN to clock in or out. The server needs to know whose PIN it is. */
 function KioskDialog({ onClose }: { onClose: () => void }) {
   const { tr } = useLocale();
-  const run = useShopRun();
+  const actions = useStaffActions();
+  const [busy, setBusy] = useState(false);
+  const people = useShop(d => hrMembers(d));
+  const [who, setWho] = useState("");
+  const ready = (pin: string) => pin.length >= 4 && (!shopConnected || !!who);
   const [pin, setPin] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const submit = () => {
+  const submit = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
-      const r = run((d, ctx) => clockByPinTx(d, pin, ctx));
-      setMsg({ ok: true, text: r.action === "in" ? tr(`${r.member.name} clocked in at ${time(r.record.in)}${r.record.status === "late" ? " (late)" : ""}`, `${r.member.name} ${time(r.record.in)}-এ প্রবেশ করেছেন`) : tr(`${r.member.name} clocked out at ${time(r.record.out)}`, `${r.member.name} ${time(r.record.out)}-এ বের হয়েছেন`) });
+      const r = await actions.clockByPin(who, pin);
+      setMsg({ ok: true, text: r.action === "in" ? tr(`${r.name} clocked in at ${time(r.record.in)}${r.record.status === "late" ? " (late)" : ""}`, `${r.name} ${time(r.record.in)}-এ প্রবেশ করেছেন`) : tr(`${r.name} clocked out at ${time(r.record.out)}`, `${r.name} ${time(r.record.out)}-এ বের হয়েছেন`) });
+      setWho("");
     } catch (e) { setMsg({ ok: false, text: errorText(e) }); }
+    setBusy(false);
     setPin("");
   };
   return (
-    <Dialog open onClose={onClose} title={tr("Clock in or out", "হাজিরা দিন")} footer={<><Button variant="ghost" onClick={onClose}>{tr("Close", "বন্ধ")}</Button><Button disabled={pin.length < 4} onClick={submit}>{tr("Clock in / out", "প্রবেশ / প্রস্থান")}</Button></>}>
+    <Dialog open onClose={onClose} title={tr("Clock in or out", "হাজিরা দিন")} footer={<><Button variant="ghost" onClick={onClose}>{tr("Close", "বন্ধ")}</Button><Button loading={busy} disabled={!ready(pin)} onClick={() => void submit()}>{tr("Clock in / out", "প্রবেশ / প্রস্থান")}</Button></>}>
       <div className="space-y-3">
-        <TextInput label={tr("Your PIN", "আপনার পিন")} type="password" inputMode="numeric" autoFocus maxLength={6} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ""))} onKeyDown={e => e.key === "Enter" && pin.length >= 4 && submit()} />
+        {shopConnected && <Select label={tr("Who are you?", "আপনি কে?")} value={who} onChange={v => { setWho(v); setMsg(null); }} options={[{ value: "", label: tr("Choose your name", "আপনার নাম বাছুন") }, ...people.map(m => ({ value: m.id, label: m.name }))]} />}
+        <TextInput label={tr("Your PIN", "আপনার পিন")} type="password" inputMode="numeric" autoComplete="off" autoFocus={!shopConnected} maxLength={6} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ""))} onKeyDown={e => { if (e.key === "Enter" && ready(pin)) void submit(); }} />
         {msg && <p role="status" className={`rounded-xl px-3 py-2 text-[13px] font-medium ${msg.ok ? "bg-black text-white" : "border border-black text-black"}`}>{msg.text}</p>}
-        <p className="text-[12px] text-neutral-500">{tr("Demo PINs: Arif 2580, Shirin 1357.", "ডেমো পিন: আরিফ ২৫৮০, শিরিন ১৩৫৭।")}</p>
+        <p className="text-[12px] text-neutral-500">{shopConnected ? tr("Set your PIN in your own menu, top right, when you are signed in.", "নিজের সাইন-ইনে উপরে ডানের মেনু থেকে পিন দিন।") : tr("Demo PINs: Arif 2580, Shirin 1357.", "ডেমো পিন: আরিফ ২৫৮০, শিরিন ১৩৫৭।")}</p>
       </div>
     </Dialog>
   );
@@ -169,7 +192,8 @@ function KioskDialog({ onClose }: { onClose: () => void }) {
 
 function DayDialog({ memberId, date, onClose }: { memberId: string; date: string; onClose: () => void }) {
   const { tr } = useLocale();
-  const run = useShopRun();
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const db = useShop(d => d);
   const rec = db.hr.attendance.find(a => a.memberId === memberId && a.date === date);
@@ -177,13 +201,15 @@ function DayDialog({ memberId, date, onClose }: { memberId: string; date: string
   const [inT, setIn] = useState(time(rec?.in) === "—" ? "" : time(rec?.in));
   const [outT, setOut] = useState(time(rec?.out) === "—" ? "" : time(rec?.out));
   const [note, setNote] = useState(rec?.note ?? "");
-  const name = db.members.find(m => m.id === memberId)?.name ?? "";
-  const save = () => {
-    try { run((d, ctx) => setAttendanceTx(d, { memberId, date, status, in: inT || undefined, out: outT || undefined, note }, ctx)); toast(tr("Attendance saved", "হাজিরা সেভ হয়েছে"), "success"); onClose(); }
-    catch (e) { toast(errorText(e), "error"); }
-  };
+  const name = hrName(db, memberId);
+  const save = () => void saving(async () => {
+    const timed = !shopConnected || (status !== "absent" && status !== "clear");
+    await actions.setDay({ memberId, date, status, in: (timed && inT) || undefined, out: (timed && outT) || undefined, note });
+    toast(tr("Attendance saved", "হাজিরা সেভ হয়েছে"), "success");
+    onClose();
+  });
   return (
-    <Dialog open onClose={onClose} title={`${name} · ${date}`} footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button onClick={save}>{tr("Save", "সেভ")}</Button></>}>
+    <Dialog open onClose={onClose} title={`${name} · ${date}`} footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button loading={busy} onClick={save}>{tr("Save", "সেভ")}</Button></>}>
       <div className="space-y-3">
         <Select label={tr("Status", "অবস্থা")} value={status} onChange={v => setStatus(v as AttendanceStatus | "clear")} options={[
           { value: "present", label: tr("Present", "উপস্থিত") }, { value: "late", label: tr("Late", "দেরি") }, { value: "half_day", label: tr("Half day", "অর্ধদিবস") },
@@ -214,7 +240,9 @@ export function LeaveTab() {
   const { tr, bn, num } = useLocale();
   const db = useShop(d => d);
   const can = useCan();
-  const run = useShopRun();
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
+  const { member: me } = useActor();
   const toast = useToast();
   const confirm = useConfirm();
   const approve = useWritable() && can("hr.leave.approve", { write: true });
@@ -222,19 +250,20 @@ export function LeaveTab() {
   const [asking, setAsking] = useState(false);
   const [rejecting, setRejecting] = useState<LeaveRequest | null>(null);
   const year = today().slice(0, 4);
-  const name = (id: string) => db.members.find(m => m.id === id)?.name ?? id;
+  const name = (id: string) => hrName(db, id) || id;
   const typeName = (id: string) => { const t = db.hr.settings.leaveTypes.find(x => x.id === id); return t ? (bn ? t.nameBn : t.name) : id; };
   const rows = db.hr.leaves.filter(l => filter === "all" || l.status === filter).sort((a, b) => b.from.localeCompare(a.from));
   const decide = async (l: LeaveRequest, decision: "approved" | "cancelled") => {
     if (decision === "cancelled" && !(await confirm({ title: tr("Cancel this leave?", "এই ছুটি বাতিল করবেন?"), body: tr("The days go back to the balance and the attendance sheet is cleared for them.", "দিনগুলো ব্যালান্সে ফিরবে এবং হাজিরা শিট থেকে মুছে যাবে।"), confirmLabel: tr("Cancel leave", "ছুটি বাতিল"), tone: "danger" }))) return;
-    try { run((d, ctx) => decideLeaveTx(d, l.id, decision, "", ctx)); toast(decision === "approved" ? tr("Leave approved", "ছুটি অনুমোদিত") : tr("Leave cancelled", "ছুটি বাতিল"), "success"); }
-    catch (e) { toast(errorText(e), "error"); }
+    await saving(async () => { await actions.decideLeave(l.id, decision, "", l.from.slice(0, 7)); toast(decision === "approved" ? tr("Leave approved", "ছুটি অনুমোদিত") : tr("Leave cancelled", "ছুটি বাতিল"), "success"); });
   };
+  /** nobody decides about their own leave */
+  const may = (l: LeaveRequest) => approve && !busy && !(shopConnected && l.memberId === me.id);
   return (
     <HrGate feature="hr.leave">
       <Card title={tr(`Balances ${year}`, `${year} সালের ব্যালান্স`)}>
         <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-          <table className="w-full min-w-[480px] text-[13px]">
+          <table className="w-full min-w-[560px] text-[13px] [&_td+td]:pl-4 [&_th+th]:pl-4">
             <thead><tr className="text-left text-[11.5px] font-semibold uppercase tracking-wide text-neutral-500"><th className="py-2">{tr("Name", "নাম")}</th>{db.hr.settings.leaveTypes.map(t => <th key={t.id} className="py-2 text-right">{bn ? t.nameBn : t.name}</th>)}</tr></thead>
             <tbody className="divide-y divide-neutral-100">
               {hrMembers(db).map(m => (
@@ -252,17 +281,17 @@ export function LeaveTab() {
         columns={[
           { key: "n", header: tr("Name", "নাম"), render: l => <b>{name(l.memberId)}</b> },
           { key: "t", header: tr("Type", "ধরন"), render: l => typeName(l.typeId) },
-          { key: "d", header: tr("Dates", "তারিখ"), render: l => <span className="tabular-nums">{l.from === l.to ? l.from : `${l.from} → ${l.to}`} · {tr(`${l.days} days`, `${num(l.days)} দিন`)}</span> },
+          { key: "d", header: tr("Dates", "তারিখ"), render: l => <span className="tabular-nums">{l.from === l.to ? l.from : `${l.from} → ${l.to}`} · {tr(`${l.days} ${l.days === 1 ? "day" : "days"}`, `${num(l.days)} দিন`)}</span> },
           { key: "r", header: tr("Reason", "কারণ"), render: l => <span className="text-neutral-600">{l.reason}{l.decisionNote ? ` · ${l.decisionNote}` : ""}</span>, hideMd: true },
           { key: "s", header: tr("Status", "অবস্থা"), render: l => <LeaveStatus s={l.status} /> },
-          { key: "a", header: "", align: "right", render: l => <LeaveActions l={l} approve={approve} onApprove={() => decide(l, "approved")} onReject={() => setRejecting(l)} onCancel={() => decide(l, "cancelled")} /> },
+          { key: "a", header: "", align: "right", render: l => <LeaveActions l={l} approve={may(l)} onApprove={() => decide(l, "approved")} onReject={() => setRejecting(l)} onCancel={() => decide(l, "cancelled")} /> },
         ]}
         renderCard={l => (
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2"><b className="text-[14px]">{name(l.memberId)}</b><LeaveStatus s={l.status} /></div>
-            <p className="text-[12.5px] text-neutral-600">{typeName(l.typeId)} · {l.from === l.to ? l.from : `${l.from} → ${l.to}`} · {tr(`${l.days} days`, `${num(l.days)} দিন`)}</p>
+            <p className="text-[12.5px] text-neutral-600">{typeName(l.typeId)} · {l.from === l.to ? l.from : `${l.from} → ${l.to}`} · {tr(`${l.days} ${l.days === 1 ? "day" : "days"}`, `${num(l.days)} দিন`)}</p>
             <p className="text-[12.5px] text-neutral-500">{l.reason}</p>
-            <LeaveActions l={l} approve={approve} onApprove={() => decide(l, "approved")} onReject={() => setRejecting(l)} onCancel={() => decide(l, "cancelled")} />
+            <LeaveActions l={l} approve={may(l)} onApprove={() => decide(l, "approved")} onReject={() => setRejecting(l)} onCancel={() => decide(l, "cancelled")} />
           </div>
         )} />
       {asking && <LeaveRequestDialog onClose={() => setAsking(false)} />}
@@ -279,11 +308,12 @@ function LeaveActions({ l, approve, onApprove, onReject, onCancel }: { l: LeaveR
 }
 function RejectDialog({ leave, onClose }: { leave: LeaveRequest; onClose: () => void }) {
   const { tr } = useLocale();
-  const run = useShopRun();
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const [note, setNote] = useState("");
   return (
-    <Dialog open onClose={onClose} title={tr("Reject leave", "ছুটি প্রত্যাখ্যান")} footer={<><Button variant="ghost" onClick={onClose}>{tr("Back", "ফিরে যান")}</Button><Button variant="danger" disabled={!note.trim()} onClick={() => { try { run((d, ctx) => decideLeaveTx(d, leave.id, "rejected", note, ctx)); toast(tr("Leave rejected", "ছুটি প্রত্যাখ্যাত"), "success"); onClose(); } catch (e) { toast(errorText(e), "error"); } }}>{tr("Reject", "প্রত্যাখ্যান")}</Button></>}>
+    <Dialog open onClose={onClose} title={tr("Reject leave", "ছুটি প্রত্যাখ্যান")} footer={<><Button variant="ghost" onClick={onClose}>{tr("Back", "ফিরে যান")}</Button><Button variant="danger" disabled={!note.trim()} loading={busy} onClick={() => void saving(async () => { await actions.decideLeave(leave.id, "rejected", note.trim(), leave.from.slice(0, 7)); toast(tr("Leave rejected", "ছুটি প্রত্যাখ্যাত"), "success"); onClose(); })}>{tr("Reject", "প্রত্যাখ্যান")}</Button></>}>
       <Textarea label={tr("Reason (the staff member sees this)", "কারণ (স্টাফ এটি দেখবেন)")} value={note} onChange={setNote} rows={3} />
     </Dialog>
   );
@@ -291,30 +321,27 @@ function RejectDialog({ leave, onClose }: { leave: LeaveRequest; onClose: () => 
 /** Managers add leave for anyone; staff request their own from My work. */
 export function LeaveRequestDialog({ onClose, memberId }: { onClose: () => void; memberId?: string }) {
   const { tr, bn } = useLocale();
-  const run = useShopRun();
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const db = useShop(d => d);
-  const [who, setWho] = useState(memberId ?? hrMembers(db)[0]?.id ?? "");
+  const { member: me } = useActor();
+  // your own leave is asked for in My work, and somebody else approves it
+  const people = hrMembers(db).filter(m => !shopConnected || m.id !== me.id);
+  const [who, setWho] = useState(memberId ?? people[0]?.id ?? "");
   const [typeId, setType] = useState(db.hr.settings.leaveTypes[0]?.id ?? "");
   const [from, setFrom] = useState(today());
   const [to, setTo] = useState(today());
   const [reason, setReason] = useState("");
-  const submit = () => {
-    try {
-      run((d, ctx) => {
-        let x = requestLeaveTx(d, { memberId: who, typeId, from, to, reason }, ctx);
-        // a manager adding leave approves it in the same step
-        if (!memberId) x = decideLeaveTx(x, x.hr.leaves[0].id, "approved", "", ctx);
-        return x;
-      });
-      toast(memberId ? tr("Leave requested", "ছুটির আবেদন হয়েছে") : tr("Leave added", "ছুটি যোগ হয়েছে"), "success");
-      onClose();
-    } catch (e) { toast(errorText(e), "error"); }
-  };
+  const submit = () => void saving(async () => {
+    await actions.addLeave({ memberId: who, typeId, from, to, reason }, !!memberId);
+    toast(memberId ? tr("Leave requested", "ছুটির আবেদন হয়েছে") : tr("Leave added", "ছুটি যোগ হয়েছে"), "success");
+    onClose();
+  });
   return (
-    <Dialog open onClose={onClose} title={memberId ? tr("Request leave", "ছুটির আবেদন") : tr("Add leave", "ছুটি যোগ")} footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button onClick={submit}>{memberId ? tr("Send request", "আবেদন পাঠান") : tr("Add approved leave", "অনুমোদিত ছুটি যোগ")}</Button></>}>
+    <Dialog open onClose={onClose} title={memberId ? tr("Request leave", "ছুটির আবেদন") : tr("Add leave", "ছুটি যোগ")} footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button loading={busy} onClick={submit}>{memberId ? tr("Send request", "আবেদন পাঠান") : tr("Add approved leave", "অনুমোদিত ছুটি যোগ")}</Button></>}>
       <div className="space-y-3">
-        {!memberId && <Select label={tr("Staff member", "স্টাফ")} value={who} onChange={setWho} options={hrMembers(db).map(m => ({ value: m.id, label: m.name }))} />}
+        {!memberId && <Select label={tr("Staff member", "স্টাফ")} value={who} onChange={setWho} options={people.map(m => ({ value: m.id, label: m.name }))} />}
         <Select label={tr("Type", "ধরন")} value={typeId} onChange={setType} options={db.hr.settings.leaveTypes.map(t => ({ value: t.id, label: bn ? t.nameBn : t.name }))} />
         <div className="grid grid-cols-2 gap-3">
           <TextInput label={tr("From", "শুরু")} type="date" value={from} onChange={e => { setFrom(e.target.value); if (to < e.target.value) setTo(e.target.value); }} />
@@ -347,16 +374,13 @@ export function PayrollTab({ sub }: { sub: string[] }) {
 function Runs() {
   const { tr, bn, money, date } = useLocale();
   const db = useShop(d => d);
-  const run = useShopRun();
-  const toast = useToast();
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
   const can = useCan();
   const { go } = useMerchantNav();
   const manage = useWritable() && can("hr.payroll.manage", { write: true });
   const [month, setMonth] = useState(lastMonths(2)[1]);
-  const create = () => {
-    try { const r = run((d, ctx) => createPayrollTx(d, month, ctx)); go(`staff/payroll/${r.run.id}`); }
-    catch (e) { toast(errorText(e), "error"); }
-  };
+  const create = () => void saving(async () => { const r = await actions.createPayroll(month); go(`staff/payroll/${r.id}`); });
   const net = (r: PayrollRun) => r.lines.reduce((s, l) => s + l.net, 0);
   return (
     <>
@@ -364,7 +388,7 @@ function Runs() {
         <Card title={tr("Run payroll", "পেরোল চালান")} subtitle={tr("Builds each person's pay from their salary, allowances and the attendance sheet. You can check and adjust before paying.", "বেতন, ভাতা ও হাজিরা থেকে প্রত্যেকের বেতন তৈরি হয়। পরিশোধের আগে দেখে বদলাতে পারবেন।")}>
           <div className="flex flex-wrap items-end gap-2">
             <FilterSelect label={tr("Month", "মাস")} value={month} onChange={setMonth} options={lastMonths(6).map(m => ({ value: m, label: monthLabel(m, bn) }))} />
-            <Button icon="plus" onClick={create}>{tr("Create payroll", "পেরোল তৈরি")}</Button>
+            <Button icon="plus" loading={busy} onClick={create}>{tr("Create payroll", "পেরোল তৈরি")}</Button>
           </div>
         </Card>
       )}
@@ -387,7 +411,8 @@ function RunDetail({ id }: { id: string }) {
   const { tr, bn, money } = useLocale();
   const db = useShop(d => d);
   const tenant = useShopTenant();
-  const run = useShopRun();
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const confirm = useConfirm();
   const can = useCan();
@@ -399,7 +424,7 @@ function RunDetail({ id }: { id: string }) {
   const [open, setOpen] = useState<PayLine | null>(null);
   if (!r) return <EmptyState icon="banknote" title={tr("Payroll not found", "পেরোল পাওয়া যায়নি")} />;
   const total = (f: (l: PayLine) => number) => r.lines.reduce((s, l) => s + f(l), 0);
-  const act = (fn: () => void, ok: string) => { try { fn(); toast(ok, "success"); } catch (e) { toast(errorText(e), "error"); } };
+  const act = (fn: () => Promise<unknown>, ok: string) => void saving(async () => { await fn(); toast(ok, "success"); });
   const printAll = () => printNode(<div>{r.lines.map(l => <Payslip key={l.memberId} line={l} run={r} shop={tenant.name} />)}</div>, "A4", "12mm");
   return (
     <>
@@ -409,9 +434,9 @@ function RunDetail({ id }: { id: string }) {
           <Button variant="ghost" icon="chevronLeft" onClick={() => go("staff/payroll")}>{tr("All payroll", "সব পেরোল")}</Button>
           <Button variant="secondary" icon="printer" onClick={printAll}>{tr("Print payslips", "পে-স্লিপ প্রিন্ট")}</Button>
           {manage && r.status === "draft" && <>
-            <Button variant="secondary" icon="rotateCcw" onClick={() => act(() => run((d, ctx) => refreshPayrollTx(d, r.id, ctx)), tr("Recalculated from attendance", "হাজিরা থেকে আবার হিসাব হয়েছে"))}>{tr("Recalculate", "আবার হিসাব")}</Button>
-            <Button variant="secondary" onClick={async () => { if (await confirm({ title: tr("Delete this draft?", "এই খসড়া মুছবেন?"), body: tr("Nothing has been paid yet.", "এখনো কিছু পরিশোধ হয়নি।"), confirmLabel: tr("Delete draft", "খসড়া মুছুন"), tone: "danger" })) act(() => { run((d, ctx) => deletePayrollTx(d, r.id, ctx)); go("staff/payroll"); }, tr("Draft deleted", "খসড়া মুছে গেছে")); }}>{tr("Delete", "মুছুন")}</Button>
-            <Button onClick={async () => { if (await confirm({ title: tr("Finalise payroll?", "পেরোল চূড়ান্ত করবেন?"), body: tr("Amounts are locked after this. You can still print payslips.", "এরপর অঙ্ক আর বদলাবে না। পে-স্লিপ প্রিন্ট করা যাবে।"), confirmLabel: tr("Finalise", "চূড়ান্ত করুন") })) act(() => run((d, ctx) => finalizePayrollTx(d, r.id, ctx)), tr("Payroll finalised", "পেরোল চূড়ান্ত")); }}>{tr("Finalise", "চূড়ান্ত")}</Button>
+            <Button variant="secondary" icon="rotateCcw" loading={busy} onClick={() => act(() => actions.recalculate(r), tr("Recalculated from attendance", "হাজিরা থেকে আবার হিসাব হয়েছে"))}>{tr("Recalculate", "আবার হিসাব")}</Button>
+            <Button variant="secondary" onClick={async () => { if (await confirm({ title: tr("Delete this draft?", "এই খসড়া মুছবেন?"), body: tr("Nothing has been paid yet.", "এখনো কিছু পরিশোধ হয়নি।"), confirmLabel: tr("Delete draft", "খসড়া মুছুন"), tone: "danger" })) act(async () => { await actions.deletePayroll(r); go("staff/payroll"); }, tr("Draft deleted", "খসড়া মুছে গেছে")); }}>{tr("Delete", "মুছুন")}</Button>
+            <Button onClick={async () => { if (await confirm({ title: tr("Finalise payroll?", "পেরোল চূড়ান্ত করবেন?"), body: tr("Amounts are locked after this, and the month's attendance and leave too. You can still print payslips.", "এরপর অঙ্ক আর বদলাবে না, মাসের হাজিরা ও ছুটিও না। পে-স্লিপ প্রিন্ট করা যাবে।"), confirmLabel: tr("Finalise", "চূড়ান্ত করুন") })) act(() => actions.finalise(r), tr("Payroll finalised", "পেরোল চূড়ান্ত")); }}>{tr("Finalise", "চূড়ান্ত")}</Button>
           </>}
           {manage && r.status === "final" && <Button icon="banknote" onClick={() => setPaying(true)}>{tr("Pay salaries", "বেতন পরিশোধ")}</Button>}
         </div>
@@ -445,13 +470,14 @@ function RunDetail({ id }: { id: string }) {
 
 function AdjustDialog({ run: r, line, onClose }: { run: PayrollRun; line: PayLine; onClose: () => void }) {
   const { tr } = useLocale();
-  const run = useShopRun();
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const [kind, setKind] = useState<"bonus" | "deduction">(line.adjustment < 0 ? "deduction" : "bonus");
   const [amount, setAmount] = useState(Math.abs(line.adjustment));
   const [note, setNote] = useState(line.adjustmentNote ?? "");
   return (
-    <Dialog open onClose={onClose} title={tr(`Adjust ${line.name}`, `${line.name}-এর সমন্বয়`)} footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button onClick={() => { try { run((d, ctx) => adjustLineTx(d, r.id, line.memberId, kind === "bonus" ? amount : -amount, note, ctx)); toast(tr("Saved", "সেভ হয়েছে"), "success"); onClose(); } catch (e) { toast(errorText(e), "error"); } }}>{tr("Save", "সেভ")}</Button></>}>
+    <Dialog open onClose={onClose} title={tr(`Adjust ${line.name}`, `${line.name}-এর সমন্বয়`)} footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button loading={busy} onClick={() => void saving(async () => { await actions.adjust(r, line.memberId, kind === "bonus" ? amount : -amount, note.trim()); toast(tr("Saved", "সেভ হয়েছে"), "success"); onClose(); })}>{tr("Save", "সেভ")}</Button></>}>
       <div className="space-y-3">
         <Select label={tr("Type", "ধরন")} value={kind} onChange={v => setKind(v as "bonus" | "deduction")} options={[{ value: "bonus", label: tr("Bonus or extra pay", "বোনাস বা অতিরিক্ত") }, { value: "deduction", label: tr("Deduction", "কর্তন") }]} />
         <MoneyInput label={tr("Amount", "পরিমাণ")} paisa={amount} onChange={setAmount} />
@@ -461,16 +487,38 @@ function AdjustDialog({ run: r, line, onClose }: { run: PayrollRun; line: PayLin
   );
 }
 
+/** Where salary money comes from. Connected mode: cash can leave an open drawer, so the drawer's count stays right. */
+function usePaidFrom(branchId: string): { from: PaidFrom; method: PayProfile["payMethod"]; setMethod: (m: PayProfile["payMethod"]) => void; drawer: React.ReactNode } {
+  const { tr } = useLocale();
+  const t = useShopTenant();
+  const sessions = useShop(d => d.sessions);
+  const [method, setMethod] = useState<PayProfile["payMethod"]>("cash");
+  const [fromDrawer, setFrom] = useState(false);
+  const s = shopConnected && method === "cash" ? drawerSession({ sessions }, branchId) : undefined;
+  const name = s ? `${t.registers.find(r => r.id === s.registerId)?.name ?? ""} (${s.number})` : "";
+  return {
+    method, setMethod, from: { branchId, method, sessionId: s && fromDrawer ? s.id : undefined },
+    drawer: s && (
+      <label className="flex items-center gap-2 rounded-xl bg-neutral-50 px-3 py-2.5 text-[13px]">
+        <input type="checkbox" checked={fromDrawer} onChange={e => setFrom(e.target.checked)} className="h-4 w-4 accent-black" />
+        {tr(`The cash comes out of the drawer of ${name}`, `${name} ড্রয়ার থেকে নগদ যাবে`)}
+      </label>
+    ),
+  };
+}
+
 function PayDialog({ run: r, branchId, onClose }: { run: PayrollRun; branchId: string; onClose: () => void }) {
   const { tr, money } = useLocale();
-  const run = useShopRun();
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
-  const [method, setMethod] = useState<PayProfile["payMethod"]>("cash");
+  const { method, setMethod, from, drawer } = usePaidFrom(branchId);
   const total = r.lines.reduce((s, l) => s + l.net, 0);
   return (
-    <Dialog open onClose={onClose} title={tr("Pay salaries", "বেতন পরিশোধ")} footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button onClick={() => { try { run((d, ctx) => payPayrollTx(d, r.id, { branchId, method }, ctx)); toast(tr("Salaries paid and added to expenses", "বেতন পরিশোধ হয়েছে ও খরচে যোগ হয়েছে"), "success"); onClose(); } catch (e) { toast(errorText(e), "error"); } }}>{tr(`Pay ${money(total)}`, `${money(total)} পরিশোধ`)}</Button></>}>
+    <Dialog open onClose={onClose} title={tr("Pay salaries", "বেতন পরিশোধ")} footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button loading={busy} onClick={() => void saving(async () => { await actions.pay(r, from); toast(tr("Salaries paid and added to expenses", "বেতন পরিশোধ হয়েছে ও খরচে যোগ হয়েছে"), "success"); onClose(); })}>{tr(`Pay ${money(total)}`, `${money(total)} পরিশোধ`)}</Button></>}>
       <div className="space-y-3">
         <Select label={tr("Paid by", "পরিশোধ মাধ্যম")} value={method} onChange={v => setMethod(v as PayProfile["payMethod"])} options={[{ value: "cash", label: tr("Cash", "নগদ") }, { value: "bkash", label: "bKash" }, { value: "nagad", label: "Nagad" }, { value: "bank", label: tr("Bank transfer", "ব্যাংক ট্রান্সফার") }]} />
+        {drawer}
         <p className="text-[13px] text-neutral-600">{tr("Each person's net pay is recorded as a Salaries expense, and advance repayments are taken off what they still owe.", "প্রত্যেকের নিট বেতন ‘বেতন’ খরচ হিসেবে যোগ হবে, এবং অগ্রিমের কিস্তি বাকি থেকে কমবে।")}</p>
       </div>
     </Dialog>
@@ -523,7 +571,7 @@ function Salaries() {
     <>
       <DataView rows={people} rowKey={m => m.id} onRowClick={m => manage && setOpen(m.id)} empty={<EmptyState icon="employees" title={tr("No staff yet", "এখনো কোনো স্টাফ নেই")} />}
         columns={[
-          { key: "n", header: tr("Name", "নাম"), render: m => <span className="flex items-center gap-3"><Avatar name={m.name} size={32} /><span><b className="block">{m.name}</b><span className="text-[12px] text-neutral-500">{profileOf(db, m.id)?.designation ?? tr("No salary set", "বেতন ঠিক করা হয়নি")}</span></span></span> },
+          { key: "n", header: tr("Name", "নাম"), render: m => <span className="flex items-center gap-3"><Avatar src={m.avatar} name={m.name} size={32} /><span><b className="block">{m.name}</b><span className="text-[12px] text-neutral-500">{profileOf(db, m.id)?.designation ?? tr("No salary set", "বেতন ঠিক করা হয়নি")}</span></span></span> },
           { key: "b", header: tr("Basic", "মূল বেতন"), align: "right", render: m => <span className="tabular-nums">{profileOf(db, m.id) ? money(profileOf(db, m.id)!.baseSalary) : "—"}</span> },
           { key: "a", header: tr("Allowances", "ভাতা"), render: m => <span className="text-neutral-600">{profileOf(db, m.id)?.allowances.map(a => a.name).join(", ") || "—"}{profileOf(db, m.id)?.mealEligible && db.hr.settings.mealPerDay ? `${profileOf(db, m.id)?.allowances.length ? ", " : ""}${tr("Meal", "খাবার")}` : ""}</span>, hideMd: true },
           { key: "m", header: tr("Fixed monthly", "নির্দিষ্ট মাসিক"), align: "right", render: m => <b className="tabular-nums">{monthly(m.id) ? money(monthly(m.id)) : "—"}</b> },
@@ -537,16 +585,17 @@ function Salaries() {
 
 export function ProfileSheet({ memberId, onClose }: { memberId: string; onClose: () => void }) {
   const { tr } = useLocale();
-  const run = useShopRun();
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const db = useShop(d => d);
-  const m = db.members.find(x => x.id === memberId);
+  const name = hrName(db, memberId);
   const [p, setP] = useState<PayProfile>(() => profileOf(db, memberId) ?? { memberId, baseSalary: 0, allowances: [], mealEligible: true, payMethod: "cash", joinDate: today() });
   const set = (patch: Partial<PayProfile>) => setP(x => ({ ...x, ...patch }));
   const setA = (i: number, patch: Partial<Allowance>) => set({ allowances: p.allowances.map((a, j) => (j === i ? { ...a, ...patch } : a)) });
-  const save = () => { try { run((d, ctx) => saveProfileTx(d, p, ctx)); toast(tr("Salary saved", "বেতন সেভ হয়েছে"), "success"); onClose(); } catch (e) { toast(errorText(e), "error"); } };
+  const save = () => void saving(async () => { await actions.savePay(p); toast(tr("Salary saved", "বেতন সেভ হয়েছে"), "success"); onClose(); });
   return (
-    <Sheet open onClose={onClose} title={tr(`Salary · ${m?.name ?? ""}`, `বেতন · ${m?.name ?? ""}`)} footer={<div className="flex gap-2"><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button block onClick={save}>{tr("Save", "সেভ")}</Button></div>}>
+    <Sheet open onClose={onClose} title={tr(`Salary · ${name}`, `বেতন · ${name}`)} footer={<div className="flex gap-2"><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button block loading={busy} onClick={save}>{tr("Save", "সেভ")}</Button></div>}>
       <div className="space-y-3">
         <TextInput label={tr("Designation", "পদবি")} value={p.designation ?? ""} onChange={e => set({ designation: e.target.value })} />
         <TextInput label={tr("Joined on", "যোগদানের তারিখ")} type="date" value={p.joinDate ?? ""} onChange={e => set({ joinDate: e.target.value })} />
@@ -579,7 +628,21 @@ function Advances() {
   const can = useCan();
   const manage = useWritable() && can("hr.payroll.manage", { write: true });
   const [giving, setGiving] = useState(false);
-  const name = (id: string) => db.members.find(m => m.id === id)?.name ?? id;
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const name = (id: string) => hrName(db, id) || id;
+  const cancelable = (a: SalaryAdvance) => shopConnected && manage && !a.cancelledAt && a.recovered === 0;
+  const cancel = async (a: SalaryAdvance) => {
+    if (!(await confirm({ title: tr(`Cancel the advance of ${money(a.amount)}?`, `${money(a.amount)} অগ্রিম বাতিল করবেন?`), body: tr(`For when it was given by mistake or ${name(a.memberId)} handed it back. Nothing is taken from the salary for it.`, `ভুলে দেওয়া হলে বা ${name(a.memberId)} ফেরত দিলে। এর জন্য বেতন থেকে কিছু কাটা হবে না।`), confirmLabel: tr("Cancel advance", "অগ্রিম বাতিল"), tone: "danger" }))) return;
+    await saving(async () => {
+      const voided = await actions.cancelAdvance(a.id);
+      toast(voided ? tr("Advance cancelled, its expense too", "অগ্রিম ও এর খরচ বাতিল হয়েছে") : tr("Advance cancelled. Its expense stays: that cash drawer is already closed. Put the money back as cash in.", "অগ্রিম বাতিল হয়েছে। খরচ থাকবে: ওই ক্যাশ ড্রয়ার বন্ধ হয়ে গেছে। টাকা ক্যাশ ইন হিসেবে জমা দিন।"), voided ? "success" : "info");
+    });
+  };
+  const left = (a: SalaryAdvance) => a.cancelledAt ? <StatusBadge>{tr("Cancelled", "বাতিল")}</StatusBadge> : advanceLeft(a) ? <b className="tabular-nums">{money(advanceLeft(a))}</b> : <StatusBadge tone="success">{tr("Repaid", "শোধ")}</StatusBadge>;
+  const undo = (a: SalaryAdvance) => cancelable(a) && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void cancel(a)}>{tr("Cancel", "বাতিল")}</Button>;
   return (
     <>
       <div className="flex justify-end">{manage && <Button icon="plus" onClick={() => setGiving(true)}>{tr("Give advance", "অগ্রিম দিন")}</Button>}</div>
@@ -589,31 +652,36 @@ function Advances() {
           { key: "d", header: tr("Given", "দেওয়া"), render: a => <span className="text-neutral-600">{date(a.at)}{a.note ? ` · ${a.note}` : ""}</span>, hideMd: true },
           { key: "a", header: tr("Amount", "পরিমাণ"), align: "right", render: a => <span className="tabular-nums">{money(a.amount)}</span> },
           { key: "m", header: tr("Per month", "মাসিক কিস্তি"), align: "right", render: a => <span className="tabular-nums">{money(a.perMonth)}</span>, hideMd: true },
-          { key: "l", header: tr("Still owed", "বাকি"), align: "right", render: a => advanceLeft(a) ? <b className="tabular-nums">{money(advanceLeft(a))}</b> : <StatusBadge tone="success">{tr("Repaid", "শোধ")}</StatusBadge> },
+          { key: "l", header: tr("Still owed", "বাকি"), align: "right", render: left },
+          ...(shopConnected ? [{ key: "x", header: "", align: "right" as const, render: undo }] : []),
         ]}
-        renderCard={a => <div className="flex items-center justify-between gap-3"><span><b className="block">{name(a.memberId)}</b><span className="text-[12.5px] text-neutral-500">{money(a.amount)} · {money(a.perMonth)}/{tr("month", "মাস")}</span></span><b className="tabular-nums">{money(advanceLeft(a))}</b></div>} />
+        renderCard={a => <div className="flex items-center justify-between gap-3"><span><b className="block">{name(a.memberId)}</b><span className="text-[12.5px] text-neutral-500">{money(a.amount)} · {money(a.perMonth)}/{tr("month", "মাস")}</span></span><span className="flex items-center gap-1">{left(a)}{undo(a)}</span></div>} />
       {giving && <AdvanceDialog onClose={() => setGiving(false)} />}
     </>
   );
 }
 function AdvanceDialog({ onClose }: { onClose: () => void }) {
   const { tr } = useLocale();
-  const run = useShopRun();
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const db = useShop(d => d);
   const { activeBranch } = useMerchantNav();
-  const [who, setWho] = useState(hrMembers(db)[0]?.id ?? "");
+  const { member: me } = useActor();
+  const people = hrMembers(db).filter(m => !shopConnected || m.id !== me.id);
+  const [who, setWho] = useState(people[0]?.id ?? "");
   const [amount, setAmount] = useState(0);
   const [perMonth, setPer] = useState(0);
-  const [method, setMethod] = useState<PayProfile["payMethod"]>("cash");
+  const { method, setMethod, from, drawer } = usePaidFrom(activeBranch.id);
   const [note, setNote] = useState("");
   return (
-    <Dialog open onClose={onClose} title={tr("Give a salary advance", "বেতন অগ্রিম দিন")} footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button onClick={() => { try { run((d, ctx) => giveAdvanceTx(d, { memberId: who, amount, perMonth, note, branchId: activeBranch.id, method }, ctx)); toast(tr("Advance recorded", "অগ্রিম যোগ হয়েছে"), "success"); onClose(); } catch (e) { toast(errorText(e), "error"); } }}>{tr("Give advance", "অগ্রিম দিন")}</Button></>}>
+    <Dialog open onClose={onClose} title={tr("Give a salary advance", "বেতন অগ্রিম দিন")} footer={<><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button loading={busy} onClick={() => void saving(async () => { await actions.giveAdvance({ memberId: who, amount, perMonth, note, ...from }); toast(tr("Advance recorded", "অগ্রিম যোগ হয়েছে"), "success"); onClose(); })}>{tr("Give advance", "অগ্রিম দিন")}</Button></>}>
       <div className="space-y-3">
-        <Select label={tr("Staff member", "স্টাফ")} value={who} onChange={setWho} options={hrMembers(db).map(m => ({ value: m.id, label: m.name }))} />
+        <Select label={tr("Staff member", "স্টাফ")} value={who} onChange={setWho} options={people.map(m => ({ value: m.id, label: m.name }))} />
         <MoneyInput label={tr("Amount", "পরিমাণ")} paisa={amount} onChange={setAmount} />
         <MoneyInput label={tr("Cut from salary each month", "প্রতি মাসে বেতন থেকে কাটা হবে")} paisa={perMonth} onChange={setPer} />
         <Select label={tr("Paid by", "মাধ্যম")} value={method} onChange={v => setMethod(v as PayProfile["payMethod"])} options={[{ value: "cash", label: tr("Cash", "নগদ") }, { value: "bkash", label: "bKash" }, { value: "nagad", label: "Nagad" }, { value: "bank", label: tr("Bank", "ব্যাংক") }]} />
+        {drawer}
         <TextInput label={tr("Note", "নোট")} value={note} onChange={e => setNote(e.target.value)} />
       </div>
     </Dialog>
@@ -624,16 +692,21 @@ function AdvanceDialog({ onClose }: { onClose: () => void }) {
 const WEEKDAYS: [string, string][] = [["Sun", "রবি"], ["Mon", "সোম"], ["Tue", "মঙ্গল"], ["Wed", "বুধ"], ["Thu", "বৃহঃ"], ["Fri", "শুক্র"], ["Sat", "শনি"]];
 export function RulesTab() {
   const { tr, bn } = useLocale();
-  const run = useShopRun();
+  const actions = useStaffActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const can = useCan();
   const saved = useShop(d => d.hr.settings);
+  const version = useShop(d => sectionVersion(d, "hr"));
+  const [base, setBase] = useState(version);
   const edit = useWritable() && can("hr.attendance.manage", { write: true });
   const [s, setS] = useState<HrSettings>(saved);
   const set = (patch: Partial<HrSettings>) => setS(x => ({ ...x, ...patch }));
   const dirty = useMemo(() => JSON.stringify(s) !== JSON.stringify(saved), [s, saved]);
+  // nothing being edited: what somebody else saved comes in
+  useEffect(() => { if (!dirty) { setS(saved); setBase(version); } }, [saved, version]); // eslint-disable-line react-hooks/exhaustive-deps
   const [holiday, setHoliday] = useState({ date: "", name: "" });
-  const save = () => { try { run((d, ctx) => saveHrSettingsTx(d, s, ctx)); toast(tr("Work rules saved", "কাজের নিয়ম সেভ হয়েছে"), "success"); } catch (e) { toast(errorText(e), "error"); } };
+  const save = () => void saving(async () => { await actions.saveRules(s, base); toast(tr("Work rules saved", "কাজের নিয়ম সেভ হয়েছে"), "success"); });
   return (
     <HrGate feature="hr.attendance">
       <Card title={tr("Shift and days off", "শিফট ও সাপ্তাহিক ছুটি")}>
@@ -687,8 +760,8 @@ export function RulesTab() {
       </Card>
       {edit && dirty && (
         <div className="sticky bottom-0 z-10 -mx-4 flex justify-end gap-2 border-t border-neutral-200 bg-white px-4 py-3 sm:mx-0 sm:rounded-2xl sm:border">
-          <Button variant="ghost" onClick={() => setS(saved)}>{tr("Discard", "বাতিল")}</Button>
-          <Button onClick={save}>{tr("Save work rules", "কাজের নিয়ম সেভ")}</Button>
+          <Button variant="ghost" onClick={() => { setS(saved); setBase(version); }}>{tr("Discard", "বাতিল")}</Button>
+          <Button loading={busy} onClick={save}>{tr("Save work rules", "কাজের নিয়ম সেভ")}</Button>
         </div>
       )}
     </HrGate>

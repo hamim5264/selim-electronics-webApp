@@ -1,9 +1,9 @@
 // Got / Gave sheet (docs/phase-D §3.1): one-handed, under 5 seconds. Kind → amount → Save.
 import { useMemo, useState } from "react";
 import { mockNow } from "../../data/mock/store";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { khataEntryTx } from "../../data/shop/ledger";
 import { drawerSession } from "../../data/shop/money";
+import { useMoneyActions } from "../../data/shop/moneyActions";
+import { useSaving } from "../../data/shop/shopActions";
 import { useShop } from "../../data/shop/store";
 import type { PayMethod } from "../../data/shop/types";
 import { useLocale } from "../../i18n";
@@ -34,7 +34,8 @@ export async function photoToDataUrl(file: File): Promise<string> {
 
 export default function EntrySheet({ open, onClose, customerId, kind: initialKind }: { open: boolean; onClose: () => void; customerId?: string | null; kind: EntryKind }) {
   const { tr, bn, money } = useLocale();
-  const run = useShopRun();
+  const actions = useMoneyActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const names = useNames();
   const { activeBranch } = useMerchantNav();
@@ -65,20 +66,20 @@ export default function EntrySheet({ open, onClose, customerId, kind: initialKin
 
   const save = () => {
     if (!c) return;
-    try {
-      run((d, ctx) => khataEntryTx(d, {
+    void saving(async () => {
+      await actions.addKhata({
         customerId: c.id, kind, amount, note: note.trim() || undefined, photo, date,
         method: kind === "got" ? method : null, trxId: needRef ? trx.trim() : undefined, branchId: activeBranch.id, sessionId: drawer?.id ?? null,
-      }, ctx));
+      });
       toast(kind === "got" ? tr(`Got ${money(amount)} from ${c.nameEn}`, `${bn && c.nameBn ? c.nameBn : c.nameEn}-এর কাছ থেকে ${money(amount)} পেলেন`) : tr(`Gave ${money(amount)} to ${c.nameEn}`, `${bn && c.nameBn ? c.nameBn : c.nameEn}-কে ${money(amount)} দিলেন`), "success");
       onClose();
-    } catch (e) { toast(errorText(e), "error"); }
+    });
   };
 
   return (
     <Sheet open={open} onClose={onClose} title={c ? (bn && c.nameBn ? c.nameBn : c.nameEn) : tr("Pick a customer", "গ্রাহক বাছুন")}
       footer={c ? (
-        <Button block size="lg" disabled={!valid} onClick={save} className={kind === "got" ? "!bg-cyan-700 hover:!bg-cyan-800" : ""}>
+        <Button block size="lg" loading={busy} disabled={!valid} onClick={save} className={kind === "got" ? "!bg-cyan-700 hover:!bg-cyan-800" : ""}>
           {kind === "got" ? tr("Save: Got", "সংরক্ষণ: পেলাম") : tr("Save: Gave", "সংরক্ষণ: দিলাম")} {amount > 0 ? money(amount) : ""}
         </Button>
       ) : undefined}>
@@ -89,7 +90,7 @@ export default function EntrySheet({ open, onClose, customerId, kind: initialKin
             {list.map(x => (
               <li key={x.id}>
                 <button onClick={() => setCid(x.id)} className="flex w-full items-center gap-3 py-2.5 text-left hover:bg-neutral-50">
-                  <Avatar name={x.nameEn} size={36} />
+                  <Avatar src={x.avatar} name={x.nameEn} size={36} />
                   <span className="min-w-0 flex-1"><span className="block truncate text-[14px] font-semibold text-black">{bn && x.nameBn ? x.nameBn : x.nameEn}</span><span className="block text-[12px] text-neutral-500">{x.phone}</span></span>
                   <BalanceText paisa={x.due} className="text-[13px]" />
                 </button>
@@ -135,7 +136,7 @@ export default function EntrySheet({ open, onClose, customerId, kind: initialKin
               {photo && <img src={photo} alt="" className="h-24 w-auto rounded-xl border border-neutral-200 object-cover" />}
             </div>
           )}
-          {!customerId && <button onClick={() => setCid(null)} className="text-[12.5px] font-semibold text-neutral-500 hover:text-black">← {tr("Another customer", "অন্য গ্রাহক")}</button>}
+          {!customerId && <button onClick={() => setCid(null)} className="block text-[12.5px] font-semibold text-neutral-500 hover:text-black">← {tr("Another customer", "অন্য গ্রাহক")}</button>}
         </div>
       )}
     </Sheet>

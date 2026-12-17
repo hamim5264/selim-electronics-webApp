@@ -1,0 +1,22 @@
+{
+  "name": "@devengine/storefront-ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A shop's public website: pages, sections and looks. Shared by the demo, the theme editor's preview and the storefront app. Where the data comes from is a StoreClient.",
+  "type": "module",
+  "exports": {
+    "./store.css": "./src/store.css",
+    "./*": "./src/*.tsx"
+  },
+  "dependencies": {
+    "@devengine/contracts": "*",
+    "@devengine/core": "*",
+    "@fontsource-variable/bricolage-grotesque": "5.3.2",
+    "@fontsource-variable/fraunces": "5.3.2",
+    "@fontsource-variable/sora": "5.3.1",
+    "@fontsource/tiro-bangla": "5.3.1"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  }
+}

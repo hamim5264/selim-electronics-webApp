@@ -70,7 +70,7 @@ export function PageHeader({ title, subtitle, actions, eyebrow }: { title: strin
         <h1 className="text-[22px] font-bold tracking-tight text-black sm:text-[26px]">{title}</h1>
         {subtitle && <p className="mt-1 text-[13.5px] text-neutral-500">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap gap-2 sm:max-w-[60%] sm:shrink-0 sm:justify-end">{actions}</div>}
     </div>
   );
 }

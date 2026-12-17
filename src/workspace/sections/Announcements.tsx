@@ -1,6 +1,5 @@
 // /workspace/announcements: banners, modals and inbox messages targeted at shops, with a phone and desktop preview.
 import { useEffect, useState } from "react";
-import { mockNow, useMockDb } from "../../data/mock/store";
 import type { Announcement, LifecycleStatus, Vertical } from "../../data/types";
 import { useLocale } from "../../i18n";
 import Button from "../../ui/Button";
@@ -8,7 +7,8 @@ import { PageHeader, SegmentedControl, StatusBadge } from "../../ui/Display";
 import { TextInput } from "../../ui/Form";
 import Icon from "../../ui/Icon";
 import { useToast } from "../../ui/Toast";
-import { deleteAnnouncement, saveAnnouncement } from "../actions";
+import { useConfirm } from "../../ui/Confirm";
+import { W, errorText, useWsDb, wsNow } from "../wsData";
 import { LIFECYCLE, announcementMatches } from "../logic";
 import { Card, NoPermission, Textarea, useCan, useMember, useWs, VERTICAL_LABEL } from "../kit";
 
@@ -55,9 +55,16 @@ function Preview({ a, lang }: { a: Announcement; lang: "en" | "bn" }) {
   );
 }
 
+/** ISO time ↔ the value of a datetime-local input (the viewer's own clock). */
+const toLocal = (iso: string | null | undefined) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+
 const blank = (by: string): Announcement => ({
   id: `an_${Date.now().toString(36)}`, kind: "banner", tone: "info", titleEn: "", titleBn: "", bodyEn: "", bodyBn: "",
-  target: { plans: [], verticals: [], statuses: [], districts: [], tenantIds: [] }, startsAt: mockNow().toISOString(), endsAt: null, createdAt: mockNow().toISOString(), createdBy: by,
+  target: { plans: [], verticals: [], statuses: [], districts: [], tenantIds: [] }, startsAt: wsNow().toISOString(), endsAt: null, createdAt: wsNow().toISOString(), createdBy: by,
 });
 
 function Chips<T extends string>({ label, all, value, onChange, name }: { label: string; all: T[]; value: T[]; onChange: (v: T[]) => void; name: (v: T) => string }) {
@@ -70,12 +77,14 @@ function Chips<T extends string>({ label, all, value, onChange, name }: { label:
 }
 
 export default function Announcements() {
-  const db = useMockDb(d => d);
+  const db = useWsDb(d => d);
   const { route, go } = useWs();
   const { date } = useLocale();
   const can = useCan();
   const me = useMember();
   const toast = useToast();
+  const confirm = useConfirm();
+  const [busy, setBusy] = useState(false);
   const list = db.platform.announcements;
   const [draft, setDraft] = useState<Announcement | null>(null);
   const [lang, setLang] = useState<"en" | "bn">("bn");
@@ -90,18 +99,32 @@ export default function Announcements() {
     else setDraft(null);
   }, [route.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const reach = (a: Announcement) => db.tenants.filter(t => announcementMatches({ ...a, startsAt: "2000-01-01", endsAt: null }, t, db, mockNow())).length;
-  const now = mockNow();
+  const reach = (a: Announcement) => db.tenants.filter(t => announcementMatches({ ...a, startsAt: "2000-01-01", endsAt: null }, t, db, wsNow())).length;
+  const now = wsNow();
   const state = (a: Announcement) => (new Date(a.startsAt) > now ? "scheduled" : a.endsAt && new Date(a.endsAt) < now ? "ended" : "live");
 
+  const run = async (work: Promise<void>, done: string) => {
+    setBusy(true);
+    try {
+      await work;
+      toast(done);
+      go("/announcements");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (draft) {
+    const isNew = !list.some(a => a.id === draft.id);
     const ok = draft.titleEn.trim().length > 2 && draft.bodyEn.trim().length > 2;
     const g = draft.target;
     const setT = (patch: Partial<Announcement["target"]>) => setDraft({ ...draft, target: { ...g, ...patch } });
     return (
       <div className="space-y-4">
         <button onClick={() => go("/announcements")} className="inline-flex items-center gap-1 text-[13px] font-semibold text-neutral-500 hover:text-black"><Icon name="chevronLeft" size={15} /> Announcements</button>
-        <PageHeader title={list.some(a => a.id === draft.id) ? "Edit announcement" : "New announcement"} subtitle={`Reaches ${reach(draft)} shops`} />
+        <PageHeader title={isNew ? "New announcement" : "Edit announcement"} subtitle={`Reaches ${reach(draft)} shops`} />
         <div className="grid gap-4 xl:grid-cols-[1fr_480px]">
           <fieldset disabled={!can("content.edit")} className="min-w-0 space-y-4">
             <Card title="Message">
@@ -126,13 +149,13 @@ export default function Announcements() {
                 <Chips label="Plans" all={db.plans.map(p => p.id)} value={g.plans} onChange={v => setT({ plans: v })} name={id => db.plans.find(p => p.id === id)?.nameEn ?? id} />
                 <Chips label="Verticals" all={Object.keys(VERTICAL_LABEL) as Vertical[]} value={g.verticals} onChange={v => setT({ verticals: v })} name={v => VERTICAL_LABEL[v]} />
                 <Chips label="Status" all={["trialing", "active", "past_due", "restricted"] as LifecycleStatus[]} value={g.statuses} onChange={v => setT({ statuses: v })} name={s => LIFECYCLE[s].label} />
-                <Chips label="Districts" all={[...new Set(db.tenants.map(t => t.district))].sort()} value={g.districts} onChange={v => setT({ districts: v })} name={d => d} />
+                <Chips label="Districts" all={[...new Set(db.tenants.map(t => t.district).filter(Boolean))].sort()} value={g.districts} onChange={v => setT({ districts: v })} name={d => d} />
               </div>
             </Card>
             <Card title="Schedule">
               <div className="grid gap-4 sm:grid-cols-2">
-                <TextInput label="Starts" type="datetime-local" value={draft.startsAt.slice(0, 16)} onChange={e => e.target.value && setDraft({ ...draft, startsAt: new Date(e.target.value).toISOString() })} />
-                <TextInput label="Ends (optional)" type="datetime-local" value={draft.endsAt?.slice(0, 16) ?? ""} onChange={e => setDraft({ ...draft, endsAt: e.target.value ? new Date(e.target.value).toISOString() : null })} />
+                <TextInput label="Starts" type="datetime-local" value={toLocal(draft.startsAt)} onChange={e => e.target.value && setDraft({ ...draft, startsAt: new Date(e.target.value).toISOString() })} />
+                <TextInput label="Ends (optional)" type="datetime-local" value={toLocal(draft.endsAt)} onChange={e => setDraft({ ...draft, endsAt: e.target.value ? new Date(e.target.value).toISOString() : null })} />
               </div>
             </Card>
           </fieldset>
@@ -140,8 +163,8 @@ export default function Announcements() {
             <Card title="Preview" actions={<SegmentedControl size="sm" value={lang} onChange={setLang} options={[{ value: "bn", label: "বাংলা" }, { value: "en", label: "EN" }]} />}><Preview a={draft} lang={lang} /></Card>
             {can("content.edit") ? (
               <div className="flex gap-2">
-                <Button className="flex-1" disabled={!ok} icon="send" onClick={() => { saveAnnouncement(draft); toast(`Published to ${reach(draft)} shops`); go("/announcements"); }}>Publish</Button>
-                {list.some(a => a.id === draft.id) && <Button variant="ghost" className="text-red-600" onClick={() => { deleteAnnouncement(draft.id); toast("Deleted"); go("/announcements"); }}>Delete</Button>}
+                <Button className="flex-1" disabled={!ok} loading={busy} icon="send" onClick={() => void run(W.saveAnnouncement(draft, isNew), `Published to ${reach(draft)} shops`)}>Publish</Button>
+                {!isNew && <Button variant="ghost" disabled={busy} className="text-red-600" onClick={async () => { if (await confirm({ title: "Delete this announcement?", body: "Shops stop seeing it right away.", confirmLabel: "Delete", tone: "danger" })) void run(W.deleteAnnouncement(draft.id), "Deleted"); }}>Delete</Button>}
               </div>
             ) : <NoPermission what="publish announcements" />}
           </div>

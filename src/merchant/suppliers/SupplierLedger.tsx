@@ -3,13 +3,15 @@
 import { useState } from "react";
 import { useEntitlement } from "../../entitlements";
 import { mockNow } from "../../data/mock/store";
-import { supplierReturnTx } from "../../data/shop/core";
-import { errorText, useShopRun } from "../../data/shop/actions";
-import { reverseSupplierPaymentTx, supplierAgeing, supplierLedger, supplierPaymentTx } from "../../data/shop/ledger";
+import { shopConnected } from "../../data/shop/connected";
+import { supplierAgeing, supplierLedger } from "../../data/shop/ledger";
 import { drawerSession } from "../../data/shop/money";
+import { useMoneyActions } from "../../data/shop/moneyActions";
+import { useSaving } from "../../data/shop/shopActions";
 import { batchesFor, onHand } from "../../data/shop/stock";
 import { useShop } from "../../data/shop/store";
 import type { PayMethod, Product, SupplierEntry } from "../../data/shop/types";
+import { useSupplierLedger } from "../../data/shop/useMoney";
 import { useLocale } from "../../i18n";
 import Button from "../../ui/Button";
 import { StatusBadge } from "../../ui/Display";
@@ -19,20 +21,24 @@ import Sheet from "../../ui/Sheet";
 import { EmptyState } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
 import { ReasonDialog } from "../../workspace/kit";
-import { Card, KV, Page, PlanNote, ProductPicker, QtyInput, Textarea, printNode, productName, useMerchantNav, useWritable } from "../kit";
-import { BranchSelect, PrintDoc, TakaInput, docShop, isStocked, pm } from "../inventory/shared";
-import { AmountField, MethodChips, methodLabel, useNames } from "../money/shared";
+import { Card, KV, Page, PlanNote, ProductPicker, QtyInput, Textarea, printNode, productName, useMerchantNav } from "../kit";
+import { useCan } from "../access";
+import { BranchSelect, PO_STATUS, PrintDoc, TakaInput, docShop, isStocked, pm } from "../inventory/shared";
+import { AmountField, MethodChips, WhenLoaded, methodLabel, useNames } from "../money/shared";
 import { SupplierSheet } from "./SupplierList";
 
 const KIND: Record<SupplierEntry["kind"], [string, string]> = { opening: ["Opening balance", "শুরুর ব্যালান্স"], bill: ["Bill (goods received)", "বিল (পণ্য গ্রহণ)"], payment: ["Payment", "পরিশোধ"], return: ["Returned goods", "পণ্য ফেরত"] };
 
 export default function SupplierLedger({ id }: { id: string }) {
   const { tr, bn, money, num, date } = useLocale();
-  const { can } = useEntitlement();
-  const writable = useWritable();
+  const { can, planName } = useEntitlement();
+  const allowed = useCan();
+  const writable = allowed("suppliers.edit", { write: true });
   const { go } = useMerchantNav();
   const names = useNames();
-  const run = useShopRun();
+  const actions = useMoneyActions();
+  const [, saving] = useSaving();
+  const loaded = useSupplierLedger(id);
   const toast = useToast();
   const db = useShop(d => d);
   const s = db.suppliers.find(x => x.id === id);
@@ -44,6 +50,7 @@ export default function SupplierLedger({ id }: { id: string }) {
   const rows = supplierLedger(db, s.id).reverse();
   const age = supplierAgeing(db, s.id, mockNow());
   const payables = can("suppliers.payables");
+  const orders = shopConnected && allowed("purchases.view") ? db.purchaseOrders.filter(o => o.supplierId === s.id) : [];
   const label = (e: SupplierEntry) => {
     if (e.reverses) return tr("Payment reversed", "পরিশোধ বাতিল");
     const grn = e.kind === "bill" && e.refId ? db.grns.find(g => g.id === e.refId) : undefined;
@@ -59,24 +66,23 @@ export default function SupplierLedger({ id }: { id: string }) {
   };
   const reverse = (reason: string) => {
     if (!rev) return;
-    try { run((d, ctx) => reverseSupplierPaymentTx(d, rev.id, reason, ctx)); toast(tr("Payment reversed", "পরিশোধ বাতিল হয়েছে"), "success"); }
-    catch (e) { toast(errorText(e), "error"); }
+    void saving(async () => { await actions.reverseSupplierPayment(rev, reason); toast(tr("Payment reversed", "পরিশোধ বাতিল হয়েছে"), "success"); });
   };
 
   return (
     <Page title={s.name} back={{ label: tr("Suppliers", "সরবরাহকারী"), to: "suppliers" }} subtitle={<span className="tabular-nums">{s.phone}{s.contact ? ` · ${s.contact}` : ""}{s.bin ? ` · BIN ${s.bin}` : ""}</span>}
       actions={<>
-        <Button variant="secondary" icon="printer" onClick={print}>{tr("Statement", "স্টেটমেন্ট")}</Button>
+        <Button variant="secondary" icon="printer" disabled={!loaded.ready} onClick={print}>{tr("Statement", "স্টেটমেন্ট")}</Button>
         <Button variant="secondary" icon="settings" disabled={!writable} onClick={() => setEdit(true)}>{tr("Edit", "সম্পাদনা")}</Button>
-        <Button variant="secondary" icon="undo" disabled={!writable} onClick={() => setRet(true)}>{tr("Return goods", "পণ্য ফেরত")}</Button>
-        {payables ? <Button icon="banknote" disabled={!writable || s.payable <= 0} onClick={() => setPay(true)}>{tr("Pay supplier", "পরিশোধ করুন")}</Button> : <PlanNote>{tr("Payments: Starter plan", "পরিশোধ: স্টার্টার প্ল্যান")}</PlanNote>}
+        <Button variant="secondary" icon="undo" disabled={!allowed("purchases.edit", { write: true })} onClick={() => setRet(true)}>{tr("Return goods", "পণ্য ফেরত")}</Button>
+        {payables ? <Button icon="banknote" disabled={!writable || s.payable <= 0} onClick={() => setPay(true)}>{tr("Pay supplier", "পরিশোধ করুন")}</Button> : <PlanNote>{tr(`Payments: ${planName("suppliers.payables", bn)} plan`, `পরিশোধ: ${planName("suppliers.payables", bn)} প্ল্যান`)}</PlanNote>}
       </>}>
       <div className="grid gap-3 sm:grid-cols-3">
         <Card><div className="text-[12px] text-neutral-500">{tr("We owe", "দেনা")}</div><div className="text-[26px] font-bold tabular-nums">{money(s.payable)}</div>{s.payable > 0 && <div className="text-[12px] text-neutral-500">{tr(`oldest ${age.oldestDays} days`, `পুরোনো ${num(age.oldestDays)} দিন`)}</div>}</Card>
         <Card><div className="mb-1 text-[12px] text-neutral-500">{tr("By age", "বয়স অনুযায়ী")}</div><div className="space-y-0.5 text-[13px]"><KV k="0–30" v={money(age.b0)} /><KV k="31–60" v={money(age.b30)} /><KV k="60+" v={money(age.b60 + age.b90)} /></div></Card>
-        <Card><div className="mb-1 text-[12px] text-neutral-500">{tr("Documents", "নথি")}</div><div className="space-y-0.5 text-[13px]"><KV k={tr("Goods receipts", "জিআরএন")} v={num(db.grns.filter(g => g.supplierId === s.id).length)} /><KV k={tr("Purchase orders", "পারচেজ অর্ডার")} v={num(db.purchaseOrders.filter(p => p.supplierId === s.id).length)} /><KV k={tr("Returns", "ফেরত")} v={num(db.supplierReturns.filter(r => r.supplierId === s.id).length)} /></div></Card>
+        <Card><div className="mb-1 text-[12px] text-neutral-500">{tr("Documents", "নথি")}</div><div className="space-y-0.5 text-[13px]"><KV k={tr("Goods receipts", "জিআরএন")} v={num(db.grns.filter(g => g.supplierId === s.id).length)} /><KV k={tr("Purchase orders", "পারচেজ অর্ডার")} v={num(db.purchaseOrders.filter(p => p.supplierId === s.id).length)} /><KV k={tr("Returns", "ফেরত")} v={num(shopConnected ? rows.filter(r => r.entry.kind === "return").length : db.supplierReturns.filter(r => r.supplierId === s.id).length)} /></div></Card>
       </div>
-      {rows.length ? (
+      <WhenLoaded of={[loaded]}>{rows.length ? (
         <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
           <ul>
             {rows.map(({ entry: e, balance }) => {
@@ -100,7 +106,19 @@ export default function SupplierLedger({ id }: { id: string }) {
             })}
           </ul>
         </div>
-      ) : <EmptyState icon="receipt" title={tr("No bills or payments yet", "এখনো কোনো বিল বা পরিশোধ নেই")} body={tr("Receiving goods from this supplier adds a bill here.", "এই সরবরাহকারীর পণ্য গ্রহণ করলে এখানে বিল যোগ হবে।")} />}
+      ) : <EmptyState icon="receipt" title={tr("No bills or payments yet", "এখনো কোনো বিল বা পরিশোধ নেই")} body={tr("Receiving goods from this supplier adds a bill here.", "এই সরবরাহকারীর পণ্য গ্রহণ করলে এখানে বিল যোগ হবে।")} />}</WhenLoaded>
+      {orders.length > 0 && (
+        <Card title={tr("Orders", "অর্ডার")} pad={false}>
+          <ul className="divide-y divide-neutral-100">
+            {orders.map(o => (
+              <li key={o.id}><button type="button" className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-neutral-50" onClick={() => go(`purchases/${o.id}`)}>
+                <span><span className="block font-mono text-[13px] font-semibold">{o.number}</span><span className="block text-[12px] text-neutral-500">{date(o.createdAt)}</span></span>
+                <span className="flex items-center gap-3"><StatusBadge tone={PO_STATUS[o.status][2]}>{tr(PO_STATUS[o.status][0], PO_STATUS[o.status][1])}</StatusBadge><b className="text-[13px] tabular-nums">{money(o.lines.reduce((a, l) => a + l.qty * l.cost, 0))}</b></span>
+              </button></li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       {pay && <PaymentSheet supplierId={s.id} onClose={() => setPay(false)} />}
       {ret && <ReturnSheet supplierId={s.id} onClose={() => setRet(false)} />}
@@ -113,7 +131,8 @@ export default function SupplierLedger({ id }: { id: string }) {
 
 function PaymentSheet({ supplierId, onClose }: { supplierId: string; onClose: () => void }) {
   const { tr, money } = useLocale();
-  const run = useShopRun();
+  const actions = useMoneyActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const names = useNames();
   const { activeBranch } = useMerchantNav();
@@ -127,16 +146,14 @@ function PaymentSheet({ supplierId, onClose }: { supplierId: string; onClose: ()
   const [fromDrawer, setFromDrawer] = useState(true);
   const drawer = method === "cash" ? drawerSession({ sessions }, branch) : undefined;
   const needRef = method !== "cash";
-  const save = () => {
-    try {
-      const { entry } = run((d, ctx) => supplierPaymentTx(d, { supplierId, amount, method, reference: ref, note, branchId: branch, sessionId: drawer && fromDrawer ? drawer.id : null }, ctx));
-      toast(tr(`${entry.number}: paid ${money(entry.amount)}`, `${entry.number}: ${money(entry.amount)} পরিশোধ`), "success");
-      onClose();
-    } catch (e) { toast(errorText(e), "error"); }
-  };
+  const save = () => void saving(async () => {
+    const entry = await actions.paySupplier({ supplierId, amount, method, reference: ref, note, branchId: branch, sessionId: drawer && fromDrawer ? drawer.id : null });
+    toast(tr(`${entry.number}: paid ${money(entry.amount)}`, `${entry.number}: ${money(entry.amount)} পরিশোধ`), "success");
+    onClose();
+  });
   return (
     <Sheet open onClose={onClose} title={tr(`Pay ${s.name}`, `${s.name}-কে পরিশোধ`)}
-      footer={<Button block size="lg" disabled={!(amount > 0) || amount > s.payable || (needRef && ref.trim().length < 3)} onClick={save}>{tr("Save payment", "পরিশোধ সংরক্ষণ")} {amount > 0 ? money(amount) : ""}</Button>}>
+      footer={<Button block size="lg" loading={busy} disabled={!(amount > 0) || amount > s.payable || (needRef && ref.trim().length < 3)} onClick={save}>{tr("Save payment", "পরিশোধ সংরক্ষণ")} {amount > 0 ? money(amount) : ""}</Button>}>
       <div className="space-y-4">
         <AmountField autoFocus paisa={amount} onChange={setAmount} label={tr(`Amount (you owe ${money(s.payable)})`, `পরিমাণ (দেনা ${money(s.payable)})`)} quick={[s.payable, Math.round(s.payable / 2)].filter(v => v > 0)} />
         <div className="space-y-2"><span className="block text-[12.5px] font-semibold text-neutral-800">{tr("Paid by", "মাধ্যম")}</span><MethodChips value={method} onChange={setMethod} options={["cash", "bank", "cheque", "bkash", "nagad", "rocket"]} /></div>
@@ -158,7 +175,8 @@ function PaymentSheet({ supplierId, onClose }: { supplierId: string; onClose: ()
 type RetLine = { product: Product; qty: number; cost: number; batchId: string | null };
 function ReturnSheet({ supplierId, onClose }: { supplierId: string; onClose: () => void }) {
   const { tr, bn, money, num } = useLocale();
-  const run = useShopRun();
+  const actions = useMoneyActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const { activeBranch } = useMerchantNav();
   const db = useShop(d => d);
@@ -167,16 +185,14 @@ function ReturnSheet({ supplierId, onClose }: { supplierId: string; onClose: () 
   const [picking, setPicking] = useState(false);
   const [reason, setReason] = useState("");
   const total = lines.reduce((t, l) => t + Math.round(l.qty * l.cost), 0);
-  const save = () => {
-    try {
-      const { ret } = run((d, ctx) => supplierReturnTx(d, { supplierId, branchId: branch, lines: lines.map(l => ({ productId: l.product.id, qty: l.qty, cost: l.cost, batchId: l.batchId })), reason }, ctx));
-      toast(tr(`${ret.number}: ${money(ret.total)} credited`, `${ret.number}: ${money(ret.total)} জমা`), "success");
-      onClose();
-    } catch (e) { toast(errorText(e), "error"); }
-  };
+  const save = () => void saving(async () => {
+    const ret = await actions.returnToSupplier({ supplierId, branchId: branch, lines: lines.map(l => ({ productId: l.product.id, qty: l.qty, cost: l.cost, batchId: l.batchId })), reason });
+    toast(tr(`${ret.number}: ${money(ret.total)} credited`, `${ret.number}: ${money(ret.total)} জমা`), "success");
+    onClose();
+  });
   return (
     <Sheet open onClose={onClose} width={520} title={tr("Return goods to supplier", "সরবরাহকারীকে পণ্য ফেরত")}
-      footer={<Button block size="lg" disabled={!lines.some(l => l.qty > 0) || reason.trim().length < 3} onClick={save}>{tr("Save return", "ফেরত সংরক্ষণ")} {total ? money(total) : ""}</Button>}>
+      footer={<Button block size="lg" loading={busy} disabled={!lines.some(l => l.qty > 0) || reason.trim().length < 3} onClick={save}>{tr("Save return", "ফেরত সংরক্ষণ")} {total ? money(total) : ""}</Button>}>
       <div className="space-y-3">
         <BranchSelect label={tr("From branch", "যে শাখা থেকে")} value={branch} onChange={v => { setBranch(v); setLines([]); }} />
         {lines.map((l, i) => {

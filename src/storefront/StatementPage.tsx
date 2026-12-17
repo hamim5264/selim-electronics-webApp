@@ -10,6 +10,8 @@ import type { KhataEntry, ShopDb } from "../data/shop/types";
 import { useLocale } from "../i18n";
 import Button from "../ui/Button";
 import Icon from "../ui/Icon";
+import { shopConnected } from "../data/shop/connected";
+import ServerStatement from "./ServerStatement";
 
 const REF: Record<KhataEntry["refType"], [string, string]> = {
   sale: ["Purchase on credit", "বাকিতে কেনা"], return: ["Return", "ফেরত"], void: ["Sale cancelled", "বিক্রি বাতিল"],
@@ -17,7 +19,11 @@ const REF: Record<KhataEntry["refType"], [string, string]> = {
 };
 type Method = "bkash" | "nagad" | "card";
 
-export default function StatementPage({ slug, token }: { slug: string; token: string }) {
+export default function StatementPage(p: { slug: string; token: string }) {
+  return shopConnected ? <ServerStatement {...p} /> : <DemoStatement {...p} />;
+}
+
+function DemoStatement({ slug, token }: { slug: string; token: string }) {
   const { tr, bn, money, date, settings, setSettings } = useLocale();
   const tenant = useMemo(() => mockStore.tenantBySlug(slug), [slug]);
   const db = useSyncExternalStore(l => shopStore.subscribe(tenant, l), () => shopStore.get(tenant), () => shopStore.get(tenant));

@@ -1,8 +1,7 @@
 // Purchases module: purchase orders (draft → ordered → received/partly → closed), goods receipts (GRN) with
 // landed cost, serials and batches. Routes (after /purchases): [] · new · :id · :id/receive · receive · grns/:grnId
 import { useMemo, useState } from "react";
-import { savePoTx, setPoStatusTx } from "../../data/shop/core";
-import { errorText, useShopRun } from "../../data/shop/actions";
+import { SavedAsDraft, useSaving, useShopActions } from "../../data/shop/shopActions";
 import { useShop } from "../../data/shop/store";
 import type { Product, PurchaseOrder } from "../../data/shop/types";
 import { useLocale } from "../../i18n";
@@ -14,29 +13,35 @@ import { TextInput } from "../../ui/Form";
 import Icon from "../../ui/Icon";
 import { EmptyState } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
-import { Card, ExportMenu, FilterSelect, KV, Page, ProductPicker, QtyInput, SearchBox, Textarea, branchLabel, printNode, productName, useMerchantNav, useWritable } from "../kit";
-import { BranchSelect, PO_STATUS, PrintDoc, TakaInput, docShop, isStocked, isoDay, pm, pn } from "../inventory/shared";
+import { Card, ExportMenu, FilterSelect, KV, Page, ProductPicker, SearchBox, Textarea, branchLabel, printNode, productName, useMerchantNav, useWritable } from "../kit";
+import { BranchSelect, PO_STATUS, PrintDoc, docShop, isStocked, isoDay, pm, pn } from "../inventory/shared";
+import { shopConnected } from "../../data/shop/connected";
+import { useEntitlement } from "../../entitlements";
+import Reorder from "./Reorder";
 import { GrnDetail, Receive } from "./Receive";
+import { BuyFields, buyBody, firstRow, leftOf, rowAmount, savedAmount, unitOf, type BuyRow } from "./BuyLine";
 import { SupplierField } from "./SupplierField";
 
 export default function PurchasesModule({ sub }: { sub: string[] }) {
   const [a, b] = sub;
   if (!a) return <PurchaseList />;
   if (a === "new") return <PoEditor />;
+  if (a === "reorder" && shopConnected) return <Reorder />;
   if (a === "receive") return <Receive />;
   if (a === "grns" && b) return <GrnDetail id={b} />;
   if (b === "receive") return <Receive poId={a} />;
   return <PoDetail id={a} />;
 }
 
-export const poValue = (po: PurchaseOrder) => po.lines.reduce((s, l) => s + l.qty * l.cost, 0);
-const poReceivedValue = (po: PurchaseOrder) => po.lines.reduce((s, l) => s + l.receivedQty * l.cost, 0);
+export const poValue = (po: PurchaseOrder) => po.lines.reduce((s, l) => s + savedAmount(l), 0);
+const poReceivedValue = (po: PurchaseOrder) => po.lines.reduce((s, l) => s + (l.pack && l.qty ? Math.round((savedAmount(l) * l.receivedQty) / l.qty) : l.receivedQty * l.cost), 0);
 
 // ── list ────────────────────────────────────────────────────────────────────────
 function PurchaseList() {
   const { tr, bn, money, num, date } = useLocale();
-  const { go, branchId, branches } = useMerchantNav();
+  const { go, branchId, branchOf } = useMerchantNav();
   const writable = useWritable();
+  const reorder = useEntitlement().can("inventory.reorder") && shopConnected;
   const db = useShop(d => d);
   const [status, setStatus] = useState("open");
   const [supplier, setSupplier] = useState("all");
@@ -53,16 +58,16 @@ function PurchaseList() {
   const columns: Column<PurchaseOrder>[] = [
     { key: "n", header: tr("Order", "অর্ডার"), render: p => <span className="font-mono text-[12.5px] font-semibold text-black">{p.number}</span> },
     { key: "s", header: tr("Supplier", "সরবরাহকারী"), render: p => <span className="font-medium text-black">{sName(p.supplierId)}</span> },
-    ...(branchId === "all" ? [{ key: "b", header: tr("Branch", "শাখা"), hideMd: true, render: (p: PurchaseOrder) => branchLabel(branches.find(b => b.id === p.branchId), bn) }] : []),
+    ...(branchId === "all" ? [{ key: "b", header: tr("Branch", "শাখা"), hideMd: true, render: (p: PurchaseOrder) => branchLabel(branchOf(p.branchId), bn) }] : []),
     { key: "d", header: tr("Created", "তৈরি"), hideMd: true, render: p => <span className="whitespace-nowrap text-neutral-600">{date(p.createdAt)}</span> },
     { key: "e", header: tr("Expected", "প্রত্যাশিত"), hideMd: true, render: p => <span className="whitespace-nowrap text-neutral-600">{p.expectedAt ? date(p.expectedAt) : "—"}</span> },
     { key: "v", header: tr("Value", "মূল্য"), align: "right", render: p => <span className="tabular-nums">{money(poValue(p))}</span> },
     { key: "st", header: tr("Status", "অবস্থা"), render: badge },
   ];
-  const doExport = (f: "csv" | "pdf") => exportTables(f, "purchase-orders", [{
+  const doExport = (f: "csv" | "pdf" | "xlsx") => exportTables(f, "purchase-orders", [{
     title: tr("Purchase orders", "ক্রয় অর্ডার"), subtitle: `${rows.length} orders`,
     columns: [{ header: "Order" }, { header: "Supplier" }, { header: "Branch" }, { header: "Created" }, { header: "Status" }, { header: "Value", align: "right", money: true }, { header: "Received", align: "right", money: true }],
-    rows: rows.map(p => [p.number, sName(p.supplierId), branches.find(b => b.id === p.branchId)?.nameEn ?? "", isoDay(p.createdAt), PO_STATUS[p.status][0], poValue(p), poReceivedValue(p)]),
+    rows: rows.map(p => [p.number, sName(p.supplierId), branchOf(p.branchId)?.nameEn ?? "", isoDay(p.createdAt), PO_STATUS[p.status][0], poValue(p), poReceivedValue(p)]),
     totals: ["Total", "", "", "", "", totals.value, totals.received],
   }], { kicker: "Purchases" });
 
@@ -70,6 +75,7 @@ function PurchaseList() {
     <Page title={tr("Purchases", "ক্রয়")} subtitle={tr("Order from suppliers and receive stock", "সরবরাহকারীর কাছে অর্ডার দিন ও স্টক গ্রহণ করুন")}
       actions={<>
         <ExportMenu onExport={doExport} />
+        {reorder && <Button variant="secondary" icon="sparkle" onClick={() => go("purchases/reorder")}>{tr("What to buy", "কী কিনবেন")}</Button>}
         <Button variant="secondary" icon="package" disabled={!writable} onClick={() => go("purchases/receive")}>{tr("Receive without order", "অর্ডার ছাড়া গ্রহণ")}</Button>
         <Button icon="plus" disabled={!writable} onClick={() => go("purchases/new")}>{tr("New order", "নতুন অর্ডার")}</Button>
       </>}>
@@ -105,35 +111,36 @@ function PurchaseList() {
 }
 
 // ── PO editor (new or draft) ────────────────────────────────────────────────────
-type PLine = { productId: string; qty: number; cost: number };
+type PLine = BuyRow & { productId: string };
 
 function PoEditor({ existing }: { existing?: PurchaseOrder }) {
   const { tr, bn, money } = useLocale();
   const { go, activeBranch } = useMerchantNav();
   const db = useShop(d => d);
-  const run = useShopRun();
+  const act = useShopActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const writable = useWritable();
   const [supplierId, setSupplierId] = useState(existing?.supplierId ?? "");
   const [branch, setBranch] = useState(existing?.branchId ?? activeBranch.id);
   const [expected, setExpected] = useState(isoDay(existing?.expectedAt));
   const [note, setNote] = useState(existing?.note ?? "");
-  const [lines, setLines] = useState<PLine[]>(existing?.lines.map(l => ({ productId: l.productId, qty: l.qty, cost: l.cost })) ?? []);
+  const [lines, setLines] = useState<PLine[]>(existing?.lines.map(l => ({ ...leftOf({ ...l, receivedQty: 0 }), productId: l.productId })) ?? []);
   const [picking, setPicking] = useState(false);
-  const total = lines.reduce((s, l) => s + l.qty * l.cost, 0);
+  const total = lines.reduce((s, l) => s + rowAmount(l), 0);
   const patch = (i: number, x: Partial<PLine>) => setLines(ls => ls.map((l, j) => (j === i ? { ...l, ...x } : l)));
-  const add = (p: Product) => setLines(ls => (ls.some(l => l.productId === p.id) ? ls : [...ls, { productId: p.id, qty: Math.max(1, (p.reorderLevel ?? 0) * 2 || 1), cost: p.cost }]));
+  const add = (p: Product) => setLines(ls => (ls.some(l => l.productId === p.id) ? ls : [...ls, { ...(p.tracking === "serial" ? { qty: Math.max(1, (p.reorderLevel ?? 0) * 2 || 1), cost: p.cost } : firstRow(p, Math.max(1, (p.reorderLevel ?? 0) * 2 || 1))), productId: p.id }]));
 
-  const save = (order: boolean) => {
+  const save = (order: boolean) => void saving(async () => {
     try {
-      const { po } = run((d, ctx) => {
-        const r = savePoTx(d, { id: existing?.id, supplierId, branchId: branch, lines, note: note.trim() || undefined, expectedAt: expected ? new Date(expected).toISOString() : null }, ctx);
-        return order ? { db: setPoStatusTx(r.db, r.po.id, "ordered", ctx), po: r.po } : r;
-      });
+      const po = await act.savePurchase({ id: existing?.id, supplierId, branchId: branch, lines: lines.map(l => ({ productId: l.productId, ...buyBody(l) })), note: note.trim() || undefined, expectedAt: expected ? new Date(expected).toISOString() : null }, order);
       toast(order ? tr(`${po.number} ordered`, `${po.number} অর্ডার করা হয়েছে`) : tr(`${po.number} saved as draft`, `${po.number} খসড়া হিসেবে সংরক্ষিত`));
       go(`purchases/${po.id}`);
-    } catch (e) { toast(errorText(e), "error"); }
-  };
+    } catch (e) {
+      if (e instanceof SavedAsDraft) go(`purchases/${e.id}`);
+      throw e;
+    }
+  });
 
   return (
     <Page title={existing ? existing.number : tr("New purchase order", "নতুন ক্রয় অর্ডার")} back={{ label: tr("Purchases", "ক্রয়"), to: existing ? `purchases/${existing.id}` : "purchases" }} wide={false}>
@@ -150,11 +157,10 @@ function PoEditor({ existing }: { existing?: PurchaseOrder }) {
           {lines.map((l, i) => {
             const p = db.products.find(x => x.id === l.productId)!;
             return (
-              <li key={l.productId} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 py-3 sm:grid-cols-[1fr_auto_8rem_7rem_auto]">
+              <li key={l.productId} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 py-3 sm:grid-cols-[minmax(9rem,1fr)_minmax(0,auto)_6.5rem_auto]">
                 <span className="col-span-2 min-w-0 sm:col-span-1"><span className="block truncate text-[13.5px] font-semibold text-black">{productName(db, p, bn)}</span><span className="block text-[12px] text-neutral-500">{p.sku} · {tr("last cost", "শেষ খরচ")} {money(p.cost)}</span></span>
-                <QtyInput value={l.qty} onChange={n => patch(i, { qty: n })} min={0} decimals={db.units.find(u => u.id === p.unitId)?.decimals ?? 0} label={tr("Quantity", "পরিমাণ")} />
-                <TakaInput paisa={l.cost} onChange={c => patch(i, { cost: c })} label={tr("Unit cost", "একক খরচ")} className="w-32" />
-                <span className="text-right text-[13.5px] font-semibold tabular-nums">{money(l.qty * l.cost)}</span>
+                <span className="col-span-2 flex flex-wrap items-center gap-2 sm:col-span-1"><BuyFields row={l} product={p} onChange={r => patch(i, r)} /></span>
+                <span className="text-right text-[13.5px] font-semibold tabular-nums">{money(rowAmount(l))}</span>
                 <button aria-label={tr("Remove", "সরান")} onClick={() => setLines(ls => ls.filter((_, j) => j !== i))} className="justify-self-end p-1 text-neutral-400 hover:text-red-600"><Icon name="trash" size={15} /></button>
               </li>
             );
@@ -164,8 +170,8 @@ function PoEditor({ existing }: { existing?: PurchaseOrder }) {
       </Card>
       <Card><Textarea label={tr("Note to supplier (optional)", "সরবরাহকারীর জন্য নোট (ঐচ্ছিক)")} value={note} onChange={setNote} rows={2} /></Card>
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="secondary" disabled={!writable || !lines.length || !supplierId} onClick={() => save(false)}>{tr("Save draft", "খসড়া সংরক্ষণ")}</Button>
-        <Button icon="send" disabled={!writable || !lines.length || !supplierId} onClick={() => save(true)}>{tr("Save & mark ordered", "সংরক্ষণ ও অর্ডার")}</Button>
+        <Button variant="secondary" disabled={busy || !writable || !lines.length || !supplierId} onClick={() => save(false)}>{tr("Save draft", "খসড়া সংরক্ষণ")}</Button>
+        <Button icon="send" loading={busy} disabled={!writable || !lines.length || !supplierId} onClick={() => save(true)}>{tr("Save & mark ordered", "সংরক্ষণ ও অর্ডার")}</Button>
       </div>
       <ProductPicker open={picking} onClose={() => setPicking(false)} onPick={add} branchId={branch} filter={isStocked} />
     </Page>
@@ -175,9 +181,10 @@ function PoEditor({ existing }: { existing?: PurchaseOrder }) {
 // ── PO detail ───────────────────────────────────────────────────────────────────
 function PoDetail({ id }: { id: string }) {
   const { tr, bn, money, num, date } = useLocale();
-  const { go, branches } = useMerchantNav();
+  const { go, branchOf } = useMerchantNav();
   const db = useShop(d => d);
-  const run = useShopRun();
+  const actions = useShopActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const writable = useWritable();
   const [editing, setEditing] = useState(false);
@@ -186,14 +193,14 @@ function PoDetail({ id }: { id: string }) {
   if (!po) return <Page title={tr("Order not found", "অর্ডার পাওয়া যায়নি")} back={{ label: tr("Purchases", "ক্রয়"), to: "purchases" }}><EmptyState title={tr("This order doesn't exist", "এই অর্ডার নেই")} /></Page>;
   if (editing && po.status === "draft") return <PoEditor existing={po} />;
   const supplier = db.suppliers.find(s => s.id === po.supplierId);
-  const branch = branches.find(b => b.id === po.branchId);
-  const act = (to: "ordered" | "cancelled" | "closed", msg: string) => { try { run((d, ctx) => setPoStatusTx(d, po.id, to, ctx)); toast(msg); } catch (e) { toast(errorText(e), "error"); } };
+  const branch = branchOf(po.branchId);
+  const act = (to: "ordered" | "cancelled" | "closed", msg: string) => void saving(async () => { await actions.setPurchaseStatus(po.id, to); toast(msg); });
 
   const print = () => printNode(
     <PrintDoc shop={docShop(db.settings)} title="Purchase order" subtitle={po.number}
       meta={[["Supplier", supplier?.name ?? ""], ["Supplier phone", supplier?.phone ?? ""], ["Deliver to", branch?.nameEn ?? ""], ["Status", PO_STATUS[po.status][0]], ["Date", date(po.createdAt)], ["Expected", po.expectedAt ? date(po.expectedAt) : "—"]]}
       columns={[{ header: "#" }, { header: "Product" }, { header: "SKU" }, { header: "Qty", right: true }, { header: "Unit cost", right: true }, { header: "Amount", right: true }]}
-      rows={po.lines.map((l, i) => { const p = db.products.find(x => x.id === l.productId); return [i + 1, productName(db, p), p?.sku ?? "", pn(l.qty), pm(l.cost), pm(l.qty * l.cost)]; })}
+      rows={po.lines.map((l, i) => { const p = db.products.find(x => x.id === l.productId); return [i + 1, productName(db, p), p?.sku ?? "", l.pack ? `${pn(l.pack.qty)} ${unitOf(db, l, false)} (${pn(l.qty)})` : pn(l.qty), pm(l.pack?.cost ?? l.cost), pm(savedAmount(l))]; })}
       totals={["", "Total", "", pn(po.lines.reduce((s, l) => s + l.qty, 0)), "", pm(poValue(po))]}
       notes={po.note} signatures={["Prepared by", "Approved by"]} />, "A4", "12mm");
 
@@ -205,7 +212,7 @@ function PoDetail({ id }: { id: string }) {
         <Button variant="secondary" icon="printer" onClick={print}>{tr("Print", "প্রিন্ট")}</Button>
         {writable && (po.status === "draft" || po.status === "ordered") && <Button variant="ghost" onClick={() => act("cancelled", tr(`${po.number} cancelled`, `${po.number} বাতিল`))}>{tr("Cancel order", "অর্ডার বাতিল")}</Button>}
         {writable && (po.status === "partially_received" || po.status === "received") && <Button variant="secondary" onClick={() => act("closed", tr(`${po.number} closed`, `${po.number} বন্ধ`))}>{tr("Close order", "অর্ডার বন্ধ")}</Button>}
-        {writable && po.status === "draft" && <><Button variant="secondary" onClick={() => setEditing(true)}>{tr("Edit", "সম্পাদনা")}</Button><Button icon="send" onClick={() => act("ordered", tr(`${po.number} ordered`, `${po.number} অর্ডার করা হয়েছে`))}>{tr("Mark ordered", "অর্ডার করা হয়েছে")}</Button></>}
+        {writable && po.status === "draft" && <><Button variant="secondary" onClick={() => setEditing(true)}>{tr("Edit", "সম্পাদনা")}</Button><Button icon="send" loading={busy} onClick={() => act("ordered", tr(`${po.number} ordered`, `${po.number} অর্ডার করা হয়েছে`))}>{tr("Mark ordered", "অর্ডার করা হয়েছে")}</Button></>}
         {writable && canReceive && <Button variant="brand" icon="package" onClick={() => go(`purchases/${po.id}/receive`)}>{tr("Receive goods", "পণ্য গ্রহণ")}</Button>}
       </>}>
       <Card>
@@ -227,8 +234,8 @@ function PoDetail({ id }: { id: string }) {
             return (
               <li key={l.productId} className="space-y-1.5 px-4 py-3 sm:px-5">
                 <div className="flex items-start justify-between gap-3">
-                  <span className="min-w-0"><span className="block truncate text-[13.5px] font-semibold text-black">{productName(db, p, bn)}</span><span className="block text-[12px] text-neutral-500">{num(l.qty)} × {money(l.cost)}</span></span>
-                  <span className="shrink-0 text-right text-[13.5px] font-semibold tabular-nums">{money(l.qty * l.cost)}</span>
+                  <span className="min-w-0"><span className="block truncate text-[13.5px] font-semibold text-black">{productName(db, p, bn)}</span><span className="block text-[12px] text-neutral-500">{l.pack ? `${num(l.pack.qty)} ${unitOf(db, l, bn)} (${num(l.qty)}) × ${money(l.pack.cost)}` : `${num(l.qty)} × ${money(l.cost)}`}</span></span>
+                  <span className="shrink-0 text-right text-[13.5px] font-semibold tabular-nums">{money(savedAmount(l))}</span>
                 </div>
                 {po.status !== "draft" && (
                   <div className="flex items-center gap-2 text-[12px] text-neutral-500">

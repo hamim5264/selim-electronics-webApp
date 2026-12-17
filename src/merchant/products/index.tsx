@@ -5,7 +5,7 @@ import ProductList from "./ProductList";
 import Labels from "./Labels";
 import Setup, { type SetupTab } from "./Setup";
 
-const SETUP: SetupTab[] = ["categories", "brands", "units", "price-lists"];
+const SETUP: SetupTab[] = ["categories", "brands", "units", "price-lists", "size-charts"];
 
 export default function ProductsModule({ sub }: { sub: string[] }) {
   const [a, b, c] = sub;

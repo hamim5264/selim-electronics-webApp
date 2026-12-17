@@ -101,7 +101,7 @@ describe("checkout", () => {
     const r = placeStoreOrderTx(db, input(db), ctx);
     expect(r.order).toMatchObject({ source: "storefront", status: "new" });
     expect(r.order.payment.mode).toBe("cod");
-    expect(orderByToken(r.db, r.order.orderNo, r.order.trackToken!)?.id).toBe(r.order.id);
+    expect(orderByToken(r.db, r.order.trackToken!)?.id).toBe(r.order.id);
     expect(placeStoreOrderTx(r.db, { ...input(db), idempotencyKey: r.order.idempotencyKey }, ctx).order.id).toBe(r.order.id);
   });
   it("an advance is pending until paid, then shows as paid", () => {

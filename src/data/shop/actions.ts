@@ -1,6 +1,7 @@
 // UI entry point for shop writes: run a pure transaction from core.ts against the current shop.
 // Phase H swaps this for fetch calls to /api/v1/t/:slug with the same payloads.
 import { useCallback } from "react";
+import { ApiError } from "../../api/client";
 import { mockNow } from "../mock/store";
 import type { Tenant } from "../types";
 import { ShopError, type Ctx } from "./core";
@@ -33,5 +34,12 @@ export function useShopRun() {
   return useCallback(<T extends Out>(fn: (db: ShopDb, ctx: Ctx) => T) => runShop(t, actorName(t), fn), [t]);
 }
 
-/** Message for a caught error (ShopError text, or a generic fallback). */
-export const errorText = (e: unknown) => (e instanceof ShopError ? e.message : e instanceof Error ? e.message : "Something went wrong");
+/** Message for a caught error: the rule that was broken, or which field the server didn't accept. */
+export const errorText = (e: unknown) => {
+  if (e instanceof ApiError && e.code === "validation_failed" && Array.isArray(e.details)) {
+    const first = (e.details as { path?: string; message?: string }[])[0];
+    if (first?.message === "wrong") return e.message; // a mark for the form, the sentence is in the message
+    if (first?.message) return `${first.path ? `${first.path}: ` : ""}${first.message}`;
+  }
+  return e instanceof Error ? e.message : "Something went wrong";
+};

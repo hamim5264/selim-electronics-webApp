@@ -1,9 +1,10 @@
 // Turns API responses into the prototype's types, so existing screens render real data unchanged.
+import { businessOf } from "@devengine/core/business";
 import type { ContextResponse } from "@devengine/contracts/context";
 import type { FeatureKey, LimitKey } from "../entitlements/catalogue";
 import type { Addon, CatalogueEdit, Plan, PlanVersion, Tenant, Vertical } from "../data/types";
+import { say } from "../brand";
 
-const VERTICALS: Vertical[] = ["electronics", "fashion", "pharmacy", "grocery", "wholesale", "general"];
 
 export function tenantFromContext(ctx: ContextResponse): Tenant {
   const t = ctx.tenant;
@@ -12,13 +13,17 @@ export function tenantFromContext(ctx: ContextResponse): Tenant {
     slug: t.slug,
     name: t.nameEn,
     nameBn: t.nameBn ?? t.nameEn,
-    vertical: (VERTICALS as string[]).includes(t.vertical) ? (t.vertical as Vertical) : "general",
+    logo: t.logo,
+    favicon: t.favicon,
+    vertical: businessOf(t.vertical).key,
     status: t.status as Tenant["status"],
     planVersionId: t.planVersionId ?? "",
+    pendingPlanVersionId: t.pendingPlanVersionId,
     addons: ctx.addons.map(a => ({ addonId: a.addonId, qty: a.qty, startsAt: a.startsAt, endsAt: a.endsAt })),
     overrides: ctx.overrides.map(o => ({ ...o, key: o.key as FeatureKey | LimitKey })),
-    branches: ctx.branches.map((b, i) => ({ id: b.id, nameEn: b.nameEn, nameBn: b.nameBn ?? b.nameEn, kind: "store" as const, district: t.district ?? "", isDefault: i === 0 })),
-    registers: [],
+    branches: ctx.branches.map((b, i) => ({ id: b.id, nameEn: b.nameEn, nameBn: b.nameBn ?? b.nameEn, kind: b.kind, district: b.district || (t.district ?? ""), isDefault: i === 0 })),
+    closedBranches: (ctx.closedBranches ?? []).map(b => ({ id: b.id, nameEn: b.nameEn, nameBn: b.nameBn ?? b.nameEn, kind: "store" as const, district: "", isDefault: false })),
+    registers: ctx.registers.map(r => ({ id: r.id, name: r.name, branchId: r.branchId, no: r.no })),
     usage: ctx.usage as Partial<Record<LimitKey, number>>,
     ownerName: t.ownerName ?? "",
     ownerPhone: t.ownerPhone ?? "",
@@ -49,7 +54,7 @@ export function catalogFromContext(ctx: ContextResponse): { plans: Plan[]; versi
           description: f.description ?? undefined,
           beta: f.beta ?? undefined,
           showOnPricing: f.showOnPricing ?? undefined,
-          paused: f.pausedAt ? { reason: f.pausedReason ?? "", at: f.pausedAt, by: "DevEngine" } : null,
+          paused: f.pausedAt ? { reason: f.pausedReason ?? "", at: f.pausedAt, by: say("DevEngine") } : null,
         },
       ]),
     ),

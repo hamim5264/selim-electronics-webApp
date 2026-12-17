@@ -1,15 +1,18 @@
 // Shop transactions (pure). Each takes the current ShopDb and returns the next one, or throws ShopError.
 // They are the browser mock of the phase-H Postgres functions: rpc_complete_sale, rpc_return_sale,
 // rpc_receive_grn, rpc_send_transfer, rpc_receive_transfer, rpc_post_count (docs/phase-C §6).
+import { ADJUST_REASON_LIST, applyMovement, countVariance, poCanMove, receiveProgress, slugify } from "@devengine/core/stock";
 import { ShopError, audit, branchCode, fail, nextNo, uid, type Ctx } from "./base";
 import { postKhata, postSupplier } from "./ledger";
 import { addStoreCredit, cardProblem, postCard, postPoints, pointsFor, pointsToEarn } from "./money";
-import { computeCart, discountAmount, landedPerUnit, roundHalfUp, weightedAvgCost, type Discount } from "./posMath";
-import { evaluatePromotions, type PromoResult } from "./promotions";
+import { effectiveDiscountPct, giveChange, isBelowFloor, overDiscountCap, paymentProblem, refundFor } from "@devengine/core/sales";
+import { landedPerUnit, roundHalfUp, type Discount } from "./posMath";
+import { priceItems } from "./promotions";
 import { allocateFefo, avgCost, batchesFor, batchState, levelKey, onHand, reservedQty, round3, sellable } from "./stock";
 import type {
-  Adjustment, Batch, CartLine, Customer, Grn, GrnLine, HeldSale, MovementReason, Product, PurchaseOrder, RefType, RefundMethod, Sale, SaleLine,
+  Adjustment, Batch, BuyPack, CartLine, Customer, Grn, GrnLine, HeldSale, MovementReason, Product, PurchaseOrder, RefType, RefundMethod, Sale, SaleLine,
   SalePayment, SaleReturn, Serial, ShopDb, StockCount, StockMovement, Supplier, SupplierReturn, Tender, Transfer,
+  VatInvoice,
 } from "./types";
 
 export { ShopError, fail, uid, nextNo, branchCode, type Ctx, type ShopErrorCode } from "./base";
@@ -24,9 +27,7 @@ export function move(d: ShopDb, m: Omit<StockMovement, "id">): StockMovement {
   const mv: StockMovement = { ...m, id: uid("mv"), qty: round3(m.qty) };
   d.movements.push(mv);
   const k = levelKey(m.productId, m.branchId);
-  const cur = d.levels[k] ?? { onHand: 0, avgCost: m.unitCost };
-  const inbound = mv.qty > 0 && ["opening", "grn", "transfer_in", "found", "return", "count", "correction", "void"].includes(mv.reason);
-  d.levels[k] = { onHand: round3(cur.onHand + mv.qty), avgCost: inbound && m.unitCost > 0 ? weightedAvgCost(cur.onHand, cur.avgCost, mv.qty, m.unitCost) : cur.avgCost };
+  d.levels[k] = applyMovement(d.levels[k], { qty: mv.qty, reason: mv.reason, unitCost: m.unitCost });
   return mv;
 }
 
@@ -49,54 +50,40 @@ export type SaleInput = {
   approvedBy?: string | null; discountCapPct?: number; note?: string; exchangeOf?: string | null;
   sessionId?: string | null; couponCode?: string | null; features?: SaleFeatures;
 };
-const NEEDS_TRX: Tender[] = ["bkash", "nagad", "rocket", "upay", "card", "bangla_qr"];
 
 export type PromoCtx = { now: Date; customerId?: string | null; coupon?: string | null; features?: SaleFeatures; channel?: "pos" | "online" };
-/** Run the promotions engine over a cart (null when no promotion feature is on). */
-export function evaluateCart(db: ShopDb, lines: CartLine[], pc?: PromoCtx): PromoResult | null {
-  const f = pc?.features ?? {};
-  if (!pc || (!f.promotions && !f.coupons && !f.groups)) return null;
-  const cust = pc.customerId ? db.customers.find(c => c.id === pc.customerId) : undefined;
-  const group = cust?.groupId ? db.customerGroups.find(g => g.id === cust.groupId) ?? null : null;
-  return evaluatePromotions({
-    lines: lines.map(l => {
-      const p = db.products.find(x => x.id === l.productId);
-      const parent = p?.parentId ? db.products.find(x => x.id === p.parentId) : undefined;
-      const gross = roundHalfUp(l.unitPrice * l.qty);
-      return { productId: l.productId, parentId: p?.parentId ?? null, categoryId: p?.categoryId ?? parent?.categoryId ?? null, brandId: p?.brandId ?? parent?.brandId ?? null, qty: l.qty, unitPrice: l.unitPrice, net: gross - discountAmount(l.discount, gross), minPrice: p?.minPrice };
-    }),
-    promotions: db.promotions, redemptions: db.promoRedemptions, now: pc.now, channel: pc.channel ?? "pos", customerId: pc.customerId ?? null, group,
-    coupon: pc.coupon ?? null, enabled: { rules: !!f.promotions, coupons: !!f.coupons, groups: !!f.groups },
-  });
-}
-
 /** Price the cart exactly as completeSale will (the POS shows this). Pass `promo` to apply promotions. */
+/** The server sends how often each offer was used; the demo counts its own redemptions. */
+function countedUses(promotions: ShopDb["promotions"], customerId?: string | null) {
+  if (!promotions.some(p => p.used !== undefined)) return {};
+  const by = new Map(promotions.map(p => [p.id, p]));
+  return { usage: (id: string) => ({ total: by.get(id)?.used ?? 0, mine: (customerId && by.get(id)?.usedBy?.[customerId]) || 0 }) };
+}
 export function priceCart(db: ShopDb, lines: CartLine[], cartDiscount?: Discount, promo?: PromoCtx) {
-  const pr = evaluateCart(db, lines, promo);
-  const items = lines.map((l, i) => {
+  const f = promo?.features ?? {};
+  const cust = promo?.customerId ? db.customers.find(c => c.id === promo.customerId) : undefined;
+  const items = lines.map(l => {
     const p = db.products.find(x => x.id === l.productId);
-    return { unitPrice: l.unitPrice, qty: l.qty, discount: l.discount, promoDiscount: pr?.perLine[i] ?? 0, vatRate: p?.vatRate ?? 0, sdRate: p?.sdRate ?? 0, priceIncludesVat: p?.priceIncludesVat ?? true };
+    const parent = p?.parentId ? db.products.find(x => x.id === p.parentId) : undefined;
+    return {
+      productId: l.productId, parentId: p?.parentId ?? null, categoryId: p?.categoryId ?? parent?.categoryId ?? null, brandId: p?.brandId ?? parent?.brandId ?? null, qty: l.qty, unitPrice: l.unitPrice, discount: l.discount, pack: l.pack,
+      minPrice: p?.minPrice, vatRate: p?.vatRate ?? 0, sdRate: p?.sdRate ?? 0, priceIncludesVat: p?.priceIncludesVat ?? true,
+    };
   });
-  return { ...computeCart(items, cartDiscount, { rounding: db.settings.rounding, step: db.settings.roundingStep ?? 1 }), promos: pr?.applied ?? [], coupon: pr?.coupon ?? null };
+  return priceItems(items, cartDiscount, { rounding: db.settings.rounding, step: db.settings.roundingStep ?? 1 }, promo ? {
+    promotions: db.promotions, redemptions: db.promoRedemptions, ...countedUses(db.promotions, promo.customerId), now: promo.now, channel: promo.channel ?? "pos", customerId: promo.customerId ?? null,
+    group: cust?.groupId ? db.customerGroups.find(g => g.id === cust.groupId) ?? null : null, coupon: promo.coupon ?? null, enabled: { rules: !!f.promotions, coupons: !!f.coupons, groups: !!f.groups },
+  } : null);
 }
 
-/** Discount % over the line's gross: used for the cashier cap. */
-export function effectiveDiscountPct(lines: CartLine[], cartDiscount?: Discount) {
-  const gross = lines.reduce((s, l) => s + roundHalfUp(l.unitPrice * l.qty), 0);
-  if (!gross) return 0;
-  const lineD = lines.reduce((s, l) => s + discountAmount(l.discount, roundHalfUp(l.unitPrice * l.qty)), 0);
-  const cartD = discountAmount(cartDiscount, gross - lineD);
-  return ((lineD + cartD) / gross) * 100;
-}
+export { effectiveDiscountPct, refundFor };
 
 /** Lines whose price is under the product's floor (min price, or cost) and so need a manager PIN. */
 export function belowFloor(db: ShopDb, lines: CartLine[], branchId: string) {
   return lines.filter(l => {
     const p = db.products.find(x => x.id === l.productId);
     if (!p) return false;
-    const unitNet = l.unitPrice - discountAmount(l.discount, roundHalfUp(l.unitPrice * l.qty)) / Math.max(l.qty, 0.001);
-    const floor = Math.max(p.minPrice ?? 0, p.kind === "service" ? 0 : avgCost(db, p.id, branchId, p.cost));
-    return unitNet < floor;
+    return isBelowFloor(l, { kind: p.kind, minPrice: p.minPrice, avgCost: avgCost(db, p.id, branchId, p.cost) });
   });
 }
 
@@ -113,7 +100,7 @@ export function completeSaleTx(db: ShopDb, input: SaleInput, ctx: Ctx): { db: Sh
     if (!ses || ses.status !== "open" || ses.registerId !== input.registerId) fail("state", "This register's session is closed: open it again");
   } else if (f.requireSession) fail("state", "Open the register (count the float) before selling");
   const cap = input.discountCapPct ?? d.settings.cashierDiscountCapPct;
-  if (!input.approvedBy && effectiveDiscountPct(input.lines, input.cartDiscount) > cap + 1e-9) fail("approval", `Discount over ${cap}% needs a manager PIN`);
+  if (!input.approvedBy && overDiscountCap(effectiveDiscountPct(input.lines, input.cartDiscount), cap)) fail("approval", `Discount over ${cap}% needs a manager PIN`);
   if (!input.approvedBy && belowFloor(d, input.lines, branchId).length) fail("approval", "Price below the minimum needs a manager PIN");
 
   // stock: aggregate by product (the same product can be on two lines)
@@ -152,12 +139,8 @@ export function completeSaleTx(db: ShopDb, input: SaleInput, ctx: Ctx): { db: Sh
   // money
   const priced = priceCart(d, input.lines, input.cartDiscount, { now: ctx.now, customerId: input.customerId, coupon: input.couponCode, features: f });
   if (input.couponCode && !priced.coupon?.valid) fail("invalid", `Coupon ${input.couponCode}: ${priced.coupon?.reason ?? "not valid"}`);
-  const paid = input.payments.reduce((s, p) => s + p.amount, 0);
-  if (input.payments.some(p => p.amount <= 0)) fail("payment", "Each payment needs an amount");
-  if (paid < priced.total) fail("payment", "The payments don't cover the total");
-  const cash = input.payments.filter(p => p.method === "cash").reduce((s, p) => s + p.amount, 0);
-  if (paid - priced.total > cash) fail("payment", "Only cash can be more than the amount due");
-  for (const p of input.payments) if (NEEDS_TRX.includes(p.method) && !p.trxId?.trim()) fail("trx", `Enter the TrxID or last 4 digits for ${p.method}`);
+  const wrong = paymentProblem(priced.total, input.payments);
+  if (wrong) fail(wrong.code, wrong.message);
   const khata = input.payments.filter(p => p.method === "khata").reduce((s, p) => s + p.amount, 0);
   if (khata && !input.customerId) fail("customer", "Credit (khata) needs a customer");
   const cust = input.customerId ? d.customers.find(c => c.id === input.customerId) ?? fail("customer", "Customer not found") : null;
@@ -197,6 +180,7 @@ export function completeSaleTx(db: ShopDb, input: SaleInput, ctx: Ctx): { db: Sh
       costSnapshot: p.kind === "service" ? 0 : avgCost(d, p.id, branchId, p.cost), priceListId: l.priceListId ?? null,
       categoryId: p.categoryId ?? parent?.categoryId ?? null, brandId: p.brandId ?? parent?.brandId ?? null,
     };
+    if (l.pack) { const { listPrice: _, ...pack } = l.pack; line.pack = pack; }
     if (r.promoDiscount) line.promoDiscount = r.promoDiscount;
     const base = { branchId, reason: "sale" as MovementReason, refType: "sale" as RefType, refId: saleId, at: ctx.now.toISOString(), by: ctx.by };
     if (p.kind === "bundle") {
@@ -228,11 +212,8 @@ export function completeSaleTx(db: ShopDb, input: SaleInput, ctx: Ctx): { db: Sh
   if (pointsUsed) postPoints(d, { customerId: cust!.id, kind: "redeem", points: -pointsUsed, saleId, at, by: ctx.by });
 
   // change goes back from the cash tender
-  const change = paid - priced.total;
-  const payments = input.payments
-    .map(p => (p.method === "cash" && change > 0 ? { ...p, tendered: p.amount, change, amount: p.amount - change } : p))
-    .map(p => (p.method === "loyalty" ? { ...p, points: pointsFor(p.amount, d.settings.loyalty.redeemValuePerPoint) } : p))
-    .filter(p => p.amount > 0 || p.method === "cash");
+  const payments = giveChange(priced.total, input.payments)
+    .map(p => (p.method === "loyalty" ? { ...p, points: pointsFor(p.amount, d.settings.loyalty.redeemValuePerPoint) } : p));
   const sale: Sale = {
     id: saleId, invoiceNo: nextNo(d, branchId, "sale", ctx.now, branchCode(d, branchId, branchOrder(d))), branchId,
     registerId: input.registerId, cashierId: input.cashierId, customerId: input.customerId ?? null, lines,
@@ -261,6 +242,7 @@ export const branchOrder = (d: ShopDb) => d.branchIds;
 export function voidSaleTx(db: ShopDb, saleId: string, reason: string, approvedBy: string, ctx: Ctx, opts: { sessionId?: string | null } = {}): ShopDb {
   const sale = db.sales.find(s => s.id === saleId) ?? fail("not_found", "Sale not found");
   if (sale.status !== "completed") fail("state", "Only a completed sale without returns can be voided");
+  if (db.debitNotes.some(n => n.saleId === saleId)) fail("state", "A debit note was issued for this sale: take the goods back with a return.");
   if (!approvedBy) fail("approval", "Voiding needs a manager PIN");
   if (reason.trim().length < 5) fail("invalid", "Give a reason");
   const d = draft(db);
@@ -291,8 +273,6 @@ export type ReturnInput = {
 export function returnable(sale: Sale) {
   return sale.lines.map((l, index) => ({ index, line: l, left: round3(l.qty - (l.returnedQty ?? 0)) }));
 }
-/** Refund value of `qty` units of a line (its paid total pro rata). */
-export const refundFor = (l: SaleLine, qty: number) => roundHalfUp((l.total * qty) / l.qty);
 
 export function returnSaleTx(db: ShopDb, input: ReturnInput, ctx: Ctx): { db: ShopDb; ret: SaleReturn } {
   const sale = db.sales.find(s => s.id === input.saleId) ?? fail("not_found", "Sale not found");
@@ -388,8 +368,8 @@ export function exchangeTx(db: ShopDb, ret: Omit<ReturnInput, "refunds">, sale: 
 }
 
 // ── held sales ──────────────────────────────────────────────────────────────────
-export function holdTx(db: ShopDb, h: Omit<HeldSale, "id" | "at">, ctx: Ctx): ShopDb {
-  return { ...db, held: [{ ...h, id: `H-${String(1000 + db.held.length + 1 + Math.floor(Math.random() * 90))}`, at: ctx.now.toISOString() }, ...db.held] };
+export function holdTx(db: ShopDb, h: Omit<HeldSale, "id" | "at"> & { id?: string }, ctx: Ctx): ShopDb {
+  return { ...db, held: [{ ...h, id: h.id ?? `H-${String(1000 + db.held.length + 1 + Math.floor(Math.random() * 90))}`, at: ctx.now.toISOString() }, ...db.held] };
 }
 /** Held sales don't reserve stock: re-check each line on resume (§5.2). */
 export function resumeCheck(db: ShopDb, h: HeldSale, branchId: string, now: Date) {
@@ -403,7 +383,7 @@ export function resumeCheck(db: ShopDb, h: HeldSale, branchId: string, now: Date
 }
 
 // ── adjustments ─────────────────────────────────────────────────────────────────
-export const ADJUST_REASONS: MovementReason[] = ["damaged", "lost", "found", "expired", "internal_use", "correction"];
+export const ADJUST_REASONS: MovementReason[] = [...ADJUST_REASON_LIST];
 export function adjustTx(db: ShopDb, a: { branchId: string; reason: MovementReason; note?: string; lines: { productId: string; qty: number; batchId?: string; serialIds?: string[] }[] }, ctx: Ctx): { db: ShopDb; adj: Adjustment } {
   if (!ADJUST_REASONS.includes(a.reason)) fail("invalid", "Pick a reason");
   const lines = a.lines.filter(l => l.qty !== 0);
@@ -543,7 +523,7 @@ export function submitCountTx(db: ShopDb, id: string, ctx: Ctx): ShopDb {
   if (!c.lines.some(l => l.counted !== null)) fail("empty", "Count at least one product");
   return { ...db, counts: db.counts.map(x => (x.id === id ? { ...x, status: "submitted", submittedAt: ctx.now.toISOString() } : x)) };
 }
-export const countVariance = (c: StockCount) => c.lines.filter(l => l.counted !== null && l.counted !== l.expected).map(l => ({ ...l, diff: round3((l.counted ?? 0) - l.expected) }));
+export { countVariance };
 
 /** Approve: post a `count` movement for each difference against the frozen snapshot (§5.4). */
 export function approveCountTx(db: ShopDb, id: string, ctx: Ctx): ShopDb {
@@ -570,7 +550,7 @@ export function approveCountTx(db: ShopDb, id: string, ctx: Ctx): ShopDb {
 }
 
 // ── purchases ───────────────────────────────────────────────────────────────────
-export function savePoTx(db: ShopDb, po: { id?: string; supplierId: string; branchId: string; lines: { productId: string; qty: number; cost: number }[]; note?: string; expectedAt?: string | null }, ctx: Ctx): { db: ShopDb; po: PurchaseOrder } {
+export function savePoTx(db: ShopDb, po: { id?: string; supplierId: string; branchId: string; lines: { productId: string; qty: number; cost: number; pack?: BuyPack }[]; note?: string; expectedAt?: string | null }, ctx: Ctx): { db: ShopDb; po: PurchaseOrder } {
   if (!po.supplierId) fail("invalid", "Pick a supplier");
   const lines = po.lines.filter(l => l.qty > 0);
   if (!lines.length) fail("empty", "Add at least one product");
@@ -585,12 +565,11 @@ export function savePoTx(db: ShopDb, po: { id?: string; supplierId: string; bran
 }
 export function setPoStatusTx(db: ShopDb, id: string, to: "ordered" | "cancelled" | "closed", ctx: Ctx): ShopDb {
   const po = db.purchaseOrders.find(x => x.id === id) ?? fail("not_found", "Order not found");
-  const ok = (to === "ordered" && po.status === "draft") || (to === "cancelled" && (po.status === "draft" || po.status === "ordered")) || (to === "closed" && (po.status === "partially_received" || po.status === "received"));
-  if (!ok) fail("state", `Can't move a ${po.status.replace("_", " ")} order to ${to}`);
+  if (!poCanMove(po.status, to)) fail("state", `Can't move a ${po.status.replace("_", " ")} order to ${to}`);
   return { ...db, purchaseOrders: db.purchaseOrders.map(x => (x.id === id ? { ...x, status: to, orderedAt: to === "ordered" ? ctx.now.toISOString() : x.orderedAt, closedAt: to === "closed" ? ctx.now.toISOString() : x.closedAt } : x)) };
 }
 
-export type GrnInput = { poId?: string | null; supplierId: string; branchId: string; lines: Omit<GrnLine, "landedCost">[]; charges: { label: string; amount: number }[]; note?: string; allowPartial?: boolean };
+export type GrnInput = { poId?: string | null; supplierId: string; branchId: string; lines: Omit<GrnLine, "landedCost">[]; charges: { label: string; amount: number }[]; note?: string; allowPartial?: boolean; vatInvoice?: VatInvoice | null };
 /** Receive goods: grn movements at landed cost, weighted average cost, serials and batches, PO progress, supplier payable. */
 export function receiveGrnTx(db: ShopDb, g: GrnInput, ctx: Ctx): { db: ShopDb; grn: Grn } {
   const lines = g.lines.filter(l => l.qty > 0);
@@ -625,21 +604,17 @@ export function receiveGrnTx(db: ShopDb, g: GrnInput, ctx: Ctx): { db: ShopDb; g
   }
   const total = full.reduce((s, l) => s + l.qty * l.cost, 0) + charges.reduce((s, c) => s + c.amount, 0);
   if (po) {
-    const recv = po.lines.map(pl => {
-      const got = full.filter(l => l.productId === pl.productId).reduce((s, l) => s + l.qty, 0);
-      return { ...pl, receivedQty: round3(pl.receivedQty + got) };
-    });
-    const extraLines = full.filter(l => !po.lines.some(pl => pl.productId === l.productId));
-    if (extraLines.length) fail("invalid", "A product isn't on this order");
-    if (recv.some(l => l.receivedQty > l.qty)) fail("invalid", "More received than ordered");
-    const done = recv.every(l => l.receivedQty >= l.qty);
+    const { lines: recv, unknown, over, done } = receiveProgress(po.lines, full);
+    if (unknown) fail("invalid", "A product isn't on this order");
+    if (over) fail("invalid", "More received than ordered");
     if (!done && !g.allowPartial) fail("approval", "Partial receiving isn't on your plan: receive the full order");
     d.purchaseOrders = d.purchaseOrders.map(x => (x.id === po.id ? { ...x, lines: recv, status: done ? "received" : "partially_received" } : x));
   }
+  if (g.vatInvoice && g.vatInvoice.vat >= full.reduce((s, l) => s + Math.round(l.qty * l.cost), 0)) fail("invalid", "The VAT can't be more than the goods cost");
   const grnNo = nextNo(d, g.branchId, "grn", ctx.now, "GRN", 4);
   if (!d.suppliers.some(s => s.id === g.supplierId)) fail("not_found", "Supplier not found");
   if (total > 0) postSupplier(d, { supplierId: g.supplierId, kind: "bill", amount: total, refId: grnId, number: grnNo, branchId: g.branchId, at: ctx.now.toISOString(), by: ctx.by });
-  const grn: Grn = { id: grnId, number: grnNo, poId: po?.id ?? null, supplierId: g.supplierId, branchId: g.branchId, lines: full, charges, total, at: ctx.now.toISOString(), by: ctx.by, note: g.note };
+  const grn: Grn = { id: grnId, number: grnNo, poId: po?.id ?? null, supplierId: g.supplierId, branchId: g.branchId, lines: full, charges, total, at: ctx.now.toISOString(), by: ctx.by, note: g.note, vatInvoice: g.vatInvoice ?? null };
   d.grns = [grn, ...d.grns];
   return { db: d, grn };
 }
@@ -649,9 +624,7 @@ export function receiveGrnTx(db: ShopDb, g: GrnInput, ctx: Ctx): { db: ShopDb; g
 export const countedProducts = (db: Pick<ShopDb, "products">) => db.products.filter(p => !p.archivedAt && !p.parentId).length;
 
 export type ProductInput = Omit<Product, "id" | "version" | "createdAt" | "updatedAt"> & { id?: string };
-export function slugify(s: string) {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "item";
-}
+export { slugify };
 function checkUnique(db: ShopDb, p: { id?: string; sku: string; barcode?: string }) {
   if (!p.sku.trim()) fail("invalid", "SKU is required");
   if (db.products.some(x => x.id !== p.id && !x.archivedAt && x.sku.toLowerCase() === p.sku.trim().toLowerCase())) fail("duplicate", `SKU ${p.sku} is already used`);

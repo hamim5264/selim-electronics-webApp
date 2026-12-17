@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { SupportSessionView } from "./access.ts";
+import { RegisterView } from "./cash.ts";
+import { ShopAnnouncement } from "./engage.ts";
 
 /**
  * GET /t/:slug/context: everything a shop screen needs to decide what to show.
@@ -82,6 +84,9 @@ export const TenantView = z.object({
   district: z.string().nullable(),
   ownerName: z.string().nullable(),
   ownerPhone: z.string().nullable(),
+  /** public addresses of the logo and tab icon from the shop's settings */
+  logo: z.string().nullable(),
+  favicon: z.string().nullable(),
   defaultLang: z.string(),
   planVersionId: z.string().nullable(),
   /** a plan change scheduled for the next renewal */
@@ -109,7 +114,13 @@ export const ContextResponse = z.object({
   tenant: TenantView,
   member: z.object({ id: z.string(), userId: z.string(), roleId: z.string(), isOwner: z.boolean(), branchIds: z.array(z.string()).nullable() }),
   permissions: z.array(z.string()),
-  branches: z.array(z.object({ id: z.string(), code: z.string(), nameEn: z.string(), nameBn: z.string().nullable() })),
+  /** the caller's role: a system role or one of the shop's own */
+  role: z.object({ id: z.string(), name: z.string(), nameBn: z.string(), discountLimitPct: z.number() }),
+  branches: z.array(z.object({ id: z.string(), code: z.string(), nameEn: z.string(), nameBn: z.string().nullable(), kind: z.enum(["store", "warehouse"]), address: z.string(), district: z.string(), phone: z.string() })),
+  /** names of closed branches, for old sales and stock history */
+  closedBranches: z.array(z.object({ id: z.string(), nameEn: z.string(), nameBn: z.string().nullable() })),
+  /** counters in use, at every branch */
+  registers: z.array(RegisterView),
   addons: z.array(TenantAddonView),
   overrides: z.array(TenantOverrideView),
   usage: z.record(z.string(), z.number()),
@@ -125,5 +136,11 @@ export const ContextResponse = z.object({
   support: SupportSessionView.nullable(),
   /** true when DevEngine support is the caller (support token) */
   viaSupport: z.boolean(),
+  /** keys of the feature flags that are on for this shop */
+  flags: z.array(z.string()),
+  /** announcements live for this shop now */
+  announcements: z.array(ShopAnnouncement),
+  /** the shop's website: its address (also for links to orders) and what is set up on it */
+  store: z.object({ url: z.string(), live: z.boolean(), gateway: z.enum(["live", "test"]).nullable(), pixelId: z.string(), ga4Id: z.string() }),
 });
 export type ContextResponse = z.infer<typeof ContextResponse>;

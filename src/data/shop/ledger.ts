@@ -2,9 +2,11 @@
 // plus due reminders, SMS/WhatsApp messages and public statement links. Pure transactions like core.ts:
 // phase H runs them as Postgres functions (khata_entries, supplier_entries, reminders, share_links).
 import { audit, fail, nextNo, sum, uid, type Ctx } from "./base";
-import { dhakaParts } from "./promotions";
-import type { Customer, KhataEntry, KhataRef, Message, PayMethod, Reminder, ShareLink, ShopDb, SupplierEntry } from "./types";
+import { REVERSIBLE, SUPPLIER_REF_NEEDED, ageItems, inDnd, khataDelta, nextSendTime, renderTemplate, smsSegments, supplierDelta, takaText, type Buckets } from "@devengine/core/khata";
+import { dhakaMonth } from "@devengine/core/time";
+import type { Customer, KhataEntry, KhataRef, Message, PayMethod, Reminder, ShareLink, ShopDb, Supplier, SupplierEntry } from "./types";
 
+export { ageItems, inDnd, nextSendTime, renderTemplate, smsSegments, dhakaMonth, type Buckets };
 const DAY = 86400000;
 const iso = (d: Date) => d.toISOString();
 
@@ -14,7 +16,7 @@ export function postKhata(d: ShopDb, e: Omit<KhataEntry, "id">): KhataEntry {
   if (!(e.amount > 0) || !Number.isInteger(e.amount)) fail("invalid", "Amount must be more than 0");
   const entry: KhataEntry = { ...e, id: uid("kh") };
   d.khata = [...d.khata, entry];
-  const delta = e.kind === "gave" ? e.amount : -e.amount;
+  const delta = khataDelta(e);
   d.customers = d.customers.map(c => (c.id === e.customerId ? { ...c, due: c.due + delta } : c));
   return entry;
 }
@@ -50,7 +52,6 @@ export function khataEntryTx(db: ShopDb, input: KhataInput, ctx: Ctx): { db: Sho
   return { db: d, entry };
 }
 
-const REVERSIBLE: KhataRef[] = ["manual", "collection", "payment_link", "opening"];
 /** "Delete" = a reversal entry of the opposite kind. Sale-linked entries are reversed by voiding or returning the sale. */
 export function reverseKhataTx(db: ShopDb, entryId: string, reason: string, ctx: Ctx): ShopDb {
   const e = db.khata.find(x => x.id === entryId) ?? fail("not_found", "Entry not found");
@@ -76,7 +77,7 @@ const byTime = <T extends { at: string }>(a: T, b: T) => a.at.localeCompare(b.at
 export function khataLedger(db: Pick<ShopDb, "khata">, customerId: string) {
   let bal = 0;
   return db.khata.filter(e => e.customerId === customerId).slice().sort(byTime).map(entry => {
-    bal += entry.kind === "gave" ? entry.amount : -entry.amount;
+    bal += khataDelta(entry);
     return { entry, balance: bal };
   });
 }
@@ -88,42 +89,19 @@ export function khataTotals(db: Pick<ShopDb, "customers">) {
     owing: db.customers.filter(c => c.due > 0).length,
   };
 }
-export function lastKhataActivity(db: Pick<ShopDb, "khata">, customerId: string): string | null {
+export function lastKhataActivity(db: Pick<ShopDb, "khata" | "figures">, customerId: string): string | null {
+  const known = db.figures?.khata[customerId];
+  if (known) return known.lastAt;
   let last: string | null = null;
   for (const e of db.khata) if (e.customerId === customerId && (!last || e.at > last)) last = e.at;
   return last;
 }
 
-// ── ageing (first in, first out) ─────────────────────────────────────────────────
-export type Buckets = { b0: number; b30: number; b60: number; b90: number; total: number; oldestDays: number };
-/** `amount` > 0 is a debit (they owe more), < 0 a credit. Credits pay the oldest debits first. */
-export function ageItems(items: { at: string; amount: number }[], now: Date): Buckets {
-  const debits: { at: string; left: number }[] = [];
-  let credit = 0;
-  for (const it of items.slice().sort(byTime)) {
-    if (it.amount > 0) debits.push({ at: it.at, left: it.amount });
-    else credit += -it.amount;
-  }
-  for (const d of debits) {
-    if (credit <= 0) break;
-    const take = Math.min(d.left, credit);
-    d.left -= take;
-    credit -= take;
-  }
-  const out: Buckets = { b0: 0, b30: 0, b60: 0, b90: 0, total: 0, oldestDays: 0 };
-  for (const d of debits) {
-    if (d.left <= 0) continue;
-    const days = Math.floor((now.getTime() - new Date(d.at).getTime()) / DAY);
-    if (days <= 30) out.b0 += d.left; else if (days <= 60) out.b30 += d.left; else if (days <= 90) out.b60 += d.left; else out.b90 += d.left;
-    out.total += d.left;
-    out.oldestDays = Math.max(out.oldestDays, days);
-  }
-  return out;
-}
-export const customerAgeing = (db: Pick<ShopDb, "khata">, customerId: string, now: Date) =>
-  ageItems(db.khata.filter(e => e.customerId === customerId).map(e => ({ at: e.at, amount: e.kind === "gave" ? e.amount : -e.amount })), now);
-export const supplierAgeing = (db: Pick<ShopDb, "supplierEntries">, supplierId: string, now: Date) =>
-  ageItems(db.supplierEntries.filter(e => e.supplierId === supplierId).map(e => ({ at: e.at, amount: e.kind === "bill" || e.kind === "opening" ? e.amount : -e.amount })), now);
+// ── ageing ──
+export const customerAgeing = (db: Pick<ShopDb, "khata" | "figures">, customerId: string, now: Date) =>
+  db.figures?.khata[customerId]?.ageing ?? ageItems(db.khata.filter(e => e.customerId === customerId).map(e => ({ at: e.at, amount: khataDelta(e) })), now);
+export const supplierAgeing = (db: Pick<ShopDb, "supplierEntries"> & { suppliers?: Supplier[] }, supplierId: string, now: Date) =>
+  db.suppliers?.find(s => s.id === supplierId)?.ageing ?? ageItems(db.supplierEntries.filter(e => e.supplierId === supplierId).map(e => ({ at: e.at, amount: supplierDelta(e) })), now);
 /** Customers whose oldest unpaid credit is older than the overdue setting. */
 export function overdueCustomers(db: ShopDb, now: Date) {
   return db.customers
@@ -139,7 +117,7 @@ export function postSupplier(d: ShopDb, e: Omit<SupplierEntry, "id">): SupplierE
   if (!(e.amount > 0) || !Number.isInteger(e.amount)) fail("invalid", "Amount must be more than 0");
   const entry: SupplierEntry = { ...e, id: uid("se") };
   d.supplierEntries = [...d.supplierEntries, entry];
-  const delta = e.kind === "bill" || e.kind === "opening" ? e.amount : -e.amount;
+  const delta = supplierDelta(e);
   d.suppliers = d.suppliers.map(s => (s.id === e.supplierId ? { ...s, payable: s.payable + delta } : s));
   return entry;
 }
@@ -148,7 +126,7 @@ export function supplierPaymentTx(db: ShopDb, input: SupplierPaymentInput, ctx: 
   const s = db.suppliers.find(x => x.id === input.supplierId) ?? fail("not_found", "Supplier not found");
   if (!(input.amount > 0)) fail("invalid", "Enter an amount");
   if (input.amount > s.payable) fail("invalid", `You owe ${s.name} only ৳${(s.payable / 100).toLocaleString("en-IN")}`);
-  if (["bank", "cheque", "bkash", "nagad", "rocket"].includes(input.method) && !input.reference?.trim()) fail("trx", input.method === "cheque" ? "Enter the cheque number" : "Enter the transaction reference");
+  if (SUPPLIER_REF_NEEDED.includes(input.method) && !input.reference?.trim()) fail("trx", input.method === "cheque" ? "Enter the cheque number" : "Enter the transaction reference");
   if (input.sessionId && input.method !== "cash") fail("invalid", "Only cash comes out of the drawer");
   const d = { ...db, seq: { ...db.seq } };
   const entry = postSupplier(d, {
@@ -175,41 +153,20 @@ export function reverseSupplierPaymentTx(db: ShopDb, entryId: string, reason: st
 export function supplierLedger(db: Pick<ShopDb, "supplierEntries">, supplierId: string) {
   let bal = 0;
   return db.supplierEntries.filter(e => e.supplierId === supplierId).slice().sort(byTime).map(entry => {
-    bal += entry.kind === "bill" || entry.kind === "opening" ? entry.amount : -entry.amount;
+    bal += supplierDelta(entry);
     return { entry, balance: bal };
   });
 }
 
 // ── messages: SMS (counted against limit.sms_month) and WhatsApp (click-to-chat, free) ───────────
-/** GSM text: 160 chars, 153 per part. Bangla (Unicode): 70 chars, 67 per part. */
-export function smsSegments(body: string): number {
-  const unicode = /[^\x00-\x7F]/.test(body);
-  const len = [...body].length;
-  if (unicode) return len <= 70 ? 1 : Math.ceil(len / 67);
-  return len <= 160 ? 1 : Math.ceil(len / 153);
-}
-export function inDnd(at: Date, s: { dndStart: number; dndEnd: number }): boolean {
-  const { hour } = dhakaParts(at);
-  return s.dndStart > s.dndEnd ? hour >= s.dndStart || hour < s.dndEnd : hour >= s.dndStart && hour < s.dndEnd;
-}
-/** The first moment after `at` outside the DND window (dndEnd:00 Bangladesh time). */
-export function nextSendTime(at: Date, s: { dndStart: number; dndEnd: number }): Date {
-  if (!inDnd(at, s)) return at;
-  const local = new Date(at.getTime() + 6 * 3600000);
-  const target = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), s.dndEnd, 0, 0));
-  let t = target.getTime() - 6 * 3600000;
-  if (t <= at.getTime()) t += DAY;
-  return new Date(t);
-}
-export const dhakaMonth = (d: Date) => new Date(d.getTime() + 6 * 3600000).toISOString().slice(0, 7);
 /** SMS parts used this calendar month (sent and waiting for the DND window to end). */
-export function smsUsedThisMonth(db: Pick<ShopDb, "messages">, now: Date): number {
+export function smsUsedThisMonth(db: Pick<ShopDb, "messages" | "figures">, now: Date): number {
+  if (db.figures?.sms) return db.figures.sms.used;
   const m = dhakaMonth(now);
   return sum(db.messages.filter(x => x.channel === "sms" && (x.status === "sent" || x.status === "held_dnd") && dhakaMonth(new Date(x.at)) === m), x => x.segments);
 }
 /** SMS parts paid from bought credits this month (they extend this month's allowance). */
 const paidThisMonth = (db: Pick<ShopDb, "smsCredits">, now: Date) => { const m = dhakaMonth(now); return -sum((db.smsCredits ?? []).filter(c => c.reason === "send" && dhakaMonth(new Date(c.at)) === m), c => c.delta); };
-export const renderTemplate = (tpl: string, vars: Record<string, string>) => tpl.replace(/\{(\w+)\}/g, (all, k: string) => (k in vars ? vars[k] : all));
 
 export type MessageInput = { channel: "sms" | "whatsapp"; to: string; customerId?: string | null; kind: Message["kind"]; body: string };
 /** smsLimit: the plan's limit.sms_month (-1 = unlimited). Reminders respect opt-out; every SMS respects DND hours. */
@@ -242,7 +199,7 @@ export function queueMessageTx(db: ShopDb, m: MessageInput, ctx: Ctx, opts: { sm
 export function reminderText(db: ShopDb, c: Customer, payLink: string, bn = false) {
   const shop = bn ? db.settings.nameBn || db.settings.nameEn : db.settings.nameEn;
   return renderTemplate(db.settings.khata.reminderTemplate, {
-    customer: bn && c.nameBn ? c.nameBn : c.nameEn, shop, amount: `৳${(c.due / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`, pay_link: payLink,
+    customer: bn && c.nameBn ? c.nameBn : c.nameEn, shop, amount: takaText(c.due), pay_link: payLink,
   });
 }
 
@@ -333,13 +290,13 @@ export function payByLinkTx(db: ShopDb, tok: string, p: { amount: number; method
 export function verifyLedgers(db: ShopDb): { ok: boolean; checked: number; problems: string[] } {
   const problems: string[] = [];
   for (const c of db.customers) {
-    const k = sum(db.khata.filter(e => e.customerId === c.id), e => (e.kind === "gave" ? e.amount : -e.amount));
+    const k = sum(db.khata.filter(e => e.customerId === c.id), khataDelta);
     if (k !== c.due) problems.push(`Khata of ${c.nameEn}: cached ${c.due}, ledger ${k}`);
     const pts = sum(db.loyaltyTxns.filter(t => t.customerId === c.id), t => t.points);
     if (pts !== c.loyaltyPoints) problems.push(`Points of ${c.nameEn}: cached ${c.loyaltyPoints}, ledger ${pts}`);
   }
   for (const s of db.suppliers) {
-    const v = sum(db.supplierEntries.filter(e => e.supplierId === s.id), e => (e.kind === "bill" || e.kind === "opening" ? e.amount : -e.amount));
+    const v = sum(db.supplierEntries.filter(e => e.supplierId === s.id), supplierDelta);
     if (v !== s.payable) problems.push(`Supplier ${s.name}: cached ${s.payable}, ledger ${v}`);
   }
   for (const g of db.giftCards) {

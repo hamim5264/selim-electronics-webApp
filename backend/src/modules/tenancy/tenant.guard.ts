@@ -2,7 +2,7 @@ import { type CanActivate, type ExecutionContext, Inject, Injectable, SetMetadat
 import { Reflector } from "@nestjs/core";
 import { UNLIMITED, type FeatureKey, type LimitKey } from "@devengine/core/entitlements/catalogue";
 import { can } from "@devengine/core/entitlements/resolver";
-import { systemRole } from "@devengine/core/team/permissions";
+import type { RoleView } from "@devengine/contracts/staff";
 import type { Request } from "express";
 import { ClsService } from "nestjs-cls";
 import type { RequestContext } from "../../common/context/request-context.js";
@@ -11,8 +11,10 @@ import { audit } from "../../db/audit.js";
 import { AuthDb } from "../../db/auth-db.js";
 import { TenantDb } from "../../db/tenant-db.js";
 import { EntitlementsService, type TenantState } from "./entitlements.service.js";
+import { roleOf } from "./roles.js";
+import { brandShort } from "../../common/brand.js";
 
-export type Member = { id: string; userId: string; roleId: string; isOwner: boolean; branchIds: string[] | null };
+export type Member = { id: string; userId: string; /** for "done by" on documents */ name: string; roleId: string; isOwner: boolean; branchIds: string[] | null };
 /** Set when DevEngine support is the caller (support token + an active session the owner allowed). */
 export type SupportCaller = { sessionId: string; staffName: string; emergency: boolean; endsAt: Date };
 export type TenantRequest = Request & { tenantState?: TenantState; member?: Member; permissions?: string[]; support?: SupportCaller };
@@ -28,11 +30,15 @@ export type Requirement = {
   money?: boolean;
   /** creates one more of a counted thing: refused at the plan limit (limit_reached) */
   limit?: LimitKey;
+  /** works in a suspended shop too: its owner must be able to pay */
+  whileLocked?: boolean;
 };
 const REQUIRES = "devengine:requires";
 
-/** Permissions of a member: owners have every permission; custom roles arrive in H7. */
-export const permissionsOf = (m: Member): string[] | "all" => (m.isOwner ? "all" : (systemRole(m.roleId)?.permissions ?? []));
+/** Permissions of a member: owners have every permission. `custom`: the roles the shop made itself. */
+export const permissionsOf = (m: Pick<Member, "isOwner" | "roleId">, custom: RoleView[]): string[] | "all" => (m.isOwner ? "all" : (roleOf(custom, m.roleId)?.permissions ?? []));
+/** "Last active" in the staff list is written at most this often. */
+const SEEN_MS = 15 * 60_000;
 
 /**
  * Tenant step of the pipeline (design §7.2): /t/:slug → the shop, the caller's membership,
@@ -61,7 +67,7 @@ export class TenantGuard implements CanActivate {
     const found = await this.authDb.run(async (tx) => {
       const tenant = await tx.tenant.findUnique({ where: { slug }, select: { id: true } });
       if (!tenant) return null;
-      const m = await tx.tenantMember.findUnique({ where: { tenantId_userId: { tenantId: tenant.id, userId } } });
+      const m = await tx.tenantMember.findUnique({ where: { tenantId_userId: { tenantId: tenant.id, userId } }, include: { user: { select: { name: true } } } });
       return m && m.status === "active" ? { tenantId: tenant.id, member: m } : null;
     });
     if (!found) throw new AppError("not_found", "Shop not found.");
@@ -69,16 +75,20 @@ export class TenantGuard implements CanActivate {
     const member: Member = {
       id: found.member.id,
       userId,
+      name: found.member.user.name,
       roleId: found.member.roleId,
       isOwner: found.member.isOwner,
       branchIds: found.member.branchIds.length ? found.member.branchIds : null,
     };
     this.cls.set("tenantId", found.tenantId);
     this.cls.set("memberId", member.id);
+    this.cls.set("memberName", member.name);
     this.cls.set("branchIds", member.branchIds);
 
     const state = await this.entitlements.load(found.tenantId);
-    const perms = permissionsOf(member);
+    const perms = permissionsOf(member, state.roles);
+    const seen = found.member.lastSeenAt;
+    if (!seen || Date.now() - seen.getTime() > SEEN_MS) await this.tenantDb.runSide(found.tenantId, (tx) => tx.tenantMember.update({ where: { id: member.id }, data: { lastSeenAt: new Date() } }));
     req.tenantState = state;
     req.member = member;
     req.permissions = perms === "all" ? ["*"] : perms;
@@ -105,8 +115,9 @@ export class TenantGuard implements CanActivate {
     if (s.status !== "active" || !s.endsAt || s.endsAt.getTime() <= Date.now()) {
       throw new AppError("unauthenticated", "This support session has ended.", { reason: "support_ended" });
     }
-    const member: Member = { id: s.id, userId: s.staffId, roleId: "role_owner", isOwner: false, branchIds: null };
+    const member: Member = { id: s.id, userId: s.staffId, name: `${s.staffName} (${brandShort()})`, roleId: "role_owner", isOwner: false, branchIds: null };
     this.cls.set("tenantId", found.tenantId);
+    this.cls.set("memberName", member.name);
     this.cls.set("branchIds", null);
 
     const state = await this.entitlements.load(found.tenantId);
@@ -140,7 +151,7 @@ export function check(need: Requirement, state: TenantState, perms: string[] | "
     }
     if (!eff.features.has(need.feature)) throw new AppError("feature_locked", "Your plan doesn't include this feature.", { feature: need.feature });
   }
-  if (eff.mode === "locked") throw new AppError("tenant_locked", "This shop is suspended.", { status: eff.status });
+  if (eff.mode === "locked" && !need.whileLocked) throw new AppError("tenant_locked", "This shop is suspended.", { status: eff.status });
   if (need.write && eff.mode === "read_only") throw new AppError("tenant_read_only", "This shop is read-only until the bill is paid.", { status: eff.status });
   if (need.feature && !can(eff, need.feature, { write: need.write })) throw new AppError("feature_locked", "Your plan doesn't include this feature.", { feature: need.feature });
   if (need.permission && perms !== "all" && !perms.includes(need.permission)) {

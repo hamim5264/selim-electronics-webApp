@@ -1,6 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { ApplicationView } from "@devengine/contracts/applications";
-import type { AuthResponse, LoginInput, MembershipView, PasswordResetInput, SignupInput, UserView } from "@devengine/contracts/auth";
+import type { AuthResponse, LoginInput, MembershipView, PasswordResetInput, SignupInput, UserPrefs, UserView } from "@devengine/contracts/auth";
 import { normPhone } from "@devengine/core/team/permissions";
 import { ClsService } from "nestjs-cls";
 import { ACCESS_TTL_SEC, TokenService } from "../../common/auth/token.service.js";
@@ -12,9 +12,13 @@ import { newId } from "../../common/ids.js";
 import { RateLimiter } from "../../common/rate-limit.js";
 import { audit } from "../../db/audit.js";
 import { AuthDb } from "../../db/auth-db.js";
-import { applicationView } from "../applications/application-view.js";
+import { APPLICATION_PARTS, applicationView } from "../applications/application-view.js";
 import { OtpService, type OtpPurpose } from "./otp.service.js";
 import { type IssuedSession, familyOf, revokeAllFor, revokeFamily, rotate, startSession } from "./sessions.js";
+import type { AvatarView } from "@devengine/contracts/pictures";
+import { mediaUrl } from "../../storage/media-url.js";
+import { FileStorage } from "../../storage/storage.js";
+import { swapPicture } from "../files/pictures.js";
 
 type Meta = { userAgent?: string; ip?: string };
 export type SignedIn = { body: AuthResponse; session: IssuedSession };
@@ -29,11 +33,14 @@ export function phoneOrFail(raw: string): string {
   return phone;
 }
 
-const userView = (u: { id: string; name: string; phone: string; email: string | null }): UserView => ({
+type UserRow = { id: string; name: string; phone: string; email: string | null; avatarKey: string | null; prefs: unknown };
+const userView = (u: UserRow): UserView => ({
   id: u.id,
   name: u.name,
   phone: u.phone,
   email: u.email,
+  avatar: mediaUrl(u.avatarKey),
+  prefs: (u.prefs ?? {}) as UserPrefs,
 });
 
 @Injectable()
@@ -44,10 +51,11 @@ export class AuthService {
     @Inject(TokenService) private readonly tokens: TokenService,
     @Inject(RateLimiter) private readonly limiter: RateLimiter,
     @Inject(ClsService) private readonly cls: ClsService<RequestContext>,
+    @Inject(FileStorage) private readonly files: FileStorage,
   ) {}
 
-  sendOtp(rawPhone: string, purpose: OtpPurpose, ip?: string) {
-    return this.otp.send(phoneOrFail(rawPhone), purpose, ip);
+  sendOtp(rawPhone: string, purpose: OtpPurpose, ip?: string, via?: "sms" | "email") {
+    return this.otp.send(phoneOrFail(rawPhone), purpose, ip, via);
   }
 
   async signup(input: SignupInput, meta: Meta): Promise<SignedIn> {
@@ -136,26 +144,58 @@ export class AuthService {
       if (!user) throw new AppError("unauthenticated", "Please sign in again.");
       const members = await tx.tenantMember.findMany({
         where: { userId, status: "active" },
-        include: { tenant: { select: { id: true, slug: true, nameEn: true, status: true } } },
+        include: { tenant: { select: { id: true, slug: true, nameEn: true, logoKey: true, status: true } } },
         orderBy: { createdAt: "asc" },
       });
-      const apps = await tx.shopApplication.findMany({ where: { userId }, orderBy: { submittedAt: "desc" } });
+      const apps = await tx.shopApplication.findMany({ where: { userId }, include: APPLICATION_PARTS, orderBy: { submittedAt: "desc" } });
       return {
         user: userView(user),
         memberships: members.map((m) => ({
           tenantId: m.tenant.id,
           slug: m.tenant.slug,
           name: m.tenant.nameEn,
+          logo: mediaUrl(m.tenant.logoKey),
           status: m.tenant.status,
           roleId: m.roleId,
           isOwner: m.isOwner,
         })),
-        applications: apps.map(applicationView),
+        applications: apps.map((a) => applicationView(a)),
       };
     });
   }
 
-  private async authBody(user: { id: string; name: string; phone: string; email: string | null }): Promise<AuthResponse> {
+  /** Changes only the preferences that were sent; closed announcements are added to the list. */
+  async savePrefs(input: UserPrefs): Promise<UserPrefs> {
+    const userId = this.cls.get("userId");
+    if (!userId || this.cls.get("supportSessionId")) throw new AppError("unauthenticated", "Please sign in.");
+    return this.db.run(async (tx) => {
+      await tx.$queryRaw`select id from users where id = ${userId}::uuid for update`;
+      const user = await tx.user.findUnique({ where: { id: userId }, select: { prefs: true } });
+      if (!user) throw new AppError("unauthenticated", "Please sign in again.");
+      const old = (user.prefs ?? {}) as UserPrefs;
+      const prefs: UserPrefs = { ...old, ...input, dismissed: [...new Set([...(old.dismissed ?? []), ...(input.dismissed ?? [])])].slice(-200) };
+      await tx.user.update({ where: { id: userId }, data: { prefs } });
+      return prefs;
+    });
+  }
+
+  /** Their own photo, which everybody may see. `bytes` null removes it. */
+  async setAvatar(bytes: Buffer | null): Promise<AvatarView> {
+    const userId = this.cls.get("userId");
+    if (!userId || this.cls.get("supportSessionId")) throw new AppError("unauthenticated", "Please sign in.");
+    await this.limiter.hit(`avatar:${userId}`, 20, 3600, "Too many pictures in the last hour. Please wait a little.");
+    const key = await swapPicture(this.files, "people", bytes, "avatar", (avatarKey) =>
+      this.db.run(async (tx) => {
+        await tx.$queryRaw`select id from users where id = ${userId}::uuid for update`;
+        const before = await tx.user.findUnique({ where: { id: userId }, select: { avatarKey: true } });
+        if (!before) throw new AppError("unauthenticated", "Please sign in again.");
+        await tx.user.update({ where: { id: userId }, data: { avatarKey } });
+        return before.avatarKey;
+      }));
+    return { avatar: mediaUrl(key) };
+  }
+
+  private async authBody(user: UserRow): Promise<AuthResponse> {
     return { accessToken: await this.tokens.sign({ sub: user.id, aud: "shop" }), expiresIn: ACCESS_TTL_SEC, user: userView(user) };
   }
 }

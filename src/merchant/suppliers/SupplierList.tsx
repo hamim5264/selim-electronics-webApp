@@ -2,8 +2,8 @@
 import { useState } from "react";
 import { useEntitlement } from "../../entitlements";
 import { mockNow } from "../../data/mock/store";
-import { saveSupplierTx } from "../../data/shop/core";
-import { errorText, useShopRun } from "../../data/shop/actions";
+import { shopConnected } from "../../data/shop/connected";
+import { useSaving, useShopActions } from "../../data/shop/shopActions";
 import { supplierAgeing } from "../../data/shop/ledger";
 import { useShop } from "../../data/shop/store";
 import type { Supplier } from "../../data/shop/types";
@@ -18,7 +18,8 @@ import { TextInput } from "../../ui/Form";
 import Sheet from "../../ui/Sheet";
 import { EmptyState } from "../../ui/States";
 import { useToast } from "../../ui/Toast";
-import { ExportMenu, FilterSelect, Page, SearchBox, Textarea, useMerchantNav, useWritable } from "../kit";
+import { useCan } from "../access";
+import { ExportMenu, FilterSelect, Page, SearchBox, Textarea, useMerchantNav } from "../kit";
 import { TakaInput } from "../inventory/shared";
 
 type Form = { id?: string; name: string; phone: string; contact: string; bin: string; address: string; opening: number };
@@ -27,7 +28,7 @@ const blank: Form = { name: "", phone: "", contact: "", bin: "", address: "", op
 export default function SupplierList({ payablesOnly = false }: { payablesOnly?: boolean }) {
   const { tr, money, num } = useLocale();
   const { can } = useEntitlement();
-  const writable = useWritable();
+  const writable = useCan()("suppliers.create", { write: true });
   const { go } = useMerchantNav();
   const db = useShop(d => d);
   const now = mockNow();
@@ -41,10 +42,10 @@ export default function SupplierList({ payablesOnly = false }: { payablesOnly?: 
     .sort((a, b) => b.payable - a.payable || a.name.localeCompare(b.name));
   const total = db.suppliers.reduce((t, x) => t + x.payable, 0);
   const over30 = db.suppliers.reduce((t, x) => { const a = supplierAgeing(db, x.id, now); return t + a.b30 + a.b60 + a.b90; }, 0);
-  const paidMonth = db.supplierEntries.filter(e => e.kind === "payment" && !e.reversedBy && e.at.slice(0, 7) === now.toISOString().slice(0, 7)).reduce((t, e) => t + e.amount, 0);
+  const paidMonth = shopConnected ? db.suppliers.reduce((t, x) => t + (x.paidThisMonth ?? 0), 0) : db.supplierEntries.filter(e => e.kind === "payment" && !e.reversedBy && e.at.slice(0, 7) === now.toISOString().slice(0, 7)).reduce((t, e) => t + e.amount, 0);
   const lastGrn = (id: string) => db.grns.filter(g => g.supplierId === id).reduce<string | null>((m, g) => (!m || g.at > m ? g.at : m), null);
 
-  const exportList = async (format: "csv" | "pdf") => {
+  const exportList = async (format: "csv" | "pdf" | "xlsx") => {
     await exportTables(format, "suppliers", [{
       title: "Suppliers", subtitle: `${rows.length} suppliers`,
       columns: [{ header: "Supplier" }, { header: "Phone" }, { header: "BIN" }, { header: "0-30", align: "right", money: true }, { header: "31-60", align: "right", money: true }, { header: "60+", align: "right", money: true }, { header: "Payable", align: "right", money: true }],
@@ -95,24 +96,26 @@ export default function SupplierList({ payablesOnly = false }: { payablesOnly?: 
 
 export function SupplierSheet({ form, onClose, onSaved }: { form: Form | null; onClose: () => void; onSaved?: (id: string) => void }) {
   const { tr } = useLocale();
-  const run = useShopRun();
+  const act = useShopActions();
+  const [busy, saving] = useSaving();
   const toast = useToast();
   const [f, setF] = useState<Form>(blank);
   const [seen, setSeen] = useState<Form | null>(null);
   if (form !== seen) { setSeen(form); if (form) setF(form); }
   const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement>) => setF(x => ({ ...x, [k]: e.target.value }));
   const valid = f.name.trim().length > 1 && toAsciiDigits(f.phone).replace(/\D/g, "").length >= 6;
-  const save = () => {
-    try {
-      const { supplier } = run((d, ctx) => saveSupplierTx(d, { id: f.id, name: f.name.trim(), phone: toAsciiDigits(f.phone).trim(), contact: f.contact.trim() || undefined, bin: f.bin.trim() || undefined, address: f.address.trim() || undefined }, ctx, { opening: f.id ? undefined : f.opening }));
-      toast(f.id ? tr(`${supplier.name} updated`, `${supplier.name} হালনাগাদ হয়েছে`) : tr(`${supplier.name} added`, `${supplier.name} যোগ হয়েছে`), "success");
-      onClose();
-      if (!f.id) onSaved?.(supplier.id);
-    } catch (e) { toast(errorText(e), "error"); }
-  };
+  const save = () => void saving(async () => {
+    const supplier = await act.saveSupplier({
+      id: f.id, name: f.name.trim(), phone: toAsciiDigits(f.phone).trim(), contact: f.contact.trim() || undefined, bin: f.bin.trim() || undefined, address: f.address.trim() || undefined,
+      opening: f.id ? undefined : f.opening,
+    });
+    toast(f.id ? tr(`${supplier.name} updated`, `${supplier.name} হালনাগাদ হয়েছে`) : tr(`${supplier.name} added`, `${supplier.name} যোগ হয়েছে`), "success");
+    onClose();
+    if (!f.id) onSaved?.(supplier.id);
+  });
   return (
     <Sheet open={!!form} onClose={onClose} title={f.id ? tr("Edit supplier", "সরবরাহকারী সম্পাদনা") : tr("Add supplier", "সরবরাহকারী যোগ")}
-      footer={<div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button disabled={!valid} onClick={save}>{tr("Save", "সংরক্ষণ")}</Button></div>}>
+      footer={<div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>{tr("Cancel", "বাতিল")}</Button><Button loading={busy} disabled={!valid} onClick={save}>{tr("Save", "সংরক্ষণ")}</Button></div>}>
       <div className="space-y-3">
         <TextInput data-autofocus label={tr("Business name", "প্রতিষ্ঠানের নাম")} value={f.name} onChange={set("name")} />
         <TextInput label={tr("Phone", "ফোন")} inputMode="tel" value={f.phone} onChange={set("phone")} placeholder="01XXXXXXXXX" />

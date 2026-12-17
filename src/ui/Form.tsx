@@ -2,6 +2,7 @@
 import { useEffect, useId, useState } from "react";
 import { toAsciiDigits, useT } from "../i18n";
 import Button from "./Button";
+import Icon from "./Icon";
 
 export function Field({ label, hint, error, children, htmlFor }: { label: string; hint?: string; error?: string; children: React.ReactNode; htmlFor?: string }) {
   return (
@@ -29,9 +30,12 @@ export function Select({ label, value, onChange, options, hint }: { label: strin
   const id = useId();
   return (
     <Field label={label} hint={hint} htmlFor={id}>
-      <select id={id} value={value} onChange={e => onChange(e.target.value)} className={`${inputCls} appearance-none bg-[url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23737373%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-[length:14px] bg-[right_14px_center] bg-no-repeat pr-10`}>
-        {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-      </select>
+      <span className="relative block">
+        <select id={id} value={value} onChange={e => onChange(e.target.value)} className={`${inputCls} appearance-none truncate pr-10`}>
+          {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+        <Icon name="chevronDown" size={15} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-neutral-500" />
+      </span>
     </Field>
   );
 }

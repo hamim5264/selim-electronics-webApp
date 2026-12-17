@@ -18,10 +18,10 @@ if (!url) {
 }
 
 const ROLES = ["owner", "finance", "support", "reviewer", "viewer"];
-const { values } = parseArgs({ options: { email: { type: "string" }, name: { type: "string" }, role: { type: "string", default: "owner" }, "reset-2fa": { type: "boolean", default: false } } });
+const { values } = parseArgs({ options: { email: { type: "string" }, name: { type: "string" }, role: { type: "string", default: "owner" }, "reset-2fa": { type: "boolean", default: false }, "clear-ip-allowlist": { type: "boolean", default: false } } });
 const email = values.email?.trim().toLowerCase();
 if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !values.name?.trim() || !ROLES.includes(values.role ?? "")) {
-  console.error(`Usage: npm run admin:create -- --email you@example.com --name "Your Name" [--role ${ROLES.join("|")}] [--reset-2fa]`);
+  console.error(`Usage: npm run admin:create -- --email you@example.com --name "Your Name" [--role ${ROLES.join("|")}] [--reset-2fa] [--clear-ip-allowlist]`);
   process.exit(2);
 }
 
@@ -51,6 +51,9 @@ try {
   );
   if (values["reset-2fa"]) {
     await client.query("update platform_users set totp_secret_enc = null, totp_enabled_at = null, totp_last_step = null where email = $1", [email]);
+  }
+  if (values["clear-ip-allowlist"]) {
+    await client.query("update platform_settings set value = jsonb_set(value, '{ipAllowlist}', '\"\"') where key = 'security'");
   }
   await client.query("commit");
   console.log(`${r.rows[0].created ? "Created" : "Updated"} Super Admin ${email} (${values.role}).${values["reset-2fa"] ? " Two-step sign-in was reset." : ""}`);

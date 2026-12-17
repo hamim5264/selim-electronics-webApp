@@ -1,6 +1,10 @@
 // Couriers (docs/phase-E §4, §5.4, §5.5): mock adapters with the same shape the phase-H Worker uses,
 // delivery zones and the charge rule. The mocks are synchronous and deterministic; real APIs replace them.
+import { DEFAULT_ZONES, codFee, deliveryCharge, zoneFor } from "@devengine/core/delivery";
 import type { CourierKey, DeliveryZone, ShipTo, ShipmentStatus, ShopDb } from "./types";
+
+export { SUB_DHAKA_UPAZILAS, codFee, deliveryCharge, zoneFor } from "@devengine/core/delivery";
+export { SHIPMENT_FLOW, nextEvents } from "@devengine/core/orders";
 
 export type CourierMeta = { key: CourierKey; name: string; nameBn: string; api: boolean; bulkMax: number; prefix: string; note: string };
 export const COURIERS: CourierMeta[] = [
@@ -11,29 +15,17 @@ export const COURIERS: CourierMeta[] = [
   { key: "paperfly", name: "Paperfly", nameBn: "পেপারফ্লাই", api: true, bulkMax: 50, prefix: "PF", note: "API on request" },
   { key: "manual", name: "Other / manual", nameBn: "অন্যান্য / ম্যানুয়াল", api: false, bulkMax: 0, prefix: "MN", note: "Sundarban, SA Paribahan or your own rider: type the tracking number" },
 ];
-export const courierMeta = (k: CourierKey) => COURIERS.find(c => c.key === k)!;
+/** Connected mode: the couriers Super Admin added, by the names they have there. */
+const known = new Map<CourierKey, CourierMeta>();
+export function knowCouriers(list: { key: string; name: string; nameBn: string; api: boolean; help?: string }[]) {
+  for (const c of list) known.set(c.key, { key: c.key, name: c.name, nameBn: c.nameBn, api: c.api, bulkMax: 500, prefix: c.name.slice(0, 2).toUpperCase(), note: c.help ?? "" });
+}
+/** Never undefined: a courier that was taken away still has parcels. */
+export const courierMeta = (k: CourierKey): CourierMeta => known.get(k) ?? COURIERS.find(c => c.key === k) ?? { key: k, name: k, nameBn: k, api: false, bulkMax: 500, prefix: k.slice(0, 2).toUpperCase(), note: "" };
 
-// ── zones and the charge rule ────────────────────────────────────────────────────
-export const SUB_DHAKA_UPAZILAS = ["Savar", "Keraniganj", "Dhamrai", "Nawabganj", "Dohar"];
-export function defaultZones(): DeliveryZone[] {
-  return [
-    { id: "z_dhaka", name: "Inside Dhaka", nameBn: "ঢাকার ভেতরে", districts: ["Dhaka"], baseCharge: 7000, baseKg: 1, perExtraKg: 1500, codFeePct: 0.5, etaText: "1–2 days" },
-    { id: "z_sub", name: "Sub-Dhaka", nameBn: "ঢাকার আশেপাশে", districts: ["Gazipur", "Narayanganj"], upazilas: SUB_DHAKA_UPAZILAS, baseCharge: 10000, baseKg: 1, perExtraKg: 2000, codFeePct: 1, etaText: "2–3 days" },
-    { id: "z_out", name: "Outside Dhaka", nameBn: "ঢাকার বাইরে", districts: [], baseCharge: 13000, baseKg: 1, perExtraKg: 2000, codFeePct: 1, etaText: "3–5 days" },
-  ];
-}
-/** First zone that lists the upazila, else the district, else "Outside Dhaka" (the zone with no districts, or the last). */
-export function zoneFor(zones: DeliveryZone[], to: Pick<ShipTo, "district" | "upazila">): DeliveryZone {
-  const up = to.upazila?.toLowerCase();
-  return zones.find(z => up && z.upazilas?.some(u => u.toLowerCase() === up))
-    ?? zones.find(z => z.districts.includes(to.district))
-    ?? zones.find(z => !z.districts.length && !z.upazilas?.length) ?? zones[zones.length - 1];
-}
-export function deliveryCharge(zone: DeliveryZone, weightKg: number, subtotal: number): number {
-  if (zone.freeAbove != null && subtotal >= zone.freeAbove) return 0;
-  return zone.baseCharge + Math.max(0, Math.ceil(weightKg - zone.baseKg)) * zone.perExtraKg;
-}
-export const codFee = (zone: DeliveryZone, codAmount: number) => Math.round((codAmount * zone.codFeePct) / 100);
+// ── zones and the charge rule (packages/core, shared with the backend) ───────────
+const ZONE_IDS = ["z_dhaka", "z_sub", "z_out"];
+export const defaultZones = (): DeliveryZone[] => DEFAULT_ZONES.map((z, i) => ({ id: ZONE_IDS[i], ...z }));
 export function chargeFor(db: Pick<ShopDb, "zones">, to: Pick<ShipTo, "district" | "upazila">, weightKg: number, subtotal: number) {
   const zone = zoneFor(db.zones, to);
   return { zone, charge: deliveryCharge(zone, weightKg, subtotal) };
@@ -77,19 +69,6 @@ export const testCourierKey = (key: CourierKey, apiKey: string) => key === "manu
 export const maskKey = (k: string) => (k.length <= 4 ? "••••" : `••••${k.slice(-4)}`);
 
 // ── tracking ─────────────────────────────────────────────────────────────────────
-export const SHIPMENT_FLOW: ShipmentStatus[] = ["booked", "picked_up", "in_transit", "out_for_delivery", "delivered"];
-/** What the mock webhook simulator may send next. */
-export function nextEvents(s: ShipmentStatus): ShipmentStatus[] {
-  switch (s) {
-    case "booked": return ["picked_up", "cancelled"];
-    case "picked_up": return ["in_transit"];
-    case "in_transit": return ["out_for_delivery"];
-    case "out_for_delivery": return ["delivered", "failed_attempt"];
-    case "failed_attempt": return ["out_for_delivery", "returning"];
-    case "returning": return ["returned"];
-    default: return [];
-  }
-}
 export const SHIPMENT_LABEL: Record<ShipmentStatus, [string, string]> = {
   booked: ["Booked", "বুক হয়েছে"], picked_up: ["Picked up", "পিকআপ হয়েছে"], in_transit: ["In transit", "পথে"], out_for_delivery: ["Out for delivery", "ডেলিভারিতে বের হয়েছে"],
   failed_attempt: ["Delivery failed", "ডেলিভারি ব্যর্থ"], delivered: ["Delivered", "ডেলিভারি হয়েছে"], returning: ["Returning to you", "ফেরত আসছে"], returned: ["Returned", "ফেরত এসেছে"], cancelled: ["Cancelled", "বাতিল"],
