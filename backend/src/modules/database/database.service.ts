@@ -199,9 +199,10 @@ export class DatabaseService {
     const zip = new Zip(), db = this.db, long = { readOnly: true, timeout: 300_000 };
     for (const [name, { scope }] of names) {
       const parts: string[] = [];
+      let table: Table | undefined; // the same for every shop, and slow to look up
       for (const shop of scope === "shop" ? shops : [null]) {
         await db.run(shop, async (tx) => {
-          const t = await this.open(tx, name, shop);
+          const t = (table ??= await this.open(tx, name, shop));
           for await (const part of lines(tx, t, where(t, shop, "", []), "csv", !parts.length)) parts.push(part);
         }, long);
       }
