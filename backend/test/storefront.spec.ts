@@ -57,6 +57,7 @@ beforeAll(async () => {
   web = client(url);
 });
 afterAll(async () => {
+  await admin.query("delete from design_items"); // the rules count for every shop, also in the next test file
   await admin.end();
   await app.close();
   await gate.close();

@@ -260,7 +260,8 @@ describe("files", () => {
     expect(of("products").match(/tenant_id,kind/g)).toHaveLength(1);
     expect([...files.keys()].some((k) => k.includes("tenant_secrets"))).toBe(false);
     const hashes = (await admin.query("select password_hash as h from users union select token_hash from auth_sessions union select password_hash from platform_users")).rows.map((x) => x.h as string), whole = [...files.values()].join("");
-    expect(hashes.filter((h) => whole.includes(h))).toEqual([]);
+    // Rows of the isolation suite have "x" for a hash; real ones are long.
+    expect(hashes.filter((h) => h.length > 20 && whole.includes(h))).toEqual([]);
     expect((await logs("database.exported"))[0].details.summary).toContain("whole database");
   }, 60_000);
 });

@@ -25,7 +25,7 @@ beforeAll(async () => {
   web = client(url);
   for (const t of [s, other]) await t.ok(t.post("/storefront/publish", { note: "First" }));
 });
-afterAll(async () => { await admin.end(); await app.close(); });
+afterAll(async () => { await admin.query("delete from design_items"); await admin.end(); await app.close(); });
 
 describe("messages from the website", () => {
   it("arrive once, with a notice, and only at the shop they were sent to", async () => {
